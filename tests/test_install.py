@@ -135,11 +135,13 @@ def test_compose_file_is_closed_to_the_network_and_needs_every_secret():
     assert "CLAUDE_GATEWAY_ALLOW" not in text
 
 
-def test_the_checks_slow_down_after_the_start_and_no_log_grows_for_good():
+def test_the_checks_need_no_recent_docker_and_no_log_grows_for_good():
     services = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
     checks = {name: s["healthcheck"] for name, s in services.items() if "healthcheck" in s}
     assert set(checks) == {"postgres", "console"}
-    assert {(c["start_interval"], c["interval"]) for c in checks.values()} == {("2s", "30s")}
+    # `start_interval` needs Docker Engine 25.
+    assert {(c["interval"], c["start_period"]) for c in checks.values()} == {("5s", "60s")}
+    assert not [name for name, c in checks.items() if "start_interval" in c]
     for service in services.values():
         assert service["logging"]["driver"] == "json-file"
         assert {"max-size", "max-file"} <= set(service["logging"]["options"])

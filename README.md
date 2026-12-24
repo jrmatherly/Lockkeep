@@ -1,8 +1,7 @@
 # Lockkeep
 
 A web console for the [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway). Admins use
-it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop. The name is
-temporary.
+it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop.
 
 > **This project isn't ready to use yet.** There is no release and no published image, and the config format can
 > still change. You can try a new install with the [install guide](docs/setup.md). A finished setup can't be opened

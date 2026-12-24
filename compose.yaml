@@ -22,10 +22,9 @@ services:
     healthcheck:
       # Over TCP: while the image creates the database, a server without TCP runs.
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
-      # Often only while it starts, because install.sh waits for this. Needs Docker Engine 25.
-      start_interval: 2s
+      # Often, because install.sh waits for this. The log limits above keep the logs small.
       start_period: 60s
-      interval: 30s
+      interval: 5s
     restart: unless-stopped
     logging: *logging
 
@@ -48,9 +47,8 @@ services:
       - secrets:/secrets
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
-      start_interval: 2s
       start_period: 60s
-      interval: 30s
+      interval: 5s
     depends_on:
       postgres:
         condition: service_healthy

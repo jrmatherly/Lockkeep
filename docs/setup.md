@@ -12,8 +12,8 @@ gateway up and changes its settings later.
 You need these things:
 
 - **A computer with Docker.** On a Mac or a Windows PC, [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
-  has everything. On Linux, install Docker Engine with the Compose plugin. Docker Engine must be version 25 or
-  later, and `docker version` shows yours. The commands below are for a Mac or Linux, and were tested on a Mac.
+  has everything. On Linux, install Docker Engine with the Compose plugin. The commands below are for a Mac or
+  Linux, and were tested on a Mac.
 - **A sign-in provider.** This is the service that keeps your people's accounts, such as Microsoft Entra ID, Okta
   or Google Workspace. It must support OpenID Connect. You must be allowed to add an application there.
 - **A group with you in it** at that provider. Its members will be the admins.
@@ -98,15 +98,15 @@ Then copy what the provider gives you into the setup page: its address, the clie
 | Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups |
 
 **Okta:** in the application's settings, also select **Refresh Token** as a grant type. The gateway uses it to renew
-a sign-in without asking the person. Without it, people have to sign in again when their session ends, after 8
-hours.
+a sign-in without asking the person.
 
 **What was tried.** Sign-in was tested with Dex and Pocket ID. The rows for the other providers follow
 [Anthropic's guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the
 providers' own documentation, and are untested here.
 
-A provider that runs on the same computer can't have a `localhost` address here. The gateway refuses such an
-address, because it runs in a container of its own. Use a name that the container can reach.
+A provider that runs on the same computer can't have a `localhost` address here. The setup page says that such an
+address works with `CLAUDE_GATEWAY_ALLOW_LOOPBACK=1`, but not in this install. The gateway runs in a container of
+its own, and there `localhost` means the container. Use a name that the container can reach.
 
 After you save, the console checks the provider's address. A yellow message says what looks wrong. Your answer is
 saved anyway, because the gateway may reach a server that the console can't.
@@ -284,6 +284,9 @@ the keys themselves,** because it holds them.
 
 `umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
+Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, because
+nothing deletes them yet.
+
 To bring it back into a new, empty install, start with the old `.env`:
 
 ```bash
@@ -311,8 +314,11 @@ After a restart of the computer, it starts by itself together with Docker.
 ## What doesn't work yet
 
 - **The setup can't be opened again.** After it ends, a change to the sign-in or to the admin group is a normal
-  change of the configuration. If a mistake there locks out every admin, no page lets you back in. Before you
-  publish such a change, read [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
+  change of the configuration. If a mistake there locks out every admin, no page lets you back in. The way
+  back is a new, empty database and the setup again, as [Recovery](../gateway/README.md#recovery) describes. You
+  lose the spend limits, the recorded spend and the old versions, and you need your keys again. You keep your other
+  settings only if you have an export of them. Before you publish such a change, read
+  [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
 - **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
   `ANTHROPIC_API_KEY=...`, and create the file `compose.override.yaml`:
 
