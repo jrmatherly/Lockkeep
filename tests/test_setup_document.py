@@ -16,6 +16,7 @@ ORGANIZATION = {"display_name": "Example Org", "short_name": "Example",
                 "dns_prefix": "com.example", "support_contact": "",
                 "gateway_url": "https://gateway.example.com", "trusted_proxies": ""}
 PEOPLE = {"admin_groups": "admins", "allowed_groups": ""}
+GOOGLE_PEOPLE = {"admin_groups": "admins@example.com", "allowed_groups": ""}
 EXTRAS = {"telemetry_url": "", "desktop": "on"}
 
 
@@ -86,7 +87,8 @@ def answered(preset: str = "entra", provider: str | None = "anthropic", **forms)
     """Answers as they come back from the database. A form given by its step replaces the usual."""
     answers = {}
     for step, form in (("organization", ORGANIZATION), ("sign_in", SIGN_INS[preset][0]),
-                       ("people", PEOPLE), ("extras", EXTRAS)):
+                       ("people", GOOGLE_PEOPLE if preset == "google" else PEOPLE),
+                       ("extras", EXTRAS)):
         answers = check_step(step, forms.get(step, form), answers)
     if provider:
         answers = add(answers, provider)
@@ -263,7 +265,107 @@ def test_another_sign_in_provider_drops_the_google_key():
     answers = _with_keys(answered("google"))
     left = check_step("sign_in", SIGN_INS["entra"][0], answers)
     assert "google_service_account" not in left["secrets"]
-    assert "oidc_client_secret" in left["secrets"]
+
+
+ISSUER = "https://id.example.com/a"
+
+
+@pytest.mark.parametrize("issuer", [
+    "https://other.example.com/a", "https://id.example.com:8443/a", "http://localhost/a"])
+def test_the_client_secret_never_goes_to_another_issuer(issuer):
+    answers = _with_keys(answered(sign_in=sign_in("entra", issuer=ISSUER)))
+    assert first_unfinished(answers, can_paste_keys=True) is None
+    left = check_step("sign_in", sign_in("entra", issuer=issuer), answers)
+    assert missing_secrets(left) == ["oidc_client_secret"]
+    assert first_unfinished(left, can_paste_keys=True) == "secrets"
+
+
+@pytest.mark.parametrize("change", [
+    {"issuer": "https://id.example.com/b"}, {"issuer": "https://ID.example.com:443/a"},
+    {"client_id": "another"}, {"preset": "okta_org"}])
+def test_the_client_secret_stays_for_the_same_server(change):
+    answers = _with_keys(answered(sign_in=sign_in("entra", issuer=ISSUER)))
+    left = check_step("sign_in", {**sign_in("entra", issuer=ISSUER), **change}, answers)
+    assert left["secrets"] == answers["secrets"]
+
+
+def _moved(provider: str, old: dict, new: dict) -> tuple[dict, dict]:
+    """The answers with a key and a model, before and after the change of the provider."""
+    answers = add(answered(provider=None), provider, **old)
+    answers = _with_keys(check_step("providers", {
+        "action": "add_model", "id": "claude-x", "label": "X", "model_main": "x"}, answers))
+    return answers, add(answers, provider, **new)
+
+
+@pytest.mark.parametrize(("provider", "old", "new"), [
+    ("anthropic", {"base_url": "https://a.example.com"}, {"base_url": "https://b.example.com"}),
+    ("anthropic", {"base_url": "https://a.example.com"}, {"base_url": ""}),
+    ("anthropic", {"base_url": ""}, {"base_url": "https://a.example.com"}),
+    ("foundry key", {"resource": "example-one"}, {"resource": "example-two"})])
+def test_a_provider_key_never_goes_to_another_server(provider, old, new):
+    before, after = _moved(provider, old, new)
+    assert missing_secrets(after) == ["provider_main_key"]
+    assert after["models"] == before["models"]
+    assert first_unfinished(after, can_paste_keys=True) == "secrets"
+
+
+@pytest.mark.parametrize(("provider", "old", "new"), [
+    ("anthropic", {"base_url": "https://a.example.com/x"},
+     {"base_url": "https://A.example.com:443/y"}),
+    ("foundry key", {"resource": "example-one"}, {"resource": "Example-One"}),
+    ("bedrock keys", {"region": "us-east-1"}, {"region": "eu-west-1"})])
+def test_a_provider_key_stays_for_the_same_server(provider, old, new):
+    before, after = _moved(provider, old, new)
+    assert after["secrets"] == before["secrets"]
+
+
+def test_a_stored_address_that_is_not_plain_counts_as_another_server():
+    answers = _with_keys(answered(sign_in=sign_in("entra", issuer=ISSUER)))
+    answers["sign_in"]["issuer"] = answers["providers"][0]["base_url"] = \
+        "https://id.example.com:${PORT}"
+    answers = check_step("sign_in", sign_in("entra", issuer=ISSUER), answers)
+    assert add(answers)["secrets"] == {}
+
+
+@pytest.mark.parametrize("field", ["admin_groups", "allowed_groups"])
+def test_a_google_group_is_an_email_address(field):
+    message = f"^{field} must be email addresses, because Google"
+    with pytest.raises(StepError, match=message):
+        check_step("people", {**GOOGLE_PEOPLE, field: "a@example.com\nadmins"}, answered("google"))
+    # A switch to Google after the groups were saved.
+    answers = answered(people={**GOOGLE_PEOPLE, field: "admins"})
+    answers = check_step("sign_in", SIGN_INS["google"][0], answers)
+    assert first_unfinished(answers, can_paste_keys=True) == "people"
+    with pytest.raises(StepError, match=message):
+        build_document(answers)
+
+
+def test_two_stored_models_can_not_share_an_id():
+    row = {"id": "claude-x", "label": "X", "upstream_model": {"main": "x"}}
+    answers = {**answered(), "models": [row, row]}
+    assert first_unfinished(answers, can_paste_keys=False) == "providers"
+    with pytest.raises(StepError, match="each model needs its own id"):
+        build_document(answers)
+
+
+@pytest.mark.parametrize("empty", [[], "", None, False, [" "]])
+def test_an_empty_stored_limit_does_not_let_everybody_sign_in(empty):
+    answers = answered()
+    assert "allowed_groups" not in answers["people"]
+    answers["people"]["allowed_groups"] = empty
+    assert first_unfinished(answers, can_paste_keys=False) == "people"
+    with pytest.raises(StepError, match="^allowed_groups is empty"):
+        build_document(answers)
+
+
+@pytest.mark.parametrize("answers", [None, [], "text", 1, True])
+def test_answers_that_are_not_a_mapping(answers):
+    for call in (lambda: build_document(answers), lambda: check_step("people", PEOPLE, answers),
+                 lambda: check_step("secrets", {}, answers)):
+        with pytest.raises(StepError):
+            call()
+    assert first_unfinished(answers, can_paste_keys=True) == "organization"
+    assert missing_secrets(answers) == ["oidc_client_secret"]
 
 
 def test_two_names_can_not_share_a_key():
@@ -315,7 +417,7 @@ def test_check_step_leaves_the_answers_alone():
                                        "model_main": "x"}, answers)
     before = copy.deepcopy(answers)
     for step, form in (("organization", ORGANIZATION), ("sign_in", SIGN_INS["entra"][0]),
-                       ("people", PEOPLE), ("extras", EXTRAS), ("secrets", {}),
+                       ("people", GOOGLE_PEOPLE), ("extras", EXTRAS), ("secrets", {}),
                        ("providers", {"action": "remove", "name": "main"})):
         check_step(step, form, answers)
     add(answers, "foundry")

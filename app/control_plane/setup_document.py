@@ -17,7 +17,7 @@ from app.control_plane.secret_files import SecretFile
 from app.control_plane.site import ORGANIZATION_KEYS, set_organization, validate_site
 from app.control_plane.starter import starter_sections
 from app.control_plane.validate_gateway_config import (
-    SECRET_FILE, URL_RULE, _SECRET_VALUE, _networks, plain_url)
+    SECRET_FILE, URL, URL_RULE, _SECRET_VALUE, _networks, plain_url)
 
 STEPS = ("organization", "sign_in", "people", "providers", "extras", "secrets")
 PROVIDER_ACTIONS = ("add", "remove", "up", "add_model", "remove_model")
@@ -242,6 +242,31 @@ _FORMS = {
 }
 
 
+def _get(answers, key: str):
+    return answers.get(key) if isinstance(answers, dict) else None
+
+
+def _check_groups(people: dict, answers: dict) -> None:
+    if _get(_get(answers, "sign_in"), "preset") != "google":
+        return
+    for field in ("admin_groups", "allowed_groups"):
+        if not all("@" in group for group in people.get(field, [])):
+            raise StepError(f"{field} must be email addresses, because Google names a group by "
+                            "its email address")
+
+
+def _stored(step: str, answers: dict) -> dict:
+    """The checked answer of a step that takes one whole form."""
+    stored = _get(answers, step)
+    values = _FORMS[step](_as_form(stored))
+    if step == "people":
+        if "allowed_groups" in stored and "allowed_groups" not in values:
+            raise StepError("allowed_groups is empty in the stored answer, which would let "
+                            "everybody sign in, so fill in its step again")
+        _check_groups(values, answers)
+    return values
+
+
 def _as_form(stored) -> dict[str, str]:
     """A stored answer as the form that gives it."""
     if not isinstance(stored, dict):
@@ -259,7 +284,7 @@ def _as_form(stored) -> dict[str, str]:
 
 
 def _rows(answers: dict, key: str) -> list[dict]:
-    rows = answers.get(key)
+    rows = _get(answers, key)
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
@@ -279,6 +304,8 @@ def _stored_providers(answers: dict) -> tuple[list[dict], list[dict]]:
         fields = {k: v for k, v in row.items() if k != "upstream_model"}
         fields |= {f"model_{name}": ids.get(name) for name in {*names, *ids}}
         models.append(_model(_as_form(fields), names))
+    if len({row["id"] for row in models}) < len(models):
+        raise StepError("each model needs its own id")
     return providers, models
 
 
@@ -297,6 +324,22 @@ def _possible_secrets(name: str) -> set[str]:
     """Every secret that a provider with this name can have."""
     return {f"provider_{name}_{end}" for spec in PROVIDER_FIELDS.values()
             for auth in spec["auth"].values() for end in auth.values() if isinstance(end, str)}
+
+
+def _origin_of(url):
+    """What decides which server a URL reaches, or the value itself when it isn't a URL."""
+    parts = URL.fullmatch(url) if plain_url(url) else None
+    if not parts:
+        return url
+    port = int(parts["port"] or {"https": 443, "http": 80}[parts["scheme"]])
+    return parts["scheme"], parts["host"].lower(), port
+
+
+def _server(row: dict) -> tuple:
+    """What decides who gets the keys of a provider."""
+    resource = row.get("resource")
+    return (row.get("provider"), _origin_of(row.get("base_url")),
+            resource.lower() if isinstance(resource, str) else resource)
 
 
 def _drop_secrets(answers: dict, names: set[str]) -> None:
@@ -319,9 +362,11 @@ def _change_providers(form: dict[str, str], answers: dict) -> None:
         row = _provider(form)
         name = row["name"]
         old = _put(rows, "name", row)
-        if old and old.get("provider") != row["provider"]:   # its key must not go to another kind
+        if old and old.get("provider") != row["provider"]:   # an ID is only for its own kind
             _forget_provider(answers, name)
-        _drop_secrets(answers, _possible_secrets(name) - set(_provider_secrets(row).values()))
+        same = old and _server(old) == _server(row)
+        keep = set(_provider_secrets(row).values()) if same else set()
+        _drop_secrets(answers, _possible_secrets(name) - keep)
         answers["providers"] = rows
     else:
         name = _fields(form, {"name": True})["name"]
@@ -348,19 +393,27 @@ def _put(rows: list[dict], key: str, row: dict) -> dict | None:
 
 def check_step(step: str, form: dict[str, str], answers: dict) -> dict:
     """New answers with this step's form, or a StepError. `providers` changes one row at a time, by
-    `form["action"]`. A model has a field `model_<name>` for the ID at each provider. A file that a
-    changed answer no longer needs leaves `answers["secrets"]`."""
+    `form["action"]`. A model has a field `model_<name>` for the ID at each provider. A file leaves
+    `answers["secrets"]` when nothing needs it, or when another server would now get the key."""
     if step not in STEPS:
         raise StepError("unknown step")
+    if not isinstance(answers, dict):
+        raise StepError("the stored answers can't be read")
     new = copy.deepcopy(answers)
     if step == "providers":
         _change_providers(form, new)
     elif step == "secrets":
         _fields(form, {})                        # the page saves a key, and this takes none
     else:
-        new[step] = _FORMS[step](form)
-        if step == "sign_in" and new[step]["preset"] != "google":
-            _drop_secrets(new, {"google_service_account"})
+        values = new[step] = _FORMS[step](form)
+        if step == "people":
+            _check_groups(values, new)
+        if step == "sign_in":
+            if values["preset"] != "google":
+                _drop_secrets(new, {"google_service_account"})
+            old = _get(answers.get("sign_in"), "issuer")
+            if _origin_of(old) != _origin_of(values["issuer"]):
+                _drop_secrets(new, {"oidc_client_secret"})
     return new
 
 
@@ -372,8 +425,7 @@ def _provider_secrets(row: dict) -> dict[str, str]:
 
 
 def _saved(name: str, answers: dict) -> SecretFile | None:
-    secrets = answers.get("secrets")
-    file = secrets.get(name) if isinstance(secrets, dict) else None
+    file = _get(_get(answers, "secrets"), name)
     if (isinstance(file, str) and re.fullmatch(SECRET_FILE, file)
             and file.partition(".")[0] == name):
         return SecretFile(name, file, datetime.min)          # only its path is used here
@@ -398,8 +450,7 @@ def _secret_path(name: str, answers: dict) -> str:
 def missing_secrets(answers: dict) -> list[str]:
     """The secrets that the answers need and that have no saved file."""
     names = ["oidc_client_secret"]
-    sign_in = answers.get("sign_in")
-    if isinstance(sign_in, dict) and sign_in.get("preset") == "google":
+    if _get(_get(answers, "sign_in"), "preset") == "google":
         names.append("google_service_account")
     for row in _rows(answers, "providers"):
         try:
@@ -417,7 +468,7 @@ def first_unfinished(answers: dict, can_paste_keys: bool) -> str | None:
             if step == "providers":
                 _stored_providers(answers)
             else:
-                _FORMS[step](_as_form(answers.get(step)))
+                _stored(step, answers)
         except StepError:
             return step
     return "secrets" if can_paste_keys and missing_secrets(answers) else None
@@ -453,8 +504,7 @@ def _upstream(row: dict, answers: dict) -> dict:
 def build_document(answers: dict) -> dict:
     """The whole document, or a StepError or ConfigError."""
     organization, sign_in, people, extras = (
-        _FORMS[step](_as_form(answers.get(step)))
-        for step in ("organization", "sign_in", "people", "extras"))
+        _stored(step, answers) for step in ("organization", "sign_in", "people", "extras"))
     providers, models = _stored_providers(answers)
     listen = {"host": "0.0.0.0", "port": 8080, "public_url": organization["gateway_url"]}
     if proxies := organization.get("trusted_proxies"):

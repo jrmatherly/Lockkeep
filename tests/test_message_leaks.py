@@ -215,7 +215,7 @@ def test_no_message_about_a_setup_answer_shows_what_was_typed(m):
         changed = [{**form, m: m}, {**form, f"model_{name}": f"{m}\t"}, {**form, m: ""}]
         changed += [{**form, field: value} for field in form for value in values]
         for new in changed:
-            for answers in (answered(), named):
+            for answers in (answered(), answered("google"), named):
                 try:
                     built = check_step(step, new, answers)
                     build_document(built)
