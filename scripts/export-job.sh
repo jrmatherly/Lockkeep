@@ -93,6 +93,9 @@ while IFS= read -r line; do
   find "$WORK" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
   tar -xf "/tmp/v$id.$$.tar" -C "$WORK"
   rm -f "/tmp/v$id.$$.tar"
+  # Git skips a file whose size, time and inode match its index, and every tar entry has time 0.
+  # Without this, a version can be recorded with the files of the one before it.
+  rm -f "$WORK/.git/index"
   git -C "$WORK" add -A .
   git -C "$WORK" commit -q -m "config v$id"
   git -C "$WORK" tag "v$id"

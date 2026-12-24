@@ -88,7 +88,11 @@ def console(truncate_db):
 
 def _run(url: str, bare: Path, work: Path) -> subprocess.CompletedProcess:
     env = {**os.environ, "CONSOLE_URL": url, "EXPORT_TOKEN": EXPORT_TOKEN,
-           "REPO_URL": str(bare), "WORK_DIR": str(work)}
+           "REPO_URL": str(bare), "WORK_DIR": str(work),
+           # Git then compares only size and time, as it in effect does on ext4, where a new file
+           # can get the inode of the one it replaces. Every exported file has the same time.
+           "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.checkStat",
+           "GIT_CONFIG_VALUE_0": "minimal"}
     return subprocess.run(["sh", str(SCRIPT)], env=env, text=True, capture_output=True)
 
 
