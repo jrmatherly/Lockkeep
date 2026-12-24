@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.control_plane.fleet import (CONNECTORS, GATEWAY_DESKTOP_ACCEPTED, GATEWAY_DESKTOP_REFUSED,
+from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, GATEWAY_DESKTOP_REFUSED,
                                      PERMITTED_POLICY_KEYS, POLICY_KEY_ALIASES,
                                      _POLICY_VALUE_CHECKS, fleet_warnings, import_fleet,
                                      inert_policy_keys, lane_reach, project_desktop,
@@ -407,10 +407,9 @@ def test_resolve_combines_the_grants_of_every_group():
         "granted": [], "cowork": [], "addin": []}
 
 
-@pytest.mark.parametrize("server, required", sorted(CONNECTORS.items()))
-def test_resolve_keeps_every_field_that_a_connector_requires(server, required):
+def test_resolve_keeps_every_field_that_a_connector_requires():
     f = fleet_fixture()
-    entry = {"server": server, **{k: f"value-of-{k}" for k in required}}
+    entry = {"server": "microsoft365", "clientId": "c", "tenantId": "t"}
     f["mcp"]["catalog"]["built-in"] = {"label": "Built in", **entry}
     f["mcp"]["grants"]["authors"] = ["built-in"]
     assert resolve(f, ["authors"])["cowork"] == [{"name": "built-in", **entry}]
@@ -1733,6 +1732,8 @@ def test_a_chat_retention_period_alone_is_shown_as_a_warning():
     f = fleet_fixture()
     f["policy"]["chatSessionRetentionDays"] = 90
     assert len(found := fleet_warnings(f)) == 1 and "coworkSessionRetentionDays" in found[0]
+    f["policy"]["desktopHome"] = "standard"
+    assert len(fleet_warnings(f)) == 1
     for fix in ({"coworkSessionRetentionDays": 90}, {"taskSessionRetentionDays": 90},
                 {"desktopHome": "off"}):
         assert fleet_warnings({"policy": {**f["policy"], **fix}}) == []

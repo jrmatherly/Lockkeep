@@ -39,7 +39,7 @@ SECTIONS: dict[str, Section] = {
                            "The Desktop Code tab does not fetch them: its deny "
                            "rules come from managed settings on the device "
                            "(disabledBuiltinTools on /config/fleet also "
-                           "binds it). The Cowork tab never reads these (its gate is "
+                           "binds it). The Cowork tab reads no other rule here (its gate is "
                            "builtinToolPolicy on /config/fleet)", None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
                              "one per line: `url <pattern>` or `name <serverName>`", None),

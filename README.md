@@ -14,7 +14,7 @@ temporary.
 - **Safe publishing.** One gateway replica tries a new version first. If it doesn't become ready, it goes back
   to the previous config, and the other replicas never see the new one.
 - **Checks.** The console refuses settings that are unsafe or can't work. It shows a warning for a setting
-  that is less strict than the recommended one, and leaves the choice to you.
+  that is less strict than the recommended one or no longer works, and leaves the choice to you.
 - **Spend.** It shows what each person has spent, and sets caps for a user, a group or the organization.
 - **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
 

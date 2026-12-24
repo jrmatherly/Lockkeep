@@ -279,7 +279,7 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
 # Established by booting the real binary with a LIVE Postgres (without one the test cannot catch
 # these -- the binary validates the managed block after connecting to its store):
 # scripts/lane-bootgate.sh. Repeat it on EVERY binary bump, because releases accept more keys:
-# of the ones tested, 2.1.272 and 2.1.303 each took nine that the one before refused.
+# of the ones tested, 2.1.272 and 2.1.303 each took keys that the one before refused.
 # Every permitted key is classified (tests pin that PROPERTY, never a count). The guard in
 # _validate_policy therefore fires only for a key ADDED to PERMITTED_POLICY_KEYS without a boot
 # test.
@@ -1248,7 +1248,7 @@ def ended_key_warnings(where: str, keys: dict, served: dict,
     desktopHome in `served`, no version that knows it reads the tab keys, so they are harmless."""
     warnings = []
     ended = [k for k in ENDED_TAB_KEYS if keys.get(k) is False]
-    if ended and "desktopHome" not in served:
+    if ended and not served.get("desktopHome"):
         warnings.append(
             f"{', '.join(f'{where}.{k}' for k in ended)}: Desktop versions after 4.4212 ignore "
             "this since 2026-12-17 and show chats and tasks to everybody. Set desktopHome "
@@ -1261,8 +1261,9 @@ def ended_key_warnings(where: str, keys: dict, served: dict,
             "codeSessionRetentionDays to 3650, wait until every device has the new periods, and "
             "then remove this key")
     # Newer Desktop versions read the task period under both names.
-    if ("chatSessionRetentionDays" in keys and served.get("desktopHome") != "off"
-            and not {"coworkSessionRetentionDays", "taskSessionRetentionDays"} & set(served)):
+    if (keys.get("chatSessionRetentionDays") and served.get("desktopHome") != "off"
+            and not served.get("coworkSessionRetentionDays")
+            and not served.get("taskSessionRetentionDays")):
         warnings.append(
             f"{where}.chatSessionRetentionDays doesn't cover new conversations that are tasks, so "
             "Desktop never deletes them. Set coworkSessionRetentionDays too")

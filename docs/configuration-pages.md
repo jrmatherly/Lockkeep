@@ -209,8 +209,8 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 
 ## Served config
 
-This page changes nothing. It compares the active version with what the gateway serves **you**, and names the
-page that set each key. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
+This page changes nothing. It shows the active version beside what the gateway serves **you**, and names the
+page that sets each key in the active version. It doesn't compare the values. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
 groups.
 
 ## Refusals and warnings

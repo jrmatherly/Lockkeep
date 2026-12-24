@@ -287,7 +287,8 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
 
 def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
     """Allowed choices that are less strict than the starter defaults, where the served text
-    doesn't show them. It never raises: any other type is validate_policy's to refuse."""
+    doesn't show them, and Desktop keys on the Gateway lane that newer versions ignore. It never
+    raises: any other type is validate_policy's to refuse."""
     warnings = []
     if _at(policy, "base", "wslInheritsWindowsSettings") is not True:
         warnings.append("base.wslInheritsWindowsSettings is not true, so Claude Code in WSL "

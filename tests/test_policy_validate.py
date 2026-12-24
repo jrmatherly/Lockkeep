@@ -466,6 +466,12 @@ def test_an_ended_tab_key_on_the_gateway_lane_is_shown_as_a_warning():
     assert policy_warnings(p, {**fleet_policy, "desktopHome": "standard"}) == []
 
 
+def test_a_fleet_lane_problem_is_not_reported_for_the_gateway_lane_too():
+    fleet_policy = {**fleet_policy_fixture(), "sessionRetentionHold": True,
+                    "chatSessionRetentionDays": 90, "coworkTabEnabled": False}
+    assert policy_warnings(policy_with_desktop_rows(), fleet_policy) == []
+
+
 JUNK = (None, 3, 1.5, True, "x", "", [], [None], ["x"], {}, {"x": None}, {None: 1}, (1,), {1})
 
 

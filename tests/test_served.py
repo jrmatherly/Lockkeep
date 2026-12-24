@@ -206,7 +206,7 @@ def test_served_key_sources_names_the_page_that_set_each_key():
 
 
 def served_doc(gateway=None, security=None, lane_cli=None) -> dict:
-    return {"gateway": gateway or {},
+    return {"gateway": gateway or {}, "fleet": {"policy": {}},
             "policy": {"base": {}, "security": security or {}, "mcp": {}, "otel": {},
                        "lanes": {"gateway": {"cli": lane_cli or {}, "desktop": {}}}}}
 
@@ -218,8 +218,10 @@ PUSHED = {"telemetry": {"forward_to": [{"url": "https://otel.example.com"}]},
 @pytest.mark.parametrize("surface, key, doc, source", [
     ("cli", "modelPricing", served_doc({"pricing": {"multiplier": 1.2}}), "the gateway itself"),
     ("cli", "env", served_doc(PUSHED), "the gateway itself"),
-    ("cli", "env",
-     served_doc(PUSHED, lane_cli={"set_env": {"X": "y"}}), "Managed policy - Gateway lane"),
+    ("cli", "env", served_doc(lane_cli={"set_env": {"X": "y"}}), "Managed policy - Gateway lane"),
+    # The render always writes `env`, and the gateway serves it empty.
+    ("cli", "env", served_doc({"telemetry": PUSHED["telemetry"]}), "Managed policy (no variables"),
+    ("cli", "env", served_doc({"listen": PUSHED["listen"]}), "Managed policy (no variables"),
     ("desktop", "disabledBuiltinTools",
      served_doc(security={"permissions": {"deny": ["Read(**/.env)", "WebFetch"]}}),
      "Managed policy - permissions.deny"),
@@ -232,10 +234,14 @@ def test_a_key_the_gateway_derives_from_the_active_version_is_not_drift(
 
 @pytest.mark.parametrize("surface, key, doc", [
     ("cli", "modelPricing", served_doc()),
-    ("cli", "env", served_doc({"telemetry": PUSHED["telemetry"]})),     # needs public_url too
     # The gateway turns only a built-in tool's bare name into a disabled tool.
     ("desktop", "disabledBuiltinTools",
      served_doc(security={"permissions": {"deny": ["Read(**/.env)", "Bash(*)", "mcp__x"]}})),
+    # Without a fleet section, or without `desktop` in an import, no Desktop settings are served.
+    ("desktop", "disabledBuiltinTools",
+     {**served_doc(security={"permissions": {"deny": ["WebFetch"]}}), "fleet": None}),
+    ("desktop", "disabledBuiltinTools", {"gateway": {"managed": {"policies": [
+        {"match": {}, "cli": {"permissions": {"deny": ["WebFetch"]}}}]}}}),
 ])
 def test_a_derived_key_without_its_source_is_still_drift(surface, key, doc):
     from app.control_plane.model import served_key_sources
@@ -249,6 +255,47 @@ def test_two_pages_that_both_disable_tools_are_both_named():
     doc["fleet"] = {"policy": {"disabledBuiltinTools": ["WebSearch"]}}
     source = served_key_sources(doc)["desktop"]["disabledBuiltinTools"]
     assert "Fleet lane" in source and "permissions.deny" in source
+
+
+@pytest.mark.parametrize("doc", [
+    served_doc(PUSHED, lane_cli={"set_env": {"X": "y"}}),
+    {"gateway": {**PUSHED, "managed": {"policies": [{"match": {}, "cli": {"env": {"X": "y"}}}]}}},
+])
+def test_env_names_both_sources_because_the_gateway_merges_them(doc):
+    from app.control_plane.model import SOURCE_GATEWAY, served_key_sources
+    source = served_key_sources(doc)["cli"]["env"]
+    assert source.endswith(f" + {SOURCE_GATEWAY}") and not source.startswith(SOURCE_GATEWAY)
+
+
+def test_env_names_every_page_that_sets_a_variable():
+    from app.control_plane.model import served_key_sources
+    doc = served_doc(PUSHED, lane_cli={"set_env": {"A": "1"}})
+    doc["policy"].update(otel={"env": {"B": "2"}}, gateway_env={"C": "3"})
+    source = served_key_sources(doc)["cli"]["env"]
+    for part in ("40-otel", "10-gateway env", "set_env", "the gateway itself"):
+        assert part in source
+
+
+def test_an_import_with_a_group_policy_first_is_labelled_whole():
+    from app.control_plane.model import served_key_sources
+    s = served_key_sources({"gateway": {"managed": {"policies": [
+        {"match": {"groups": ["g"]}, "desktop": {"managedMcpServers": []}},
+        {"match": {}, "cli": {"permissions": {}}}]}}})
+    assert s == {"cli": {"permissions": "Gateway config (managed)"},
+                 "desktop": {"managedMcpServers": "Gateway config (managed)"}}
+
+
+def test_an_authored_model_pricing_replaces_the_rates_of_the_gateway():
+    from app.control_plane.model import served_key_sources
+    doc = {"gateway": {"pricing": {"multiplier": 1.2}, "managed": {"policies": [
+        {"match": {}, "cli": {"modelPricing": {}}}]}}}
+    assert served_key_sources(doc)["cli"]["modelPricing"] == "Gateway config (managed)"
+
+
+@pytest.mark.parametrize("doc", [{}, {"gateway": None}, {"gateway": []}, {"gateway": "x"}])
+def test_a_document_without_a_usable_gateway_section_gives_no_labels(doc):
+    from app.control_plane.model import served_key_sources
+    assert served_key_sources(doc) == {"cli": {}, "desktop": {}}
 
 
 @pytest.mark.parametrize("block", ["cli", "code", "settings"])
