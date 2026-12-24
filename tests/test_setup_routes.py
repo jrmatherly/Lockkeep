@@ -216,7 +216,11 @@ def test_there_is_no_setup_until_the_database_answers(monkeypatch, caplog):
     monkeypatch.setattr(Store, "open", staticmethod(open_))
     caplog.set_level(logging.INFO, logger="uvicorn.error")
     with client() as c:
-        assert c.get("/setup").status_code == 404
+        for r in (c.get("/setup"), c.get("/setup/status"), c.post("/setup/publish")):
+            assert r.status_code == 503 and "database doesn&#39;t answer" in r.text
+            assert "refused" not in r.text and "no-store" in r.headers["cache-control"]
+        assert 'href="/setup/finish">Try again' in r.text        # a link sends a GET
+        assert c.get("/setupx").status_code == 404
         assert "setup code" not in caplog.text
         up = True
         for _ in range(500):
@@ -718,7 +722,7 @@ def test_a_key_that_can_not_be_written_saves_nothing(first_run, monkeypatch, cap
         r = c.post("/setup/providers", data=form)
         first_run.chmod(stat.S_IRWXU)
         assert r.status_code == 422 and "nothing was saved" in r.text and KEY not in r.text
-        assert "PermissionError" in caplog.text and KEY not in caplog.text
+        assert "PermissionError: Permission denied" in caplog.text and KEY not in caplog.text
 
         write, calls = SecretFiles.write, []
 
@@ -730,7 +734,16 @@ def test_a_key_that_can_not_be_written_saves_nothing(first_run, monkeypatch, cap
         monkeypatch.setattr(SecretFiles, "write", second_fails)
         assert c.post("/setup/providers", data=form).status_code == 422
         assert len(calls) == 2
-    assert answers() == {} and list(first_run.iterdir()) == []
+        assert answers() == {} and list(first_run.iterdir()) == []
+
+        def busy(self, file):
+            raise OSError(16, "Resource busy")
+        calls.clear()
+        monkeypatch.setattr(SecretFiles, "delete", busy)
+        assert c.post("/setup/providers", data=form).status_code == 422
+        left, = first_run.iterdir()
+        assert f"{left.name} could not be removed: OSError: Resource busy" in caplog.text
+        assert answers() == {} and KEY not in caplog.text
 
 
 @requires_db
@@ -827,7 +840,8 @@ def test_a_key_whose_file_is_gone_is_missing(first_run, monkeypatch, caplog, gon
             assert ("PROVIDER_MAIN_KEY" in page) == (gone != "the file")
             assert "All saved" not in page and "Nothing is missing" not in page
         assert "saved on" not in c.get("/setup/sign_in").text
-        assert ("can't be read" in caplog.text) == (gone == "the folder")
+        assert ("can't be read: FileNotFoundError: No such file" in caplog.text) == (
+            gone == "the folder")
         # A save of another step keeps only what is there. A folder that can't be read says nothing
         # about that, and it may come back.
         before, r = answers(), save(c, "extras", telemetry_url="https://otel.example.com")
@@ -1086,7 +1100,8 @@ def test_the_setup_publishes_its_answers(gateway):
         assert status(c) == {"state": "waiting", "version": 1, "failure": None}
         page = c.get("/setup/finish").text
         assert "data-setup-wait" in page and "Check again" in page
-        assert 'action="/signin/start"' not in page and 'action="/setup/publish"' not in page
+        assert 'action="/signin/start"' not in page and "data-setup-silent hidden" in page
+        assert "data-setup-offline hidden" in page
         canary(c)
         assert status(c) == {"state": "active", "version": 1, "failure": None}
         page = c.get("/setup/finish").text
@@ -1109,6 +1124,33 @@ def test_a_replica_that_tries_a_version_is_not_silent(gateway):
         with psycopg.connect(TEST_DB, autocommit=True) as conn:
             conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - interval '3 min'")
         assert status(c)["state"] == "waiting"
+
+
+@requires_db
+def test_a_gateway_that_died_during_a_try_can_be_started_again(gateway):
+    def offer() -> tuple:
+        page = c.get("/setup/finish").text
+        assert page.count('action="/setup/publish"') == 1
+        block = page[page.index("data-setup-silent"):page.index("<noscript>")]
+        return block.startswith("data-setup-silent hidden"), 'action="/setup/publish"' in block
+
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        poll(c, "active")
+        poll(c)
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - interval '6 min'")
+            conn.execute("UPDATE control_plane.config_versions "
+                         "SET state_at = now() - interval '4 min'")
+            assert status(c)["state"] == "waiting" and offer() == (True, True)
+            conn.execute("UPDATE control_plane.config_versions "
+                         "SET state_at = now() - interval '6 min'")
+        assert status(c)["state"] == "no_gateway" and offer() == (False, True)
+        save(c, "people", admin_groups="other")
+        assert offer() == (False, False)              # the page has one button, not two
+        publish(c)
+        assert canary(c) == 2
 
 
 @requires_db
@@ -1144,6 +1186,20 @@ def test_an_unfinished_setup_publishes_nothing(first_run, gateway, monkeypatch, 
         text = refused(c.post("/setup/publish"))
         assert message in text and "PROVIDER_MAIN_KEY" not in text
     assert states() == [] and rows("action", "audit_events") == []
+
+
+@requires_db
+def test_an_answer_that_no_longer_fits_is_named_with_the_reason(gateway):
+    with client() as c:
+        answer_all(c)
+        c.post("/setup/sign_in", data={**SIGN_INS["google"][0], "paste_client_secret": KEY,
+                                       "paste_service_account_json": ACCOUNT})
+        why = "must be email addresses, because Google names a group by its email address"
+        text = refused(c.post("/setup/publish"))
+        assert f'The step People isn\'t finished: "Who may change settings" {why}.' in text
+        assert why in c.get("/setup/finish").text
+        assert "admins" not in text
+    assert states() == []
 
 
 @requires_db
@@ -1225,6 +1281,19 @@ def test_a_failed_version_shows_the_reason_and_can_be_corrected(gateway):
         assert changed in c.get("/setup/finish").text
         publish(c)
         assert canary(c) == 2 and status(c)["state"] == "active"
+
+
+@requires_db
+def test_a_failure_without_its_text_says_where_to_look(first_run, gateway, monkeypatch):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        monkeypatch.setattr(main.settings, "secrets_dir", str(first_run / "none"))
+        canary(c, "claude gateway: something new")
+        page = c.get("/setup/finish").text
+        assert "The gateway&#39;s log has it" in page and "the console&#39;s log names" in page
+        assert "Correct this" not in page and "What the gateway said" not in page
+        assert 'action="/setup/publish"' in page
 
 
 @pytest.mark.parametrize("failure, known", [

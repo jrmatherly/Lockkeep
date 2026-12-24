@@ -26,12 +26,13 @@ from app.auth import (
     SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups, decode_jwt_payload_unverified,
     get_signed_in_admin, may_ask_for_key, may_paste_key, same_origin, use_admin_groups_of)
 from app.config import settings
+from app.control_plane.internal_api import NOT_STORED
 from app.control_plane.model import ConfigError, render_checked, sha256_of
 from app.control_plane.secret_files import SecretFile, SecretFiles
 from app.control_plane.setup_checks import address_warning, discovery_problem, redirect_url
 from app.control_plane.setup_document import (
     PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _rows, build_document,
-    check_step, first_unfinished, missing_secrets, needed_secrets)
+    check_step, first_unfinished, missing_secrets, needed_secrets, step_problem)
 from app.control_plane.store import Store, StoreError
 from app.gateway_client import GatewayClient, GatewayError
 
@@ -213,7 +214,7 @@ def _key_files(must_read: bool = False) -> dict[str, SecretFile]:
     try:
         return {f.file: f for f in SecretFiles(Path(settings.secrets_dir)).list()}
     except OSError as e:
-        log.warning("the folder for keys can't be read: %s", type(e).__name__)
+        log.warning("the folder for keys can't be read: %s: %s", type(e).__name__, e.strerror)
         if must_read:
             raise StepError("The console can't read its folder for keys, so nothing changed. "
                             "Check that the folder in SECRETS_DIR exists and lets the console's "
@@ -298,6 +299,7 @@ def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str]
     context = {
         "step": step, "step_names": STEP_NAMES, "unfinished": unfinished,
         "done": STEPS[:STEPS.index(unfinished)] if unfinished else STEPS,
+        "problem": _readable(step_problem(unfinished, answers) or "") if unfinished else "",
         "error": error, "warning": request.query_params.get("warning"),
         "forms": forms, "values": values, "presets": PRESETS, "preset": preset,
         "sign_in_asks": SIGN_IN_PRESETS, "providers": providers, "provider_names": PROVIDERS,
@@ -356,11 +358,14 @@ def _save_keys(request: Request, step: str, form: dict, pasted: dict, answers: d
             written[names[setting]] = files.write(names[setting], value).file
     except (OSError, ValueError) as e:
         for file in written.values():
-            with contextlib.suppress(OSError):
+            try:
                 files.delete(file)
+            except OSError as left:
+                log.warning("the unused key file %s could not be removed: %s: %s", file,
+                            type(left).__name__, left.strerror)
         if isinstance(e, ValueError):
             raise StepError(str(e)) from None
-        log.error("a pasted key could not be saved: %s", type(e).__name__)
+        log.error("a pasted key could not be saved: %s: %s", type(e).__name__, e.strerror)
         raise StepError("The console couldn't write the key to its folder, so nothing was saved. "
                         "Check that the folder in SECRETS_DIR exists, has space, and lets the "
                         "console's user write to it") from None
@@ -395,8 +400,7 @@ async def _published(store: Store) -> dict | None:
 async def _progress(store: Store, version: dict) -> str:
     if version["state"] != "candidate":
         return version["state"]
-    # A replica doesn't poll while it tries a version.
-    return "waiting" if version["canary_pod"] or await store.gateway_polls() else "no_gateway"
+    return "waiting" if await store.gateway_polls() else "no_gateway"
 
 
 def _is_changed(answers: dict, version: dict) -> bool:
@@ -415,7 +419,8 @@ async def _finish_page(request: Request, error: str | None = None, **more) -> HT
             "version": version, "progress": await _progress(store, version),
             "is_changed": _is_changed(answers, version),
             "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
-            "meaning": plain_failure(version["failure"] or ""), **more}
+            "meaning": plain_failure(version["failure"] or ""),
+            "is_stored": version["failure"] != NOT_STORED, **more}
     return _step_page(request, "finish", answers, error=error, **more)
 
 
@@ -435,7 +440,8 @@ async def _publish(request: Request) -> None:
         names = ", ".join(name.upper() for name in missing_secrets(answers))
         raise StepError(f"These keys are missing: {names}")
     if step:
-        raise StepError(f"The step {STEP_NAMES[step]} needs an answer")
+        raise StepError(f"The step {STEP_NAMES[step]} isn't finished: "
+                        f"{_readable(step_problem(step, answers))}")
     document = build_document(answers)
     rendered = render_checked(document)
     waiting = next((v for v in await store.list_versions(1) if v["state"] == "candidate"), None)

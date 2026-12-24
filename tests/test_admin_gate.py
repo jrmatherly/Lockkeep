@@ -98,6 +98,13 @@ def test_a_new_database_lets_nobody_in(truncate_db, caplog):
     assert "nobody can use the console" in caplog.text
 
 
+def test_the_log_says_how_many_groups_the_console_ignores(caplog):
+    auth.use_admin_groups_of(document(["${OWNERS}", "x-${ADMINS}"]), at_start=True)
+    assert "nobody can use the console" in caplog.text
+    assert "2 ignored" in caplog.text and "${NAME}" in caplog.text
+    assert "OWNERS" not in caplog.text and "ADMINS" not in caplog.text
+
+
 @requires_db
 def test_an_accepted_version_changes_the_groups_at_once(truncate_db):
     with TestClient(main.app) as c:

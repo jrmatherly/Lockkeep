@@ -157,3 +157,5 @@ def test_redact_fails_when_a_file_cannot_be_read(files, tmp_path, monkeypatch, c
     with pytest.raises(OSError, match=NAME) as e:
         files.redact("text")
     assert VALUE not in str(e.value) and "xff" not in str(e.value)
+    assert ("Permission denied" in str(e.value)) == (content is None)
+    assert "codec" not in str(e.value)

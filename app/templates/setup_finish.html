@@ -11,6 +11,12 @@
 <dt>{{ name }}</dt><dd>{% if value %}{% for line in value.splitlines() %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="text-secondary">{{ blank }}</span>{% endif %}</dd>
 {% endmacro %}
 
+{% macro start() %}
+<form method="post" action="/setup/publish">
+  <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
+</form>
+{% endmacro %}
+
 {% block content %}
 <div class="page-header">
   <h1>Check your answers</h1>
@@ -37,7 +43,7 @@
 </div>
 {% endif %}
 {% if unfinished %}
-<div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.</div>
+<div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.{% if problem %} The reason: {{ problem }}.{% endif %}</div>
 {% endif %}
 {% for name in without_model %}
 <div class="alert alert--warning"><strong>No model for {{ name }}.</strong> The gateway doesn't know which model IDs this provider uses, so nobody gets an answer from it. Add its models under <a href="/setup/providers">Model providers</a>.</div>
@@ -102,13 +108,19 @@
     {% elif progress in ("waiting", "no_gateway") %}
     <div data-setup-wait>
       <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
-      <div class="alert alert--warning" role="status" data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}><strong>No gateway has asked for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more.</div>
+      <div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
+      <div data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}>
+      <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself, or you can start again here.</div>
+      {% if is_changed is false %}{{ start() }}{% endif %}
+      </div>
       <noscript><p><a href="/setup/finish#gateway">Check again</a></p></noscript>
     </div>
     {% elif progress == "failed" %}
-    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {{ meaning or "" }} Correct this, then start it again.</div>
+    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {% if is_stored %}{{ meaning or "" }} Correct this, then start it again.{% else %}{{ version.failure }}{% endif %}</div>
+    {% if is_stored %}
     <p id="failure-name">What the gateway said:</p>
     <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
+    {% endif %}
     {% elif is_changed is false %}
     <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close for good.</p>
     <form method="post" action="/signin/start">
@@ -119,9 +131,7 @@
     <div class="alert alert--info">The gateway doesn't have your last change yet. Start it again to use the change.</div>
     {% endif %}
     {% if not version or progress == "failed" or is_changed is not false %}
-    <form method="post" action="/setup/publish">
-      <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
-    </form>
+    {{ start() }}
     {% endif %}
   </div>
 </div>

@@ -11,7 +11,8 @@ as soon as its version is active.
 
 Write each group exactly as your identity provider puts it in the token, in the same case. That is a name for
 most providers, and an object ID for Microsoft Entra ID. Write the group itself, because the console ignores
-an entry with a `${NAME}` reference.
+an entry with a `${NAME}` reference. The version then gets a warning, and if there is no other group, nobody can
+use the console.
 
 **The console's check is the only one on the configuration pages**, because they work on the console's own
 database. Anybody in one of these groups can change what every device gets.

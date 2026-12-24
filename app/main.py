@@ -37,7 +37,7 @@ from app.auth import (
     use_admin_groups_of,
 )
 from app.config import settings
-from app.control_plane.internal_api import _db_error
+from app.control_plane.internal_api import _db_error, setup_error_page
 from app.control_plane.internal_api import router as internal_router
 from app.control_plane.routes import router as config_router
 from app.control_plane.setup_routes import open_setup, setup_state, setup_unlocked
@@ -132,6 +132,9 @@ app.include_router(setup_router)
 # What works during a first run. The supervisor needs /internal, and the setup ends with a sign-in.
 FREE_PATHS = ("/signin/start", "/signin/poll", "/signout", "/healthz", "/readyz")
 FREE_FOLDERS = ("/setup/", "/static/", "/internal/")
+# Without the reason from the log: anybody can read this, and the reason can name the server.
+NO_DATABASE = ("The console's database doesn't answer yet. The console keeps trying, and its log "
+               "says why.")
 
 
 @app.middleware("http")
@@ -140,6 +143,9 @@ async def setup_comes_first(request: Request, call_next):
     if (setup_state(request) == "first_run" and path not in FREE_PATHS
             and not f"{path}/".startswith(FREE_FOLDERS)):
         return RedirectResponse("/setup", status_code=303)
+    if (f"{path}/".startswith("/setup/") and settings.control_plane_database_url
+            and app.state.store is None):
+        return setup_error_page(request, NO_DATABASE, 503)       # nobody knows whether it is open
     return await call_next(request)
 
 

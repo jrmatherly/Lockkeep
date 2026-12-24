@@ -119,6 +119,23 @@ def test_a_database_without_its_password_stops_the_start(install):
     assert install(OLD_VOLUME="lockkeep_postgres").returncode == 0
 
 
+def test_a_failed_look_at_the_volumes_stops_the_start(install):
+    r = install(FAIL="volume ls")
+    assert r.returncode == 1
+    assert "volumes" in r.stderr and "./install.sh" in r.stderr
+    assert not install.env_file.exists() and "compose up" not in install.calls()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_file_of_another_user_is_not_called_empty(install):
+    install("--env-only")
+    install.env_file.chmod(0)
+    r = install()
+    assert r.returncode == 1
+    assert "You can't read the file .env. Run this as the user who created it." in r.stderr
+    assert "compose up" not in install.calls()
+
+
 def test_an_unknown_argument_starts_nothing(install):
     assert install("--help").returncode == 2
     assert not install.env_file.exists()

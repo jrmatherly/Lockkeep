@@ -42,8 +42,10 @@ reported as `failed` with the gateway's error output. The supervisor then stops 
 the next version that you publish. It does the same when somebody cancels the first version during the try.
 During the start, the log then says that the version `is not in use`.
 
-An active or fallback config that never becomes ready makes the supervisor exit with the reason. A
-last-good config that never becomes ready doesn't.
+When the active version never becomes ready, the supervisor asks for a candidate and tries it. So a corrected
+version that you publish is used, even when no replica runs. If there is none, or it fails too, the supervisor
+exits with the reason of the active version, and asks again when the container starts again. A fallback config that
+never becomes ready also makes it exit with the reason. A last-good config that never becomes ready doesn't.
 
 ### Every poll
 

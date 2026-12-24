@@ -238,11 +238,15 @@ class Store:
             return await cur.fetchall()
 
     async def gateway_polls(self) -> bool:
-        """Whether any replica has asked for its config lately."""
+        """Whether any replica has asked for its config lately. One that tries a version doesn't,
+        so its claim counts until another replica may take it over."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT EXISTS (SELECT 1 FROM control_plane.pod_status "
-                f"WHERE seen_at > now() - interval '{QUIET_POD}') AS polls"
+                f"WHERE seen_at > now() - interval '{QUIET_POD}') "
+                "OR EXISTS (SELECT 1 FROM control_plane.config_versions "
+                "WHERE state = 'candidate' AND canary_pod IS NOT NULL "
+                f"AND state_at >= now() - interval '{STALE_CLAIM}') AS polls"
             )
             return (await cur.fetchone())["polls"]
 

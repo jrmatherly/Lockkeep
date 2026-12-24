@@ -65,7 +65,7 @@ while the active version needs the newer one.
 | What | What happens |
 |---|---|
 | The console | The gateway keeps running. A replica that restarts uses its last good config |
-| The console's database | If it goes away while the console runs, the configuration pages show the error, and the spend pages work. A console that starts without it doesn't know the admin groups, so it lets nobody in until it can connect. It tries every 15 seconds. Until then `/readyz` answers "not ready", and the log has the error |
+| The console's database | If it goes away while the console runs, the configuration pages show the error, and the spend pages work. A console that starts without it doesn't know the admin groups, so it lets nobody in until it can connect. It tries every 15 seconds. Until then `/readyz` answers "not ready", `/setup` says that the database doesn't answer, and the log has the error |
 | The gateway's database | The gateway isn't ready until the database is back |
 | The console's database is new and empty | The console opens its setup, and nobody is an admin until the setup is finished. A gateway keeps its last good config, and a new pod waits for the first version that the setup publishes. To bring the old settings back, see [Recovery](../gateway/README.md#recovery) |
 

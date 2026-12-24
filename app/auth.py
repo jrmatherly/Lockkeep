@@ -68,15 +68,18 @@ class TokenTooLarge(Exception):
     """The session cookie for this token would be longer than a browser takes."""
 
 
-def admin_groups_of(document: dict) -> list[str]:
-    """The groups that `gateway.admin.admin_groups` names, or [] when it is malformed. A
-    `${NAME}` reference is left out, because only the gateway knows its value."""
+def _stored_groups(document: dict) -> list[str]:
+    """What `gateway.admin.admin_groups` holds, or [] when it is malformed."""
     node: Any = document
     for key in ("gateway", "admin", "admin_groups"):
         node = node.get(key) if isinstance(node, dict) else None
-    if not isinstance(node, list):
-        return []
-    return [g for g in node if isinstance(g, str) and g and "${" not in g]
+    return [g for g in node if isinstance(g, str) and g] if isinstance(node, list) else []
+
+
+def admin_groups_of(document: dict) -> list[str]:
+    """The groups that `gateway.admin.admin_groups` names. A `${NAME}` reference is left out,
+    because only the gateway knows its value."""
+    return [g for g in _stored_groups(document) if "${" not in g]
 
 
 def admin_groups() -> list[str]:
@@ -101,7 +104,9 @@ def use_admin_groups_of(document: dict | None, at_start: bool = False) -> None:
         log.info("console admin gate: %d group(s)", len(groups))
     else:
         # /readyz stays green, so only the log says why every sign-in lands on /not-authorized.
-        log.warning("no active version that names an admin group; nobody can use the console")
+        log.warning("no active version that names an admin group (%d ignored, because only the "
+                    "gateway knows the value of a ${NAME} reference); nobody can use the console",
+                    sum("${" in g for g in _stored_groups(document or {})))
 
 
 def _session_options() -> dict[str, Any]:

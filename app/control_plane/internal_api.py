@@ -54,25 +54,29 @@ def _store(request: Request) -> Store:
     return store
 
 
+def setup_error_page(request: Request, reason: str, status: int):
+    """The setup's own page for a database that doesn't work, because all its pages need one."""
+    # The page links there, and a link sends a GET, which not every address of a form has.
+    path = request.scope["path"]
+    if request.method != "GET":
+        path = "/setup/finish" if path == "/setup/publish" else "/setup"
+    return request.app.state.templates.TemplateResponse(
+        request, "setup_error.html", {"reason": reason, "path": path}, status_code=status,
+        headers={"Cache-Control": "no-store"})
+
+
 async def _db_error(request: Request, exc: Exception):
     """A psycopg.Error that no route caught: the banner for the admin pages, and a page of its own
-    for the setup, whose pages all need the database. For the supervisors,
-    an OperationalError (connection lost, pool timeout) gets the same answer as store None, and
-    any other one is a bug and a 500. Always logged with the stack -- a transient answer must
-    never hide a real failure."""
+    for the setup. For the supervisors, an OperationalError (connection lost, pool timeout) gets
+    the same answer as store None, and any other one is a bug and a 500. Always logged with the
+    stack -- a transient answer must never hide a real failure."""
     log_error(exc, f" on {request.method} {request.url.path}")
     if request.url.path.startswith("/config"):
         msg = f"Control plane database error: {error_text(exc)}"
         return RedirectResponse(f"/config?error={quote(msg)}", status_code=303)
     if request.scope["path"].startswith("/setup"):
-        # The page links there, and a link sends a GET, which not every address of a form has.
-        path = request.scope["path"]
-        if request.method != "GET":
-            path = "/setup/finish" if path == "/setup/publish" else "/setup"
-        return request.app.state.templates.TemplateResponse(
-            request, "setup_error.html", {"reason": error_text(exc), "path": path},
-            status_code=503 if isinstance(exc, OperationalError) else 500,
-            headers={"Cache-Control": "no-store"})
+        return setup_error_page(request, error_text(exc),
+                                503 if isinstance(exc, OperationalError) else 500)
     if isinstance(exc, OperationalError):
         return JSONResponse(status_code=503,
                             content={"detail": "control plane database unavailable"})
@@ -153,6 +157,9 @@ async def candidate_config(
 
 
 FAILURE_MAX = 64_000
+NOT_STORED = ("The failure text is not stored, because the console could not check it for keys. "
+              "The gateway's log has it, and the console's log names the file or folder that the "
+              "console could not read.")
 
 
 def stored_failure(text: str) -> str:
@@ -163,7 +170,7 @@ def stored_failure(text: str) -> str:
             text = SecretFiles(Path(settings.secrets_dir)).redact(text)
         except OSError as e:                     # the result of the canary matters more
             logging.getLogger("uvicorn.error").warning("failure text not stored: %s", e)
-            return "The failure text is not stored, because a key file could not be checked."
+            return NOT_STORED
     if len(text) <= FAILURE_MAX:
         return redact(text)
     head = text[:FAILURE_MAX]

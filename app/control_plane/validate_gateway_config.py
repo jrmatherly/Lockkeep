@@ -611,8 +611,13 @@ def _telemetry(d: dict, refuse, warn) -> None:
 
 def _admin(d: dict, refuse, warn) -> None:
     admin = d.get("admin", {})
-    if not _is_text_list(admin.get("admin_groups")):
+    groups = admin.get("admin_groups")
+    if not _is_text_list(groups):
         refuse("admin: admin_groups must be a non-empty list of non-empty strings")
+    elif ignored := sum("${" in group for group in groups):
+        warn(f"admin: {ignored} of {len(groups)} admin_groups hold a ${{NAME}} reference. The "
+             "console ignores such a group, because only the gateway knows its value. If there is "
+             "no other group, nobody can use the console")
     if admin.get("group_limit_mode", "min") not in ("min", "max"):
         refuse("admin: group_limit_mode must be min or max")
     if not isinstance(admin.get("blocked_message", ""), str):

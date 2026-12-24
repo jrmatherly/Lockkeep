@@ -51,7 +51,9 @@
   var setupWait = document.querySelector("[data-setup-wait]");
   if (setupWait) {
     var silent = setupWait.querySelector("[data-setup-silent]");
+    var offline = setupWait.querySelector("[data-setup-offline]");
     var silentSince = silent.hidden ? null : 0;
+    var failures = 0;                             // in a row, and one says nothing
     var askSetup = function () {
       fetch("/setup/status").then(function (r) {
         if (r.redirected || r.status === 404) {   // locked, or finished in another window
@@ -60,6 +62,8 @@
         }
         if (!r.ok) throw new Error(r.status);
         return r.json().then(function (now) {
+          failures = 0;
+          offline.hidden = true;
           if (now.state === "failed" || now.state === "active") {
             // Only a reload shows the new page when the address stays the same.
             if (location.pathname === "/setup/finish") location.reload();
@@ -72,6 +76,7 @@
           setTimeout(askSetup, 2000);
         });
       }).catch(function () {
+        offline.hidden = ++failures < 5;
         setTimeout(askSetup, 2000);
       });
     };

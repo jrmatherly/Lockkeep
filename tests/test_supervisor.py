@@ -943,6 +943,58 @@ def test_boot_exits_with_the_reason_when_the_active_config_never_becomes_ready(t
     assert "zod: refused" in str(ei.value)          # the binary's own stderr rides along
 
 
+ACTIVE = {"id": 1, "sha256": "s1", "yaml": "a: 1\n"}
+
+
+def test_boot_tries_a_corrected_version_when_the_active_one_does_not_start(tmp_path):
+    """Otherwise the correction would wait for a gateway that only exits and starts again."""
+    h = Harness(tmp_path, active=ACTIVE, candidate=GOOD, ready_script=[False, True],
+                tails=["issuer gone"])
+    children, spawn = _spawn_recording(h)
+    s = h.make()
+    s.spawn = spawn
+    fetch, hung = h.fetch, []
+
+    def recording_fetch(path):
+        hung.append(any(c.poll() is None for c in children))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["a: 1\n", "a: 2\n"] and s.current_id == 2 and s.current_sha == "s2"
+    assert h.posts == [
+        ("/internal/config/2/report", {"pod": "pod-a", "ok": True, "failure": None})]
+    assert hung == [False, False] and s.child.poll() is None
+
+
+def test_boot_reports_a_corrected_version_that_fails_too_and_exits(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, candidate=BROKEN | {"id": 2}, ready_script=[False] * 2,
+                tails=["issuer gone", "zod: refused"])
+    s = h.make()
+    with pytest.raises(SystemExit) as ei:
+        s.boot()
+    assert "active config did not become ready" in str(ei.value)
+    assert "issuer gone" in str(ei.value) and "zod" not in str(ei.value)
+    (path, body), = h.posts
+    assert path == "/internal/config/2/report" and body["ok"] is False
+    assert "zod: refused" in body["failure"] and "previous" not in body["failure"]
+
+
+def test_boot_exits_when_the_corrected_version_was_withdrawn(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, candidate=GOOD, ready_script=[False, True])
+    answering(h, {"error": 409})
+    s = h.make()
+    with pytest.raises(SystemExit, match="active config did not become ready"):
+        s.boot()
+    assert s.child is None
+
+
+def test_boot_exits_with_the_reason_when_the_console_goes_away_after_the_active_version(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, ready_script=[False], tails=["issuer gone"],
+                candidate_script=[supervisor.Unreachable("refused")])
+    with pytest.raises(SystemExit, match="issuer gone"):
+        h.make().boot()
+
+
 def test_boot_exits_when_the_fallback_never_becomes_ready(tmp_path):
     fallback = tmp_path / "fallback.yaml"
     fallback.write_text("broken\n")

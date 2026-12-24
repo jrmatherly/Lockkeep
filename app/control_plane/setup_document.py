@@ -270,7 +270,7 @@ def _stored(step: str, answers: dict) -> dict:
 def _as_form(stored) -> dict[str, str]:
     """A stored answer as the form that gives it."""
     if not isinstance(stored, dict):
-        raise StepError("a step has no answer yet")
+        raise StepError("it has no answer yet")
     form = dict.fromkeys(_READERS, "")
     for field, value in stored.items():
         if isinstance(value, list) and all(isinstance(x, str) for x in value):
@@ -468,16 +468,23 @@ def missing_secrets(answers: dict) -> list[str]:
     return [name for name in needed_secrets(answers) if not _saved(name, answers)]
 
 
+def step_problem(step: str, answers: dict) -> str | None:
+    """Why the stored answer of a step can't be used, or None. A missing key is no problem here."""
+    try:
+        if step == "providers":
+            _stored_providers(answers)
+        elif step in _FORMS:
+            _stored(step, answers)
+    except StepError as e:
+        return str(e)
+    return None
+
+
 def first_unfinished(answers: dict, can_paste_keys: bool) -> str | None:
     """The first step that still needs an answer. Without a folder for keys, the operator sets the
     variables, and nothing here can see them."""
     for step in STEPS[:-1]:
-        try:
-            if step == "providers":
-                _stored_providers(answers)
-            else:
-                _stored(step, answers)
-        except StepError:
+        if step_problem(step, answers):
             return step
     return "secrets" if can_paste_keys and missing_secrets(answers) else None
 

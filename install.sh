@@ -35,8 +35,11 @@ if [ "$*" = "" ]; then
 	docker info >/dev/null 2>&1 ||
 		fail "Docker doesn't answer. Start Docker, check that you may use it (\"docker info\" says why not)," \
 			"then run ./install.sh again."
-	if [ ! -e .env ] && [ -n "$(docker volume ls -q -f name='^lockkeep_postgres$')" ]; then
-		fail "Docker still has the database of an earlier install, but its password isn't here." \
+	if [ ! -e .env ]; then
+		volume=$(docker volume ls -q -f name='^lockkeep_postgres$') ||
+			fail "Docker couldn't list its volumes, so an earlier install could be there. The lines above say why." \
+				"Then run ./install.sh again."
+		[ -z "$volume" ] || fail "Docker still has the database of an earlier install, but its password isn't here." \
 			"Copy the .env of that install into this folder. Or delete that install with all its data:" \
 			"./install.sh --env-only && docker compose down -v. Then run ./install.sh again."
 	fi
@@ -52,6 +55,7 @@ if [ ! -e .env ]; then
 	mv .env.new .env	# complete or not there
 	echo "Created .env with new random passwords. Keep it. The database can't be opened without it."
 fi
+[ -r .env ] || fail "You can't read the file .env. Run this as the user who created it."
 for name in $names; do
 	[ -n "$(value "$name")" ] ||
 		fail "The file .env has no value for $name. Add a line with $name= and at least 32 random letters" \

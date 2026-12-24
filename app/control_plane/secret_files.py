@@ -86,8 +86,11 @@ class SecretFiles:
         for saved in self.list():
             try:
                 content = (self._folder / saved.file).read_bytes().decode()
-            except (OSError, UnicodeDecodeError) as e:       # the second one quotes the content
-                raise OSError(f"{saved.name} can't be read: {type(e).__name__}") from None
+            except OSError as e:
+                raise OSError(f"{saved.file} can't be read: {type(e).__name__}: {e.strerror}"
+                              ) from None
+            except UnicodeDecodeError as e:                  # its text quotes the content
+                raise OSError(f"{saved.file} can't be read: {type(e).__name__}") from None
             # A form sends CRLF, and a program may quote it as LF.
             for whole in (content, content.replace("\r\n", "\n")):
                 parts |= {whole, json.dumps(whole, ensure_ascii=False)[1:-1]}

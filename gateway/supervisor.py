@@ -3,7 +3,8 @@
 
 Runs the closed `claude gateway` binary as a child and owns its config file:
   boot  -> fetch the ACTIVE version from the control plane -> write it under
-           /tmp -> spawn -> wait for /readyz. Console UNREACHABLE: boot from the
+           /tmp -> spawn -> wait for /readyz. Not ready: canary a waiting
+           CANDIDATE, and exit when that isn't in use either. Console UNREACHABLE: boot from the
            last-good file (written only after a config became ready). Console
            ANSWERS no-active/401/403: the last-good file, then the mounted
            fallback file, then canary the first CANDIDATE. With none of these,
@@ -146,13 +147,24 @@ class Supervisor:
                 if active:
                     self.log(f"supervisor: booting with active v{active['id']} "
                              f"({active['sha256'][:12]})")
-                    if not self._apply(active["yaml"], active["sha256"]):
-                        # A published version passed a canary elsewhere; not ready HERE is an
-                        # env mismatch worth a crashloop -- say why, the tail was echoed live.
-                        raise SystemExit("supervisor: active config did not become ready on "
-                                         f"boot: {self.last_error}")
-                    self.current_id = active["id"]
-                    return
+                    if self._apply(active["yaml"], active["sha256"]):
+                        self.current_id = active["id"]
+                        return
+                    why = self.last_error
+                    self._drop_child()   # one that hangs could still become ready
+                    # The correction may wait already, and no other replica may be there to try it.
+                    try:
+                        candidate = self.fetch(f"/internal/config/candidate?pod={self.pod}")
+                    except Unreachable:
+                        candidate = None
+                    if candidate:
+                        self._canary(candidate)
+                        if self.current_id is not None:
+                            return
+                    # A published version passed a canary elsewhere; not ready HERE is an
+                    # env mismatch worth a crashloop -- say why, the tail was echoed live.
+                    raise SystemExit("supervisor: active config did not become ready on "
+                                     f"boot: {why}")
                 # The console answered without a config (no active / 401 / 403 / other 4xx):
                 # what THIS pod last served ready beats the older mounted file.
                 if self._boot_file(self.last_good_path, "last-good", "no active version"):
