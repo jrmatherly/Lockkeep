@@ -1,0 +1,292 @@
+# Set up a new install
+
+You will install Lockkeep on one computer, answer its questions in a browser, and sign in as an admin of a
+working gateway.
+
+The **gateway** is the Claude apps gateway, a server program from Anthropic. It stands between Claude on
+people's computers and the company that runs the models for you. **Lockkeep** is the web console that sets the
+gateway up and changes its settings later.
+
+## Before you start
+
+You need these things:
+
+- **A computer with Docker.** On a Mac or a Windows PC, [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
+  has everything. On Linux, install Docker Engine with the Compose plugin. The commands below are for a Mac or
+  Linux, and were tested on a Mac.
+- **A sign-in provider.** This is the service that keeps your people's accounts, such as Microsoft Entra ID, Okta
+  or Google Workspace. It must support OpenID Connect. You must be allowed to add an application there.
+- **A group with you in it** at that provider. Its members will be the admins.
+- **A model provider.** This is Anthropic, Amazon Bedrock, Google Cloud or Microsoft Foundry, with a key or a
+  cloud role for it.
+
+**Will other people use this gateway?** Then it needs an `https://` address, and it is less work to choose it
+now. Read [Use an https address](#use-an-https-address) before you start step 2. To try Lockkeep alone, you
+need no address of your own.
+
+## 1. Start it
+
+Get the code and run one command:
+
+```bash
+git clone https://github.com/jrmatherly/Lockkeep.git
+cd Lockkeep
+./install.sh
+```
+
+The first run downloads and builds everything, so it takes longer than a later one. At the end, it prints three
+things:
+
+- the console's address, `http://localhost:8090`
+- the gateway's address, `http://localhost:8091`
+- the setup code
+
+If the command stops with a message, do what the message says and run `./install.sh` again. You can run it as
+often as you like. It doesn't change your answers.
+
+The command also creates the file `.env`, with random passwords for this install. Keep this file, and don't show
+it to anybody.
+
+## 2. Enter the setup code
+
+Open `http://localhost:8090` and enter the setup code. The code shows that you may change this server.
+
+If Lockkeep runs on another computer without a browser, forward its ports 8090 and 8091 through SSH to the same
+ports on yours. Then the addresses in this guide work on your computer.
+
+You can stop at any time. The console keeps your answers, and you can go back to any step.
+
+## 3. Organization
+
+Enter a few names, and the gateway's address.
+
+| Question | Answer |
+|---|---|
+| Display name | The name that people see |
+| Short name | A name for files, such as `example`. Choose it once |
+| DNS prefix | Your domain in reverse, such as `com.example`. Choose it once |
+| The gateway's address | `http://localhost:8091`, or your `https://` address for the gateway |
+
+This is the address of the gateway, not the address of the page that you are looking at. Leave **Proxies in
+front of the gateway** blank, unless you use an `https://` address.
+
+## 4. Sign-in
+
+Choose your sign-in provider. The page then has two parts.
+
+First, open your provider's own admin page and add a web application for OpenID Connect. Many providers call it
+a confidential client. Give it the redirect address that the setup page shows, which is
+`http://localhost:8091/oauth/callback` if you kept the address from step 3.
+
+Then copy what the provider gives you into the setup page: its address, the client ID and the client secret.
+
+| Provider | Its address | What to do about groups |
+|---|---|---|
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Add a groups claim to the application |
+| Okta, org authorization server | Your Okta address, without a path | Allow your groups in the application's groups claim filter |
+| Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token |
+| Google Workspace | The page knows it | Google doesn't send groups. Create a service account with domain-wide delegation for the scope that the page shows, and paste its key file. Also enter the email address of a Workspace administrator |
+| Keycloak | The Keycloak address, followed by `/realms/<realm>` | Use roles. Turn on **Add to ID token** in the mapper for the roles. For realm roles, the groups claim is `/realm_access/roles` |
+| Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked |
+| Dex | Choose **Another provider**. The address is Dex's `issuer` | Enter the scopes `openid profile email offline_access groups` |
+| Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups |
+
+**What was tried.** Sign-in was tested with Dex and Pocket ID. The rows for the other providers follow
+[Anthropic's guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the
+providers' own documentation, and are untested here.
+
+A provider that runs on the same computer can't have a `localhost` address here. The gateway refuses such an
+address, because it runs in a container of its own. Use a name that the container can reach.
+
+After you save, the console checks the provider's address. A yellow message says what looks wrong. Your answer is
+saved anyway, because the gateway may reach a server that the console can't.
+
+## 5. People
+
+Enter the group whose members may change settings. **You must be in this group,** or you can't finish the setup.
+
+Write the group exactly as your provider sends it. Upper and lower case count.
+
+| Provider | What to enter |
+|---|---|
+| Microsoft Entra ID | The object ID of the group, such as `00000000-0000-4000-8000-000000000001` |
+| Google Workspace | The email address of the group |
+| Keycloak | The name of the role |
+| Most others | The name of the group |
+
+**Who may use Claude** is optional. If you leave it blank, everybody who can sign in at your provider can use
+Claude through this gateway.
+
+## 6. Model providers
+
+Choose who runs the models for you, and paste the key.
+
+| Provider | What you need |
+|---|---|
+| Anthropic | An API key from the [Claude Console](https://platform.claude.com). Leave the address blank |
+| A proxy that works like Anthropic's API | Choose **Anthropic**. Enter the proxy's `https://` address and its key |
+| Amazon Bedrock | A region, and an access key or an AWS role. If nobody in your AWS account has used Claude yet, submit Anthropic's use case form in the Bedrock console first. Outside the US regions, add each model under **Models** |
+| Google Cloud | A project ID and a region, and the key file of a service account or a role of the computer. The service account needs the role `roles/aiplatform.user`. Turn on the Claude models in Model Garden first |
+| Microsoft Foundry | The resource name, and an API key or an Azure identity. Add each model under **Models**, with the name of your deployment |
+
+You can add more than one provider. The gateway uses the first one, and goes to the next when it fails.
+
+**What was tried.** Real answers from a model came back through a proxy that works like Anthropic's API. The other
+rows follow [Anthropic's reference](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams), and
+are untested here.
+
+## 7. Extras and keys
+
+**Extras** has two optional settings. Keep them as they are if you aren't sure.
+
+**Keys** lists each key that is still missing, with a link to the step where you paste it. When nothing is
+missing, select **Continue**.
+
+A pasted key goes into a file that only the console and the gateway can read. It isn't in the database, and no
+page shows it again.
+
+## 8. Start the gateway and sign in
+
+1. Check your answers, and select **Start the gateway with these answers**.
+2. Wait until the page says **The gateway runs with your answers**. This usually takes less than a minute. If the
+   gateway can't start, the page shows the reason. Correct the answer and start it again.
+3. Select **Sign in to finish**, and then **Open verification page**. A new tab opens.
+4. Check that both pages show the same code, and select **This matches my device — continue**.
+5. Sign in with your own account.
+
+The first tab continues by itself and opens **Effective spend**. You are signed in as an admin, and the setup
+pages are gone.
+
+If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered.
+Correct the group on **People**, start the gateway again, and sign in again.
+
+If the sign-in itself fails, the reason is only in the gateway's log:
+
+```bash
+docker compose logs gateway | grep "token exchange failed"
+```
+
+## What to do next
+
+**Send a first message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
+now. On your own computer, add these two settings to `~/.claude/settings.json`:
+
+```json
+{
+  "forceLoginMethod": "gateway",
+  "forceLoginGatewayUrl": "http://localhost:8091"
+}
+```
+
+Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message. Anthropic describes how to
+[set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
+
+**Set a spend limit.** [Sign in and manage spend](console.md) describes the pages.
+
+**Change a setting later.** [Which configuration page to use](configuration-pages.md) helps you choose the page,
+and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway.
+
+## Use an https address
+
+Both addresses answer on this computer only. For other people, you need two names with HTTPS certificates, such
+as `https://gateway.example.com` for the gateway and `https://lockkeep.example.com` for the console.
+
+Install a reverse proxy, such as Caddy or nginx, on the same computer. It has to do this:
+
+| Name | Pass requests on to |
+|---|---|
+| `https://gateway.example.com` | `http://127.0.0.1:8091` |
+| `https://lockkeep.example.com` | `http://127.0.0.1:8090` |
+
+**Keep both names inside your own network.** Claude Code refuses a gateway whose name leads to a public address.
+Whoever controls the console can change what runs on people's computers, so let only admins reach it.
+
+### During the setup
+
+1. Add a line with the console's address to `.env`:
+
+   ```bash
+   echo "PUBLIC_URL=https://lockkeep.example.com" >> .env
+   ./install.sh
+   ```
+
+2. Open `https://lockkeep.example.com` from now on, not `http://localhost:8090`. On the old address, some browsers
+   drop the console's cookie, and the setup code page comes back each time.
+3. On **Organization**, enter the gateway's `https://` address. The redirect address on **Sign-in** changes with
+   it, so register the new one at your provider.
+4. In **Proxies in front of the gateway**, enter the address that this command prints:
+
+   ```bash
+   docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' lockkeep_default
+   ```
+
+   Without it, the gateway counts all people as one, and they share one limit on sign-ins. Your proxy must add each
+   person's address to the `X-Forwarded-For` header. After a sign-in, `client_ip` in the gateway's log should be
+   the person's own address. If it is another address than the one you entered, enter that one.
+
+### After the setup
+
+1. At your sign-in provider, add the new redirect address, `https://gateway.example.com/oauth/callback`.
+2. In the console, open **Gateway config** and select the active version. Copy its YAML.
+3. Paste it into the import box on **Gateway config**. Delete the `managed:` block, up to the next line that
+   isn't indented. Change `public_url` to `https://gateway.example.com`. Select **Save draft**.
+4. Select **Publish** next to the new version, and wait until it is `active`.
+5. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
+6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
+   address is a part of each sign-in.
+
+## Back it up
+
+Three things belong to a backup: the database, the folder with the keys, and `.env`. **Protect the backup like
+the keys themselves,** because it holds them.
+
+```bash
+umask 077
+mkdir -p ../lockkeep-backup
+docker compose exec -T postgres pg_dump -U postgres -Fc claude_gateway > ../lockkeep-backup/database.dump
+docker compose exec -T console tar -C /secrets -cf - . > ../lockkeep-backup/secrets.tar
+cp .env ../lockkeep-backup/env
+```
+
+To bring it back into a new, empty install, start with the old `.env`:
+
+```bash
+cp ../lockkeep-backup/env .env
+./install.sh
+docker compose stop console gateway
+docker compose exec -T postgres pg_restore -U postgres -d claude_gateway --clean --if-exists < ../lockkeep-backup/database.dump
+docker compose run --rm --no-deps -T --user 10001:1000 console tar -C /secrets -xf - < ../lockkeep-backup/secrets.tar
+./install.sh
+```
+
+If you lost the database and have no backup, see [Recovery](../gateway/README.md#recovery).
+
+## Stop, update or remove it
+
+| To do this | Run this in the folder `Lockkeep` |
+|---|---|
+| Stop it | `docker compose stop` |
+| Start it again | `./install.sh` |
+| Update it | `git pull`, then `./install.sh` |
+| **Delete it with all its data and keys** | `docker compose down -v` |
+
+After a restart of the computer, it starts by itself together with Docker.
+
+## What doesn't work yet
+
+- **The setup can't be opened again.** After it ends, a change to the sign-in or to the admin group is a normal
+  change of the configuration. If a mistake there locks out every admin, no page lets you back in. Before you
+  publish such a change, read [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
+- **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
+  `ANTHROPIC_API_KEY=...`, and create the file `compose.override.yaml`:
+
+  ```yaml
+  services:
+    gateway:
+      environment:
+        ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+  ```
+
+  Run `./install.sh`. Then write `${ANTHROPIC_API_KEY}` in place of the old `${file:...}` in the config, and publish
+  it, as in [After the setup](#after-the-setup).
+- **It is for new installs only.** Don't use this version with a console that already has admins.

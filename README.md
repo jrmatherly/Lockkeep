@@ -4,8 +4,9 @@ A web console for the [Claude apps gateway](https://code.claude.com/docs/en/clau
 it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop. The name is
 temporary.
 
-> **This project isn't ready to use yet.** There is no release, no published image and no install guide, and
-> the config format can still change.
+> **This project isn't ready to use yet.** There is no release and no published image, and the config format can
+> still change. You can try a new install with the [install guide](docs/setup.md). A finished setup can't be opened
+> again yet, and this version isn't for an install that already has admins.
 
 ## What it does
 
@@ -32,6 +33,7 @@ It works with any OpenID Connect sign-in provider and any model provider that th
 The console's Fleet lane page also has settings for the Office service, which configures the Claude add-in for
 Microsoft 365. That service isn't published yet.
 
+- [Set up a new install](docs/setup.md)
 - [Sign in and manage spend](docs/console.md)
 - [Which configuration page to use](docs/configuration-pages.md)
 - [Publish a configuration](docs/publish-runbook.md)
@@ -39,8 +41,15 @@ Microsoft 365. That service isn't published yet.
 
 ## Try it
 
-Follow [Run the whole stack on your machine](dev/README.md). You need Docker and
-[uv](https://docs.astral.sh/uv/), but no Claude account.
+To install it with your own sign-in and model provider, you need Docker and one command. It prints an address and
+a code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each step.
+
+```bash
+./install.sh
+```
+
+To look around without any account, follow [Run the whole stack on your machine](dev/README.md). It has its own
+sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ## Settings
 

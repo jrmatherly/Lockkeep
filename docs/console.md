@@ -39,15 +39,21 @@ If the provider sends no groups, the gateway's token has none, and nobody is an 
 
 ## Set up your identity provider
 
-Register a confidential OpenID Connect web application with your provider. Give it one redirect address, the
-gateway's address followed by `/oauth/callback`. Then put the `issuer`, the `client_id` and a `${NAME}`
-reference for the `client_secret` in the `oidc` section of `gateway.yaml`.
+On a new install, the setup asks for the provider and writes the `oidc` section of `gateway.yaml` for you.
+[Set up a new install](setup.md#4-sign-in) describes that step. You need no file for it.
 
-Nobody can sign in before the first start, so mount that file and name it in
-[`FALLBACK_CONFIG_PATH`](../gateway/README.md#environment). Later, import a changed file on **Gateway
-config**.
+To change the provider later:
 
-The table lists what else `oidc` needs for each provider. "The default" means that you leave `scopes` out.
+1. Register a confidential OpenID Connect web application with the new provider. Give it one redirect address,
+   the gateway's address followed by `/oauth/callback`.
+2. Copy the YAML of the active version from **Gateway config**, without its `managed:` block.
+3. In its `oidc` section, change the `issuer`, the `client_id` and the `client_secret`. The secret is a `${NAME}`
+   reference to a variable of the gateway, because the setup's page for pasting it is closed.
+4. If the new provider names the admins' group in another way, change `admin.admin_groups` too.
+5. Import the file on **Gateway config** and publish it. Then sign in again, in a private window, before you sign
+   out of the console.
+
+The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means that you leave `scopes` out.
 The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 
 | Provider | `scopes` | Groups | Also needed | Checked |

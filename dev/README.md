@@ -4,6 +4,9 @@ You will start a console, a gateway, a sign-in provider and a database, sign in,
 what a device would get. You need Docker, [uv](https://docs.astral.sh/uv/), and an internet connection. Run
 every command from the repository root.
 
+This stack is for work on Lockkeep. To install it, follow [Set up a new install](../docs/setup.md). The two use the
+same ports, so stop the one before you start the other: `docker compose stop` for an install.
+
 | Service | Address | What it is |
 |---|---|---|
 | `console` | `http://localhost:8090` | This project's web console |
@@ -47,7 +50,16 @@ This is version 1. Then select **Sign in to finish** and **Open verification pag
 select **This matches my device — continue**. Dex doesn't ask for a password: it signs everybody in as the same
 test person, in the group `authors`. The console opens **Effective spend**, and the setup pages are gone.
 
-To see what a mistake looks like, enter the issuer `http://localhost:5556/dex/wrong` or the admin group
+A script gives the same answers on a new database, with two mistakes on the way. It then looks for the pasted keys
+in the database and in the logs:
+
+```bash
+.venv/bin/python dev/check_setup.py
+```
+
+It prints a line for each step, and exits with 0 only if every step passes. It makes three versions.
+
+To see the mistakes yourself, enter the issuer `http://localhost:5556/dex/wrong` or the admin group
 `Authors` first. **Finish** then says what to correct. Each new start makes another version, so the numbers
 below are higher.
 

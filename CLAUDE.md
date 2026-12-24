@@ -29,6 +29,7 @@ messages, test data and pull requests.
 | `app/control_plane/setup_checks.py` | The checks of the first setup that need the network |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
+| `install.sh`, `compose.yaml` | A new install with one command. `docs/setup.md` is its guide |
 
 The `fleet` section of the document also has settings for the Office service, which isn't published yet.
 
@@ -47,7 +48,8 @@ python3 scripts/leak_check.py --tree
 message. To run several at once, give each its own database. Without the variable, pytest skips the database
 tests, so read the count of skipped tests before you say that the suite passes.
 
-`dev/README.md` describes the whole stack.
+`dev/README.md` describes the whole stack. After a change to the setup, run `dev/check_setup.py` against it, with an
+empty database.
 
 ## Rules that the code depends on
 

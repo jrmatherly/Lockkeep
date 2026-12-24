@@ -65,11 +65,9 @@ An import replaces the whole `gateway` section. The new draft keeps every other 
 the active version, or of the newest version when none is active. The message after the import names that
 version and the sections.
 
-If that version has a `policy` section, paste the YAML without its `managed` block:
-
-- **With an active version**, the console refuses an import that has the block.
-- **Without one**, the pasted block replaces the `policy` and `mcp` sections, and the message says so. The
-  [recovery steps](../gateway/README.md#recovery) use this.
+If that version has a `policy` section, paste the YAML without its `managed` block. The console refuses an import
+that has it, because it builds the block from the other sections. Every version that the setup makes has a
+`policy` section.
 
 A version with `fleet` and no `policy` gets a warning. The gateway then serves the `managed` block that you
 imported, not the settings on Fleet lane.
