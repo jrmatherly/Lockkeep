@@ -58,6 +58,8 @@ A version's page says when its site details differ from the active version's.
 
 This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
 settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
+For the `oidc` settings of each identity provider, see
+[Set up your identity provider](console.md#set-up-your-identity-provider).
 
 An import replaces the whole `gateway` section. The new draft keeps every other section of
 the active version, or of the newest version when none is active. The message after the import names that
@@ -92,6 +94,42 @@ The gateway tries the providers in their order in `gateway.yaml` and moves on wh
 - A model ID that it doesn't know goes only to the providers that have an ID.
 
 To limit a provider to some models, import a `models` list for that provider on Gateway config.
+
+### An example with two providers
+
+This part of a `gateway.yaml` has two providers and two models:
+
+```yaml
+upstreams:
+  - name: direct
+    provider: anthropic
+    auth:
+      api_key: ${ANTHROPIC_API_KEY}
+  - name: cloud
+    provider: bedrock
+    region: us-east-1
+    auth: {}
+models:
+  - id: claude-sonnet-5
+    label: Sonnet 5
+    upstream_model:
+      direct: claude-sonnet-5
+  - id: reserved-sonnet
+    label: Sonnet 5 (reserved)
+    upstream_model:
+      cloud: arn:aws:bedrock:us-east-1:111111111111:provisioned-model/abcdef
+```
+
+- Each key under `upstream_model` is the `name` of a provider. Without a `name`, a provider is named after
+  its `provider`. Two providers of the same kind need different names.
+- `claude-sonnet-5` is a Claude model that the gateway knows. A request for it goes to `direct` first and
+  then to `cloud`. The row has no ID for `cloud`, so `cloud` gets Bedrock's usual ID for the model.
+- `reserved-sonnet` is an ID that the gateway doesn't know. A request for it goes only to `cloud`, under the
+  ID in the row. `direct` never gets it.
+
+The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or `404` answer, or a timeout.
+It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
+exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
 
 A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
 an edit changes them together with their model.

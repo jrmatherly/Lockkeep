@@ -13,6 +13,13 @@ exception is the control plane's /config/* writes (app/control_plane/routes.py),
 which mutate the console's own database and never round-trip to the gateway --
 there require_admin is the only gate (the token is still gateway-issued and the
 cookie signed; the exposure is <= 8 h membership staleness).
+
+`groups` is the gateway's own claim. The gateway reads the groups from the
+identity provider as its `oidc` section says (groups_claim, groups_jsonpath,
+google_groups, userinfo_fallback) and writes them as a list under `groups` in
+its token. So the console reads that one key and has no setting to match. When
+the provider sends no groups the token has no `groups` key, and nobody is an
+admin.
 """
 
 from __future__ import annotations
