@@ -1084,6 +1084,19 @@ def test_the_setup_publishes_its_answers(gateway):
 
 
 @requires_db
+def test_a_replica_that_tries_a_version_is_not_silent(gateway):
+    """It doesn't poll during the try, and a try can take longer than the limit for silence."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        poll(c, "active")
+        assert poll(c).json()["id"] == 1
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - interval '3 min'")
+        assert status(c)["state"] == "waiting"
+
+
+@requires_db
 @pytest.mark.parametrize("seconds, shown", [(5, False), (70, True)])
 def test_a_silent_gateway_gets_a_list_of_what_to_check(gateway, seconds, shown):
     with client() as c:
@@ -1206,7 +1219,12 @@ def test_a_failed_version_shows_the_reason_and_can_be_corrected(gateway):
     ("claude gateway: expected 200 OK, got: 404 Not Found", "address"),
     ("claude gateway: could not connect to Postgres: Failed", "GATEWAY_POSTGRES_URL"),
     ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "SECRETS_DIR"),
+    ("claude gateway: expected 200 OK, got: 502 Bad Gateway", None),
+    ("claude gateway: expected 200 OK, got: 503 Service Unavailable", None),
     ("claude gateway: undefined env var in config: X", "variable"),
+    ("claude gateway: undefined env var in config: X\n--- restore stderr (last lines) ---\n"
+     "claude gateway: could not connect to Postgres: Failed",
+     'first line below that starts with "claude gateway: undefined env var"'),
     ("claude gateway: something new", None),
     ("[gateway] info: expected 200 OK, got: 404", None),
     ("did not become ready\n--- restore stderr (last lines) ---\n"
@@ -1339,8 +1357,78 @@ def test_a_sign_in_from_before_the_publish_proves_nothing(gateway):
         sign_in(c, "admins", issued=-60)
         r = c.get("/setup/proof")
         assert "before the gateway started with these answers" in refused(r)
+        assert "the clocks of the gateway and the database differ" in refused(r)
         assert 'action="/signin/start"' in r.text and gateway.bearers == []
         assert_open(c)
+
+
+@requires_db
+@pytest.mark.parametrize("person", ["admin", "old sign-in", "signed out"])
+@pytest.mark.parametrize("change", ["saved", "failed", "failed and taken back"])
+def test_nobody_finishes_with_a_change_that_the_gateway_does_not_have(gateway, change, person):
+    """The end of the setup drops the answers, so the change would be lost."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        if person != "signed out":
+            sign_in(c, "admins", issued=60 if person == "admin" else -60)
+        save(c, "people", admin_groups="new")
+        if change != "saved":
+            publish(c)
+            canary(c, "claude gateway: something new")
+        if change == "failed and taken back":
+            save(c, "people")
+        before, r = answers(), c.get("/setup/proof")
+        text = refused(r)
+        assert "doesn't have your last change" in text and "Start the gateway again" in text
+        assert "at the end of this page" not in text
+        assert 'action="/setup/publish"' in r.text and 'action="/signin/start"' not in r.text
+        assert gateway.bearers == [] and answers() == before
+        assert_open(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins", "new", issued=120)
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_the_proof_names_a_folder_for_keys_that_can_not_be_read(first_run, gateway, monkeypatch):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        monkeypatch.setattr(main.settings, "secrets_dir", str(first_run / "none"))
+        r = c.get("/setup/proof")
+        assert "can't read its folder" in refused(r) and "your last change" not in r.text
+        assert "runs with your answers" not in r.text          # nobody can tell
+        assert_open(c)
+        monkeypatch.setattr(main.settings, "secrets_dir", str(first_run))
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_a_lost_answer_of_the_database_does_not_finish_it_twice(gateway, monkeypatch):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        store = c.app.state.store
+        complete = store.complete_setup
+
+        async def lose(*args):
+            await complete(*args)
+            raise psycopg.OperationalError("connection lost")
+        monkeypatch.setattr(store, "complete_setup", lose)
+        r = c.get("/setup/proof")
+        assert r.status_code == 503 and 'href="/setup/proof">Try again' in r.text
+        monkeypatch.setattr(store, "complete_setup", complete)
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert auth.SESSION_KEY_UNLOCK not in session_of(c)
+        assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
+        assert c.get("/setup").status_code == 404
 
 
 @requires_db

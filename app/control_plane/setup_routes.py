@@ -88,7 +88,7 @@ SILENT_AFTER = timedelta(seconds=60)
 # The start of the gateway's last line, and what it means. While it starts, the gateway asks only
 # its database and the sign-in provider.
 KNOWN_FAILURES = {
-    r"expected 200 OK, got: ": "The sign-in provider's address is probably wrong. A server "
+    r"expected 200 OK, got: 404": "The sign-in provider's address is probably wrong. A server "
     "answered there, but not with a sign-in service. Check the address on Sign-in.",
     r"getaddrinfo |connect E|outgoing request timed out": "An address doesn't answer. It is "
     "probably the sign-in provider's. Check it on Sign-in, and check that the gateway's network "
@@ -97,8 +97,8 @@ KNOWN_FAILURES = {
     "GATEWAY_POSTGRES_URL on the gateway.",
     r"ENOENT: no such file or directory, open '/secrets/": "The gateway doesn't see a key that "
     "the console saved. The folder in the console's SECRETS_DIR must be the gateway's /secrets.",
-    r"undefined env var in config: ": "A variable isn't set on the gateway. The last line below "
-    "names it.",
+    r"undefined env var in config: ": "A variable isn't set on the gateway. The first line below "
+    'that starts with "claude gateway: undefined env var" names it.',
 }
 
 
@@ -370,7 +370,8 @@ async def _published(store: Store) -> dict | None:
 async def _progress(store: Store, version: dict) -> str:
     if version["state"] != "candidate":
         return version["state"]
-    return "waiting" if await store.gateway_polls() else "no_gateway"
+    # A replica doesn't poll while it tries a version.
+    return "waiting" if version["canary_pod"] or await store.gateway_polls() else "no_gateway"
 
 
 def _is_changed(answers: dict, version: dict) -> bool:
@@ -385,11 +386,11 @@ def _is_changed(answers: dict, version: dict) -> bool:
 async def _finish_page(request: Request, error: str | None = None, **more) -> HTMLResponse:
     store, answers = request.app.state.store, await _answers(request)
     if version := await _published(store):
-        more |= {
+        more = {
             "version": version, "progress": await _progress(store, version),
             "is_changed": _is_changed(answers, version),
             "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
-            "meaning": plain_failure(version["failure"] or "")}
+            "meaning": plain_failure(version["failure"] or ""), **more}
     return _step_page(request, "finish", answers, error=error, **more)
 
 
@@ -480,6 +481,12 @@ def _is_object_id(group: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", group))
 
 
+def _end(request: Request) -> RedirectResponse:
+    request.app.state.setup_state = "closed"
+    request.session.pop(SESSION_KEY_UNLOCK, None)
+    return RedirectResponse("/spend/dashboard", status_code=303)
+
+
 @router.get("/proof", dependencies=[Depends(require_setup)])
 async def proof(request: Request):
     """Close the setup when the gateway takes the signed-in person as an admin."""
@@ -487,18 +494,34 @@ async def proof(request: Request):
     # Held to the end. While nobody can publish and no version waits, the active one stays.
     async with state.setup_lock:
         _require_open(request)
-        if not (admin := get_signed_in_admin(request)):
-            return await _finish_page(request, "You aren't signed in, or your sign-in has ended. "
-                                               "Sign in at the end of this page.")
+        # The database may have stored the end of the setup, and its answer got lost.
+        if (setup_state(request) == "first_run"
+                and (await state.store.get_setup())["completed_at"]):
+            return _end(request)
         versions = {v["state"]: v for v in await state.store.list_versions(1)}
         active = versions.get("active")
         if "candidate" in versions or not active or active["created_by"] != ACTOR:
             return await _finish_page(request, "The gateway doesn't run your answers yet. Wait "
                                                "until it does, then sign in again.")
+        try:
+            answers = await _answers(request, to_save=True)
+        except StepError as e:                   # nobody can tell whether something changed
+            return await _finish_page(request, f"{e}.", is_changed=None)
+        # The end of the setup drops the answers, so a change would be lost. The newest version
+        # isn't the active one when the gateway refused it.
+        version = await _published(state.store)
+        if version["id"] != active["id"] or _is_changed(answers, active):
+            return await _finish_page(request, "The gateway doesn't have your last change yet. "
+                                               "Start the gateway again first, then sign in.")
+        if not (admin := get_signed_in_admin(request)):
+            return await _finish_page(request, "You aren't signed in, or your sign-in has ended. "
+                                               "Sign in at the end of this page.")
         if _is_older(admin, active):
             return await _finish_page(request, "You signed in before the gateway started with "
                                                "these answers. Sign in again at the end of this "
-                                               "page.")
+                                               "page. If this repeats right after a new "
+                                               "sign-in, the clocks of the gateway and the "
+                                               "database differ.")
         use_admin_groups_of(active["document"])  # a poll may have put an older list back
         if not admin.is_admin:
             return await _finish_page(request, "You signed in, but you aren't in a group that may "
@@ -512,9 +535,7 @@ async def proof(request: Request):
             return await _finish_page(request, f"The gateway didn't refuse you, but it gave no "
                                                f"answer either. {e.message}", try_proof=True)
         await state.store.complete_setup(f"oidc:{admin.sub}", sign_in_digest(active["document"]))
-        state.setup_state = "closed"
-    request.session.pop(SESSION_KEY_UNLOCK, None)
-    return RedirectResponse("/spend/dashboard", status_code=303)
+        return _end(request)
 
 
 # These two match any name, so a route with a fixed name goes above them.

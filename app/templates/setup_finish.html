@@ -109,7 +109,7 @@
     <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {{ meaning or "" }} Correct this, then start it again.</div>
     <p id="failure-name">What the gateway said:</p>
     <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
-    {% elif not is_changed %}
+    {% elif is_changed is false %}
     <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close for good.</p>
     <form method="post" action="/signin/start">
       <button type="submit" class="btn btn--primary">Sign in to finish</button>
@@ -118,7 +118,7 @@
     {% if version and is_changed %}
     <div class="alert alert--info">The gateway doesn't have your last change yet. Start it again to use the change.</div>
     {% endif %}
-    {% if not version or progress == "failed" or is_changed %}
+    {% if not version or progress == "failed" or is_changed is not false %}
     <form method="post" action="/setup/publish">
       <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
     </form>
