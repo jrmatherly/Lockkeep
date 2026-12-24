@@ -90,12 +90,14 @@ def test_it_starts_the_stack_and_says_where_to_go(install):
     assert "from-the-shell-0000" not in r.stdout and "other.example.com" not in r.stdout
 
 
-def test_it_shows_the_address_from_the_file(install):
+def test_it_shows_the_last_address_from_the_file_as_compose_does(install):
     install("--env-only")
     with install.env_file.open("a") as f:
+        f.write("PUBLIC_URL=https://old.example.com\n")
         f.write('PUBLIC_URL="https://lockkeep.example.com"\n')
     out = install().stdout
-    assert "https://lockkeep.example.com\n" in out and "http://localhost:8090" not in out
+    assert "https://lockkeep.example.com\n" in out
+    assert "old.example.com" not in out and "http://localhost:8090" not in out
 
 
 @pytest.mark.parametrize("fail, advice", [
@@ -131,3 +133,13 @@ def test_compose_file_is_closed_to_the_network_and_needs_every_secret():
     assert {name for name, _ in references} == {*NAMES, "PUBLIC_URL"}
     assert all(rest.startswith(":?") for name, rest in references if name != "PUBLIC_URL")
     assert "CLAUDE_GATEWAY_ALLOW" not in text
+
+
+def test_the_checks_slow_down_after_the_start_and_no_log_grows_for_good():
+    services = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
+    checks = {name: s["healthcheck"] for name, s in services.items() if "healthcheck" in s}
+    assert set(checks) == {"postgres", "console"}
+    assert {(c["start_interval"], c["interval"]) for c in checks.values()} == {("2s", "30s")}
+    for service in services.values():
+        assert service["logging"]["driver"] == "json-file"
+        assert {"max-size", "max-file"} <= set(service["logging"]["options"])

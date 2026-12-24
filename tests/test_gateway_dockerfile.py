@@ -66,3 +66,8 @@ def test_a_failed_step_stops_the_build(tmp_path, fault):
     r = run_fetch(tmp_path, **fault)
     assert r.returncode != 0
     assert "OK: signature verified" not in r.stdout
+
+
+def test_a_file_from_a_clone_with_a_strict_umask_is_readable():
+    copied = re.findall(r"^COPY (?!.*--from=)(.*)$", DOCKERFILE.read_text(), re.M)
+    assert copied and all("--chmod=0644 " in line for line in copied)

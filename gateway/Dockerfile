@@ -122,7 +122,8 @@ RUN apt-get update \
 
 COPY --from=fetch --chown=root:root /out/claude /usr/local/bin/claude
 COPY --from=fetch --chown=root:root /out/manifest.json /usr/local/share/claude/manifest.json
-COPY --chown=root:root supervisor.py /usr/local/bin/supervisor.py
+# With a mode, because a clone made under a strict umask has files that only their owner can read.
+COPY --chown=root:root --chmod=0644 supervisor.py /usr/local/bin/supervisor.py
 
 # Writable state dir under the pod's /tmp emptyDir (readOnlyRootFilesystem);
 # no __pycache__ attempts against the read-only /usr/local/bin.

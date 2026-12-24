@@ -4,6 +4,13 @@
 # dev/docker-compose.yml uses the same ports, so only one of the two can run.
 name: lockkeep
 
+# Docker keeps a log without a limit unless it gets one.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:18
@@ -15,9 +22,12 @@ services:
     healthcheck:
       # Over TCP: while the image creates the database, a server without TCP runs.
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
-      interval: 2s
+      # Often only while it starts, because install.sh waits for this. Needs Docker Engine 25.
+      start_interval: 2s
       start_period: 60s
+      interval: 30s
     restart: unless-stopped
+    logging: *logging
 
   console:
     build: .
@@ -38,12 +48,14 @@ services:
       - secrets:/secrets
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
-      interval: 2s
+      start_interval: 2s
       start_period: 60s
+      interval: 30s
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
 
   gateway:
     build: gateway
@@ -70,6 +82,7 @@ services:
         condition: service_started
     # Also needed without a reboot: the supervisor exits when the active config doesn't start.
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   postgres: {}

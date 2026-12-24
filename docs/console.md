@@ -53,8 +53,8 @@ To change the provider later:
 5. Import the file on **Gateway config** and publish it. Then sign in again, in a private window, before you sign
    out of the console.
 
-The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means that you leave `scopes` out.
-The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
+The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means
+that you leave `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 
 | Provider | `scopes` | Groups | Also needed | Checked |
 |---|---|---|---|---|

@@ -12,8 +12,8 @@ fail() {
 	exit 1
 }
 
-value() {	# value NAME: what .env has for it
-	sed -n "s/^$1=//p" .env | tr -d "\"'"
+value() {	# value NAME: what .env has for it. Compose uses the last line too.
+	sed -n "s/^$1=//p" .env | tail -n 1 | tr -d "\"'"
 }
 
 case "$*" in
@@ -62,7 +62,7 @@ if [ "$*" = "" ]; then
 	# A container whose port was taken can lack its network at the next start. Removes only stopped ones.
 	docker compose rm -f >/dev/null 2>&1 || :
 	docker compose up -d --build --wait ||
-		fail "Lockkeep didn't start. The lines above say why, and \"docker compose logs --tail 20\" says more." \
+		fail "Lockkeep didn't start. The lines above say why, and \"docker compose logs --tail 200\" says more." \
 			"If a port is in use, stop the other program on 8090 or 8091. Then run ./install.sh again."
 	address=$(value PUBLIC_URL)
 	printf '\nLockkeep runs. Open this address in a browser:\n\n  %s\n' "${address:-http://localhost:8090}"

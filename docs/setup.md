@@ -12,8 +12,8 @@ gateway up and changes its settings later.
 You need these things:
 
 - **A computer with Docker.** On a Mac or a Windows PC, [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
-  has everything. On Linux, install Docker Engine with the Compose plugin. The commands below are for a Mac or
-  Linux, and were tested on a Mac.
+  has everything. On Linux, install Docker Engine with the Compose plugin. Docker Engine must be version 25 or
+  later, and `docker version` shows yours. The commands below are for a Mac or Linux, and were tested on a Mac.
 - **A sign-in provider.** This is the service that keeps your people's accounts, such as Microsoft Entra ID, Okta
   or Google Workspace. It must support OpenID Connect. You must be allowed to add an application there.
 - **A group with you in it** at that provider. Its members will be the admins.
@@ -51,8 +51,14 @@ it to anybody.
 
 Open `http://localhost:8090` and enter the setup code. The code shows that you may change this server.
 
-If Lockkeep runs on another computer without a browser, forward its ports 8090 and 8091 through SSH to the same
-ports on yours. Then the addresses in this guide work on your computer.
+If Lockkeep runs on another computer without a browser, run this command on your own computer. Use your user name
+and the name of the other computer:
+
+```bash
+ssh -L 8090:127.0.0.1:8090 -L 8091:127.0.0.1:8091 you@server.example.com
+```
+
+The addresses in this guide then work on your computer, as long as the SSH connection is open.
 
 You can stop at any time. The console keeps your answers, and you can go back to any step.
 
@@ -83,13 +89,17 @@ Then copy what the provider gives you into the setup page: its address, the clie
 | Provider | Its address | What to do about groups |
 |---|---|---|
 | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Add a groups claim to the application |
-| Okta, org authorization server | Your Okta address, without a path | Allow your groups in the application's groups claim filter |
-| Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token |
+| Okta, org authorization server | Your Okta address, without a path | Allow your groups in the application's groups claim filter. Also see the note about Okta below |
+| Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token. Also see the note about Okta below |
 | Google Workspace | The page knows it | Google doesn't send groups. Create a service account with domain-wide delegation for the scope that the page shows, and paste its key file. Also enter the email address of a Workspace administrator |
 | Keycloak | The Keycloak address, followed by `/realms/<realm>` | Use roles. Turn on **Add to ID token** in the mapper for the roles. For realm roles, the groups claim is `/realm_access/roles` |
 | Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked |
 | Dex | Choose **Another provider**. The address is Dex's `issuer` | Enter the scopes `openid profile email offline_access groups` |
 | Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups |
+
+**Okta:** in the application's settings, also select **Refresh Token** as a grant type. The gateway uses it to renew
+a sign-in without asking the person. Without it, people have to sign in again when their session ends, after 8
+hours.
 
 **What was tried.** Sign-in was tested with Dex and Pocket ID. The rows for the other providers follow
 [Anthropic's guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the
@@ -126,7 +136,7 @@ Choose who runs the models for you, and paste the key.
 | Anthropic | An API key from the [Claude Console](https://platform.claude.com). Leave the address blank |
 | A proxy that works like Anthropic's API | Choose **Anthropic**. Enter the proxy's `https://` address and its key |
 | Amazon Bedrock | A region, and an access key or an AWS role. If nobody in your AWS account has used Claude yet, submit Anthropic's use case form in the Bedrock console first. Outside the US regions, add each model under **Models** |
-| Google Cloud | A project ID and a region, and the key file of a service account or a role of the computer. The service account needs the role `roles/aiplatform.user`. Turn on the Claude models in Model Garden first |
+| Google Cloud Agent Platform (Vertex AI) | A project ID and a region, and the key file of a service account or a role of the computer. The service account needs the role `roles/aiplatform.user`. First turn on the API `aiplatform.googleapis.com` in the project, and the Claude models in Model Garden |
 | Microsoft Foundry | The resource name, and an API key or an Azure identity. Add each model under **Models**, with the name of your deployment |
 
 You can add more than one provider. The gateway uses the first one, and goes to the next when it fails.
@@ -160,7 +170,11 @@ pages are gone.
 If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered.
 Correct the group on **People**, start the gateway again, and sign in again.
 
-If the sign-in itself fails, the reason is only in the gateway's log:
+If your provider's own page shows an error, check the redirect address first. The provider must have exactly the
+address that the **Sign-in** step shows.
+
+If you come back from the provider and the gateway says that the sign-in could not be completed, the reason is in
+the gateway's log:
 
 ```bash
 docker compose logs gateway | grep "token exchange failed"
@@ -177,6 +191,10 @@ now. On your own computer, add these two settings to `~/.claude/settings.json`:
   "forceLoginGatewayUrl": "http://localhost:8091"
 }
 ```
+
+This needs Claude Code 2.1.295 or later, and `claude --version` shows yours. If an administrator manages the
+settings of your computer, Claude Code ignores these two settings in your own file. The administrator then has to
+set them.
 
 Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
@@ -229,7 +247,21 @@ Whoever controls the console can change what runs on people's computers, so let 
 1. At your sign-in provider, add the new redirect address, `https://gateway.example.com/oauth/callback`.
 2. In the console, open **Gateway config** and select the active version. Copy its YAML.
 3. Paste it into the import box on **Gateway config**. Delete the `managed:` block, up to the next line that
-   isn't indented. Change `public_url` to `https://gateway.example.com`. Select **Save draft**.
+   isn't indented. In the `listen:` block, change `public_url` and add `trusted_proxies`:
+
+   ```yaml
+   listen:
+     host: 0.0.0.0
+     port: 8080
+     public_url: https://gateway.example.com
+     trusted_proxies:
+       - 192.0.2.1
+   ```
+
+   In place of `192.0.2.1`, write the address that the `docker network inspect` command
+   [above](#during-the-setup) prints. The same rules apply as there: your proxy must add each person's address to
+   the `X-Forwarded-For` header. Without this, everybody shares one limit on sign-ins, just when everybody has to
+   sign in again. Then select **Save draft**.
 4. Select **Publish** next to the new version, and wait until it is `active`.
 5. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
 6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
@@ -241,12 +273,16 @@ Three things belong to a backup: the database, the folder with the keys, and `.e
 the keys themselves,** because it holds them.
 
 ```bash
-umask 077
-mkdir -p ../lockkeep-backup
-docker compose exec -T postgres pg_dump -U postgres -Fc claude_gateway > ../lockkeep-backup/database.dump
-docker compose exec -T console tar -C /secrets -cf - . > ../lockkeep-backup/secrets.tar
-cp .env ../lockkeep-backup/env
+(
+  umask 077
+  mkdir -p ../lockkeep-backup
+  docker compose exec -T postgres pg_dump -U postgres -Fc claude_gateway > ../lockkeep-backup/database.dump
+  docker compose exec -T console tar -C /secrets -cf - . > ../lockkeep-backup/secrets.tar
+  cp .env ../lockkeep-backup/env
+)
 ```
+
+`umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
 To bring it back into a new, empty install, start with the old `.env`:
 
