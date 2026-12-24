@@ -80,6 +80,19 @@ literal secret, and a reference in text that reaches users or devices.
 One row is one model. The first row is Claude Desktop's default. **Make default** moves a row to the top, but
 a model that a user already picked stays picked, unless `alwaysStartWithDefaultModel` is on.
 
+Each row has a field for each provider (an entry under `upstreams`), and **Save IDs** stores the fields of
+that row together. Use a field when a provider has its own ID for the model, as Bedrock, Foundry and Vertex
+often do. An ID can be any text without `[1m]`, and at least one field must have an ID. If all provider
+fields are blank when you add a model, the first provider serves it under the model's own ID.
+
+The gateway tries the providers in their order in `gateway.yaml` and moves on when one fails:
+
+- It tries a Claude model that it knows on every provider. A blank field means the provider's usual ID, not
+  "don't use this provider".
+- A model ID that it doesn't know goes only to the providers that have an ID.
+
+To limit a provider to some models, import a `models` list for that provider on Gateway config.
+
 A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
 an edit changes them together with their model.
 

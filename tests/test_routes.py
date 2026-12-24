@@ -451,6 +451,11 @@ def test_config_pages_turn_a_db_outage_into_the_banner_redirect(truncate_db, mon
         assert r.headers["location"].startswith("/config?error=Control%20plane%20database")
 
 
+# The page sends every provider's field. Blank means the model's own ID on the first one.
+ADD_MODEL = {"model_id": "claude-opus-6", "label": "Opus 6",
+             "upstream": "anthropic", "upstream_id": ""}
+
+
 def _import_fixture(c) -> None:
     c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "base"},
            follow_redirects=False)
@@ -473,7 +478,7 @@ def test_add_model_creates_a_draft_with_one_row_and_audits_it(truncate_db):
     with signed_in() as c:
         _import_fixture(c)
         r = c.post("/config/models/add?version=1",
-                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   data=ADD_MODEL,
                    follow_redirects=False)
         assert r.status_code == 303
         assert "success=" in r.headers["location"]
@@ -482,6 +487,134 @@ def test_add_model_creates_a_draft_with_one_row_and_audits_it(truncate_db):
     rendered = versions[0]["rendered"]
     assert "claude-opus-6" in rendered and "claude-opus-6[1m]" not in rendered
     assert [a["action"] for a in _store_run(lambda s: s.list_audit())][0] == "catalog_edit"
+
+
+PROVIDERS = [{"provider": "anthropic", "auth": {"api_key": "${DIRECT_KEY}"}},
+             {"provider": "bedrock", "name": "my cloud: eu.1", "region": "us-east-1", "auth": {}},
+             {"provider": "bedrock", "name": 'q"<b>', "region": "us-east-1", "auth": {}}]
+
+
+def _import_with_providers(c, upstreams=PROVIDERS) -> None:
+    import yaml as _yaml
+    text = _yaml.safe_dump({**_yaml.safe_load(FIXTURE.read_text()), "upstreams": upstreams},
+                           sort_keys=False, width=1000)
+    r = c.post("/config/import", data={"yaml": text, "note": "base"}, follow_redirects=False)
+    assert "success=" in r.headers["location"], unquote(r.headers["location"])
+
+
+def _newest_map(model_id: str) -> dict:
+    rows = _store_run(lambda s: s.list_versions())[0]["document"]["gateway"]["models"]
+    return {m["id"]: m["upstream_model"] for m in rows}[model_id]
+
+
+@requires_db
+def test_map_drafts_the_ids_under_any_provider_name_and_audits_it(truncate_db):
+    with signed_in() as c:
+        _import_with_providers(c)
+        r = c.post("/config/models/map?version=1", data={
+            "model_id": " claude-opus-5 ", "upstream": [u.get("name", "anthropic")
+                                                        for u in PROVIDERS],
+            "upstream_id": ["", " anthropic.claude-x-v1:0 ", "arn:x/y"]}, follow_redirects=False)
+        assert unquote(r.headers["location"]) == (
+            "/config/models?success=Version 2 saved as a draft (models: map claude-opus-5)"
+            "&version=2")
+        page = c.get("/config/models?version=2").text
+    want = {"my cloud: eu.1": "anthropic.claude-x-v1:0", 'q"<b>': "arn:x/y"}
+    assert _newest_map("claude-opus-5") == _newest_map("claude-opus-5[1m]") == want
+    assert 'value="anthropic.claude-x-v1:0"' in page and 'value="arn:x/y"' in page
+    assert "<b>" not in page and 'q&#34;&lt;b&gt;' in page
+    assert _store_run(lambda s: s.list_versions())[0]["note"] == "models: map claude-opus-5"
+    audit = _store_run(lambda s: s.list_audit())[0]
+    assert (audit["action"], audit["actor"]) == ("catalog_edit", "oidc:admin-sub-1")
+    assert audit["detail"] == {"action": "map", "model_id": "claude-opus-5", "base_version": 1}
+
+
+@requires_db
+def test_add_takes_an_id_for_each_provider(truncate_db):
+    with signed_in() as c:
+        _import_with_providers(c)
+        r = c.post("/config/models/add?version=1", data={
+            **ADD_MODEL, "upstream": ["anthropic", "my cloud: eu.1"],
+            "upstream_id": ["claude-opus-6", "my-deployment"]}, follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+        assert _newest_map("claude-opus-6") == {
+            "anthropic": "claude-opus-6", "my cloud: eu.1": "my-deployment"}
+        c.post("/config/models/add?version=1", data=ADD_MODEL)
+    assert _newest_map("claude-opus-6") == {"anthropic": "claude-opus-6"}
+
+
+@requires_db
+@pytest.mark.parametrize("action", ["map", "add"])
+@pytest.mark.parametrize("fields,reason", [
+    ({}, "the form has no upstream, upstream_id"),
+    ({"upstream": "anthropic"}, "the form has no upstream_id"),
+    ({"upstream": ["anthropic", "my cloud: eu.1"], "upstream_id": "typed-value"},
+     "one upstream_id for each upstream"),
+    ({"upstream": "typed-name", "upstream_id": "typed-value"}, "not the name of a provider"),
+    ({"upstream": "anthropic", "upstream_id": "typed-value[1m]"}, "without [1m]"),
+])
+def test_a_bad_provider_form_saves_nothing_and_quotes_nothing(truncate_db, action, fields, reason):
+    with signed_in() as c:
+        _import_with_providers(c)
+        model = "claude-opus-5" if action == "map" else "claude-opus-6"
+        r = c.post(f"/config/models/{action}?version=1",
+                   data={"model_id": model, "label": "Opus", **fields}, follow_redirects=False)
+        location = unquote(r.headers["location"])
+        assert location.startswith("/config/models?error=Model catalog: ") and reason in location
+        assert "typed-" not in location
+        assert "alert--error" in c.get(r.headers["location"]).text
+    assert len(_store_run(lambda s: s.list_versions())) == 1
+
+
+@requires_db
+def test_blanking_every_provider_of_a_model_is_refused(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        r = c.post("/config/models/map?version=1", data={
+            "model_id": "claude-opus-5", "upstream": "anthropic", "upstream_id": " "},
+            follow_redirects=False)
+    assert "at least one provider must serve the model" in unquote(r.headers["location"])
+    assert len(_store_run(lambda s: s.list_versions())) == 1
+
+
+@requires_db
+def test_the_page_has_a_field_for_each_provider_and_explains_the_order(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        one = c.get("/config/models?version=1").text
+        _import_with_providers(c)
+        three = c.get("/config/models?version=2").text
+    # five models and the add form
+    assert one.count('name="upstream_id"') == one.count('name="upstream"') == 6
+    assert three.count('name="upstream_id"') == three.count('name="upstream"') == 18
+    assert one.count("Save IDs") == three.count("Save IDs") == 5
+    note = "The gateway tries the providers from left to right"
+    assert note in three and note not in one
+
+
+def test_map_needs_a_sign_in():
+    with TestClient(app) as c:
+        r = c.post("/config/models/map", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/signin"
+
+
+@requires_db
+@pytest.mark.parametrize("section,value", [
+    ("models", "text"), ("models", ["text"]), ("models", [{"id": "m", "upstream_model": "text"}]),
+    ("upstreams", None), ("upstreams", "text"), ("upstreams", ["text"])])
+def test_a_malformed_stored_catalog_is_a_page_not_a_500(truncate_db, section, value):
+    import yaml as _yaml
+    gateway = {**_yaml.safe_load(FIXTURE.read_text()), section: value}
+    _store_run(lambda s: s.create_version(
+        {"gateway": gateway}, FIXTURE.read_text(), "0" * 64, "oidc:tester", "malformed"))
+    with signed_in() as c:
+        page = c.get("/config/models?version=1")
+        assert page.status_code == 200
+        # A map that isn't a mapping shows as blank fields, and a save repairs it.
+        assert ("alert--error" in page.text) == (not isinstance(value, list) or value == ["text"])
+        r = c.post("/config/models/map?version=1", data={
+            "model_id": "m", "upstream": "anthropic", "upstream_id": "x"}, follow_redirects=False)
+        assert r.status_code == 303
 
 
 @requires_db
@@ -563,7 +696,7 @@ def test_a_catalog_edit_carries_the_policy_section_forward_unchanged(truncate_db
         doc, rendered, sha256_of(rendered), "oidc:tester", "policy base"))["id"]
     with signed_in() as c:
         r = c.post(f"/config/models/add?version={vid}",
-                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   data=ADD_MODEL,
                    follow_redirects=False)
         assert r.status_code == 303, r.headers.get("location")
         assert "success=" in r.headers["location"], unquote(r.headers["location"])
@@ -612,7 +745,7 @@ def test_a_catalog_edit_still_runs_validate_document_not_only_the_text_validator
     before = len(_store_run(lambda s: s.list_versions()))
     with signed_in() as c:
         r = c.post(f"/config/models/add?version={vid}",
-                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   data=ADD_MODEL,
                    follow_redirects=False)
         assert r.status_code == 303
         assert "one source only" in unquote(r.headers["location"]), unquote(r.headers["location"])

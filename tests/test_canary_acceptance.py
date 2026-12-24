@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from tests.conftest import admin_claims, requires_db, session_cookie
+from tests.test_routes import ADD_MODEL
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = Path(__file__).parent / "fixtures" / "gateway.full.yaml"
@@ -45,7 +46,7 @@ def test_a_models_edit_reaches_active_only_through_the_canary(truncate_db):
         c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=AUTH)
 
         # 2. THE EDITOR writes v2 as a draft -- not active, not served.
-        r = c.post("/config/models/add", data={"model_id": "claude-opus-6", "label": "Opus 6"},
+        r = c.post("/config/models/add", data=ADD_MODEL,
                    follow_redirects=False)
         assert r.status_code == 303 and "success=" in r.headers["location"]
         served = active(c)
@@ -91,7 +92,7 @@ def test_a_models_edit_that_fails_its_canary_does_not_serve(truncate_db):
         c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
         c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=AUTH)
 
-        c.post("/config/models/add", data={"model_id": "claude-opus-6", "label": "Opus 6"},
+        c.post("/config/models/add", data=ADD_MODEL,
                follow_redirects=False)
         c.post("/config/versions/2/publish", follow_redirects=False)
         c.get("/internal/config/candidate", params={"pod": "canary-1"}, headers=AUTH)

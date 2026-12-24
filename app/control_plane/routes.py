@@ -61,10 +61,13 @@ from app.control_plane.model import (
 )
 from app.control_plane.catalog import (
     add_model,
+    catalog_problem,
     catalog_view,
+    map_model,
     promote_model,
     relabel_model,
     remove_model,
+    upstream_names,
 )
 from app.control_plane.mcp import effective_grant, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
@@ -629,11 +632,23 @@ async def models_catalog_page(request: Request, version: int | None = None,
         error = _db_banner(e)
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
+    if base and not error and (problem := catalog_problem(base["document"])):
+        error = f"Model catalog: {problem}"
     return _page(
         request, "config_models.html", admin, nav="models_catalog", base=base, active=active,
         rows=catalog_view(base["document"]) if base else [],
+        upstreams=upstream_names(base["document"]) if base else [],
         error=error or None, success=success or None,
     )
+
+
+def _provider_ids(form) -> dict[str, str]:
+    """Two parallel lists, because a provider's name can hold any character."""
+    check_complete(form, ("upstream", "upstream_id"))
+    names, ids = form.getlist("upstream"), form.getlist("upstream_id")
+    if len(names) != len(ids) or not all(isinstance(x, str) for x in names + ids):
+        raise ConfigError("the form must have one upstream_id for each upstream")
+    return dict(zip(names, ids))
 
 
 async def _catalog_save(request: Request, action: str, version: int | None):
@@ -662,7 +677,9 @@ async def _catalog_save(request: Request, action: str, version: int | None):
     model_id = model_id.strip()
     try:
         if action == "add":
-            doc = add_model(base["document"], model_id, label)
+            doc = add_model(base["document"], model_id, label, _provider_ids(form))
+        elif action == "map":
+            doc = map_model(base["document"], model_id, _provider_ids(form))
         elif action == "relabel":
             doc = relabel_model(base["document"], model_id, label)
         elif action == "promote":
@@ -671,7 +688,7 @@ async def _catalog_save(request: Request, action: str, version: int | None):
             doc = remove_model(base["document"], model_id)
         validate_document(doc)
         rendered = render_checked(doc)
-    except ConfigError as e:
+    except (ConfigError, PolicyError) as e:
         return _redirect_to("/config/models", error=f"Model catalog: {e}",
                             version=base["id"])
     new = await store.create_version(doc, rendered, sha256_of(rendered), _actor(admin),
@@ -692,6 +709,11 @@ async def models_add(request: Request, version: int | None = None):
 @router.post("/config/models/relabel")
 async def models_relabel(request: Request, version: int | None = None):
     return await _catalog_save(request, "relabel", version)
+
+
+@router.post("/config/models/map")
+async def models_map(request: Request, version: int | None = None):
+    return await _catalog_save(request, "map", version)
 
 
 @router.post("/config/models/promote")

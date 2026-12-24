@@ -14,8 +14,8 @@
 <div class="container">
   <div class="container__header"><h2>Catalog</h2><span class="text-secondary">one row per model</span></div>
   <div class="container__body">
-    <table class="data-table">
-      <thead><tr><th>Model</th><th>Label</th><th></th><th></th></tr></thead>
+    <table class="data-table catalog-table">
+      <thead><tr><th>Model</th><th>Label</th><th>ID at each provider</th><th></th><th></th></tr></thead>
       <tbody>
       {% for r in rows %}
         <tr>
@@ -26,6 +26,22 @@
               <input type="text" name="label" value="{{ r.label }}" required>
               <button type="submit" class="btn btn--small">Relabel</button>
             </form>
+          </td>
+          <td>
+            {% if upstreams %}
+            {% set row = loop.index %}
+            <form method="post" action="/config/models/map{{ v }}" class="flex-row provider-ids" aria-label="IDs of {{ r.id }}">
+              <input type="hidden" name="model_id" value="{{ r.id }}">
+              {% for name in upstreams %}
+              <div class="form-field">
+                <label for="map-{{ row }}-{{ loop.index }}">{{ name }}</label>
+                <input type="hidden" name="upstream" value="{{ name }}">
+                <input type="text" id="map-{{ row }}-{{ loop.index }}" name="upstream_id" value="{{ r.upstream_model.get(name) or '' }}" class="mono">
+              </div>
+              {% endfor %}
+              <button type="submit" class="btn btn--small">Save IDs</button>
+            </form>
+            {% endif %}
           </td>
           <td>
             {% if not loop.first %}
@@ -43,10 +59,15 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="4">Empty.</td></tr>
+        <tr><td colspan="5">Empty.</td></tr>
       {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="container__body">
+    {% if upstreams|length > 1 %}
+    <div class="alert alert--info">The gateway tries the providers from left to right and moves on when one fails. It tries a Claude model that it knows on every provider. A blank field there means the provider's usual ID, not &ldquo;don't use this provider&rdquo;. A model ID that it doesn't know goes only to the providers you fill in. To limit a provider to some models, give it a <span class="mono">models</span> list on <a href="/config">Gateway config</a>.</div>
+    {% endif %}
     <div class="alert alert--info">The first row is Claude Desktop's default model, in the picker and in new Code tab sessions. <strong>Make default</strong> moves a model to the top. A model someone already picked still wins for them, unless <span class="mono">alwaysStartWithDefaultModel</span> is on (<a href="/config/fleet">Fleet lane</a>).</div>
     <div class="alert alert--info"><strong>This version may also store <span class="mono">[1m]</span> copies of some rows.</strong><br>This page hides them.<br>Every edit moves a copy with its row.<br>To drop them, import the YAML without them on <a href="/config">Gateway config</a>.</div>
   </div>
@@ -67,6 +88,14 @@
         <input type="text" id="label" name="label" placeholder="Opus 6" required>
         <span class="form-field__hint">What the picker shows.</span>
       </div>
+      {% for name in upstreams %}
+      <div class="form-field">
+        <label for="add-{{ loop.index }}">ID at {{ name }}</label>
+        <input type="hidden" name="upstream" value="{{ name }}">
+        <input type="text" id="add-{{ loop.index }}" name="upstream_id" class="mono" aria-describedby="add-hint">
+        {% if loop.last %}<span class="form-field__hint" id="add-hint">{% if upstreams|length > 1 %}If every provider field is blank, the first provider, {{ upstreams[0] }}, serves the model under the model id.{% else %}If it is blank, the provider serves the model under the model id.{% endif %}</span>{% endif %}
+      </div>
+      {% endfor %}
       <button type="submit" class="btn btn--primary">Add model as a new draft</button>
     </form>
     <div class="alert alert--info">Claude Code's default models are a separate edit (<em>Make default</em> above changes Claude Desktop only): point them at a new model on <a href="/config/policy">Managed policy</a> (<span class="mono">Model pins</span>) &mdash; the catalog and the <span class="mono">cli.env</span> pins are validated together, so publish them as one chain.</div>

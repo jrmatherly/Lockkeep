@@ -19,7 +19,7 @@ from tests.test_mcp import G_OTHER, GOOD_REMOTE
 from tests.test_policy_export import _version
 from tests.test_policy_merge import fleet_section, policy_with_lane
 from tests.test_policy_model import FIXTURE
-from tests.test_routes import MINIMAL, _store_run, signed_in
+from tests.test_routes import ADD_MODEL, MINIMAL, _store_run, signed_in
 
 ORG = {"display_name": "Example", "short_name": "Example", "dns_prefix": "com.example",
        "support_contact": "help@example.com"}
@@ -166,7 +166,9 @@ SAVES = {
     "/config/mcp/grants": (
         lambda **k: policy_doc(mcp={"catalog": {"learn": GOOD_REMOTE}, "grants": []}, **k),
         {"grants": json.dumps([{"group": G_OTHER, "servers": ["learn"]}])}),
-    "/config/models/add": (plain_doc, {"model_id": "claude-opus-6", "label": "Opus 6"}),
+    "/config/models/add": (plain_doc, ADD_MODEL),
+    "/config/models/map": (policy_doc, {"model_id": "claude-opus-5", "upstream": "anthropic",
+                                        "upstream_id": "my-deployment"}),
     "/config/fleet/import": (plain_doc, {"mcp_json": MCP_TEXT, "policy_json": POLICY_TEXT}),
     "/config/fleet/policy": (
         lambda **k: policy_doc(fleet=fleet_section(), **k),
