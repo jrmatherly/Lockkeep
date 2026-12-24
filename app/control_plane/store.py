@@ -53,8 +53,8 @@ STALE_CLAIM = "5 minutes"
 # the table, PRUNE_POD is the knob -- never STALE_POD.
 STALE_POD = "10 minutes"
 PRUNE_POD = "24 hours"
-# The first setup tells a person after this time that no gateway asks for a config. A replica that
-# tries a version doesn't poll for a minute or two.
+# A replica whose last poll is older doesn't count as asking for a config, and the first setup then
+# says that no gateway asks. A replica that tries a version doesn't poll for a minute or two.
 QUIET_POD = "2 minutes"
 
 # A firewall can drop an idle connection without telling either side. The keepalives stop it from

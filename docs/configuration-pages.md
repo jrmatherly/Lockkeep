@@ -116,7 +116,7 @@ upstreams:
   - name: direct
     provider: anthropic
     auth:
-      api_key: ${ANTHROPIC_API_KEY}
+      api_key: ${LOCKKEEP_ANTHROPIC_KEY}
   - name: cloud
     provider: bedrock
     region: us-east-1

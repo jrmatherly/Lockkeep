@@ -134,10 +134,9 @@ def _b64url_decode(segment: str) -> bytes:
 
 
 def decode_jwt_payload_unverified(token: str) -> dict[str, Any]:
-    """Decode a JWT's payload without verifying the signature. See module docstring
-    for why this is safe: it's used only to render the UI, never to authorize an
-    action -- every write still round-trips through the gateway, which verifies
-    the signature and re-checks admin.admin_groups itself."""
+    """Decode a JWT's payload without verifying the signature. The spend writes go through
+    the gateway, which verifies it and checks admin.admin_groups itself. For /config, see the
+    module's docstring."""
     parts = token.split(".")
     if len(parts) != 3:
         raise ValueError("not a JWT")

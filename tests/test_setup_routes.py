@@ -767,7 +767,7 @@ def test_without_a_folder_the_page_lists_the_variables(first_run, monkeypatch):
         assert "postgresql://&lt;user&gt;:" in template and "<" not in template
         # Too short for the gateway, so nobody runs with the example.
         assert len(values["GATEWAY_JWT_SECRET"]) < 32 and "at least 32" in page
-        assert "install.sh" in page and "quickstart sets" in template
+        assert "install.sh" in page and "install.sh sets these two" in template
         # Every variable of the document is there.
         document = json.dumps(build_document(answers()))
         assert set(re.findall(r"\$\{([A-Z_]+)\}", document)) == names

@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     session_secret_key: str
 
     # --- Claude apps gateway ---
-    # The gateway's public URL. No default on purpose.
+    # The address at which the console reaches the gateway. No default on purpose.
     gateway_base_url: str
     # Seconds between two sign-in polls, when the gateway's device_authorization answer has no
     # `interval`. The gateway limits the attempts itself: rate_limits.device_authorization.

@@ -86,8 +86,8 @@ PLAIN_HTTP = ("You can't paste a key here, because this page came over plain HTT
 
 ACTOR = "setup"      # nobody is an admin yet. A person is always `oidc:` and an ID
 SILENT_AFTER = timedelta(seconds=60)
-# The start of the gateway's last line, and what it means. While it starts, the gateway asks only
-# its database and the sign-in provider.
+# The start of the gateway's first line from "claude gateway:", and what it means. While it starts,
+# the gateway asks only its database and the sign-in provider.
 KNOWN_FAILURES = {
     r"expected 200 OK, got: 404": "The sign-in provider's address is probably wrong. A server "
     "answered there, but not with a sign-in service. Check the address on Sign-in.",

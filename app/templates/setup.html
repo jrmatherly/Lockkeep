@@ -130,7 +130,7 @@
       </div>
       {% endif %}
       {{ no_key_note() }}
-      {{ key("client_secret", note="It belongs to the client ID above. If you change the client ID, paste its own secret. If you change the provider's address, the saved secret is dropped.") }}
+      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret.") }}
       {% if preset == "google" %}{{ key("service_account_json", note="Paste the whole key file of the service account.") }}{% endif %}
       <button type="submit" class="btn btn--primary">Save and continue</button>
     </form>
@@ -194,7 +194,7 @@
     {% if row.provider == "foundry" %}
     <div class="alert alert--info"><strong>Foundry uses the names that you gave your deployments.</strong> Add each model under <strong>Models</strong> on this page, with the name of its deployment. Otherwise nobody gets an answer from Foundry.</div>
     {% elif row.provider == "bedrock" %}
-    <div class="alert alert--info"><strong>The gateway knows the model IDs for the US regions only.</strong> For another region, add each model under <strong>Models</strong> on this page, with its ID in that region. Otherwise nobody gets an answer from Bedrock.</div>
+    <div class="alert alert--info"><strong>The gateway knows the model IDs for the US regions only,</strong> and not the ones for AWS GovCloud. For GovCloud or another region, add each model under <strong>Models</strong> on this page, with its ID in that region. Otherwise nobody gets an answer from Bedrock.</div>
     {% endif %}
     <form method="post" action="/setup/providers">
       <input type="hidden" name="action" value="add">
@@ -326,7 +326,7 @@ stringData:
   {{ m.variable }}: "replace-me"
 {%- endif %}
 {%- endfor %}
-  # The quickstart sets these two. Leave them out if you used it.
+  # install.sh sets these two. Leave them out if you used it.
   # At least 32 random characters, such as from: openssl rand -base64 32
   GATEWAY_JWT_SECRET: "replace-me"
   # postgresql://&lt;user&gt;:&lt;password&gt;@&lt;host&gt;:5432/&lt;database&gt;

@@ -71,6 +71,7 @@ Enter a few names, and the gateway's address.
 | Display name | The name that people see |
 | Short name | A name for files, such as `example`. Choose it once |
 | DNS prefix | Your domain in reverse, such as `com.example`. Choose it once |
+| Support contact | Optional. Where people get help, such as an address or a link |
 | The gateway's address | `http://localhost:8091`, or your `https://` address for the gateway |
 
 This is the address of the gateway, not the address of the page that you are looking at. Leave **Proxies in
@@ -135,7 +136,7 @@ Choose who runs the models for you, and paste the key.
 |---|---|
 | Anthropic | An API key from the [Claude Console](https://platform.claude.com). Leave the address blank |
 | A proxy that works like Anthropic's API | Choose **Anthropic**. Enter the proxy's `https://` address and its key |
-| Amazon Bedrock | A region, and an access key or an AWS role. If nobody in your AWS account has used Claude yet, submit Anthropic's use case form in the Bedrock console first. Outside the US regions, add each model under **Models** |
+| Amazon Bedrock | A region, and an access key or an AWS role. If nobody in your AWS account has used Claude yet, submit Anthropic's use case form in the Bedrock console first. Outside the US regions and in AWS GovCloud, add each model under **Models** |
 | Google Cloud Agent Platform (Vertex AI) | A project ID and a region, and the key file of a service account or a role of the computer. The service account needs the role `roles/aiplatform.user`. First turn on the API `aiplatform.googleapis.com` in the project, and the Claude models in Model Garden |
 | Microsoft Foundry | The resource name, and an API key or an Azure identity. Add each model under **Models**, with the name of your deployment |
 
@@ -323,15 +324,16 @@ After a restart of the computer, it starts by itself together with Docker.
   all data and keys here,** so check your backup before you run it. Before you publish such a change, read
   [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
 - **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
-  `ANTHROPIC_API_KEY=...`, and create the file `compose.override.yaml`:
+  `LOCKKEEP_ANTHROPIC_KEY=...`, and create the file `compose.override.yaml`. Don't use the name `ANTHROPIC_API_KEY`:
+  if your shell has a variable with that name, Compose prefers it to the one in `.env`.
 
   ```yaml
   services:
     gateway:
       environment:
-        ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+        LOCKKEEP_ANTHROPIC_KEY: ${LOCKKEEP_ANTHROPIC_KEY}
   ```
 
-  Run `./install.sh`. Then write `${ANTHROPIC_API_KEY}` in place of the old `${file:...}` in the config, and publish
-  it, as in [After the setup](#after-the-setup).
+  Run `./install.sh`. Then write `${LOCKKEEP_ANTHROPIC_KEY}` in place of the old `${file:...}` in the config, and
+  publish it, as in [After the setup](#after-the-setup).
 - **It is for new installs only.** Don't use this version with a console that already has admins.
