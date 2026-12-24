@@ -47,6 +47,9 @@ version that you publish is used, even when no replica runs. If there is none, o
 exits with the reason of the active version, and asks again when the container starts again. A fallback config that
 never becomes ready also makes it exit with the reason. A last-good config that never becomes ready doesn't.
 
+With two replicas, the one that can't start may be the one that tries your new version. A good version can then
+end as `failed` with a reason from that replica. Check the replica's log, repair it, and publish again.
+
 ### Every poll
 
 1. The supervisor restarts the gateway if it stopped.
@@ -70,8 +73,9 @@ A restart replaces the gateway process inside the container. The pod's `restartC
 log or the **Gateway pods** table on the console's Gateway config page to see that a version arrived.
 
 A config that the gateway refuses makes it exit in under a second. A config that hangs keeps `/healthz`
-down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds, and longer if the previous config hangs too. Give
-the liveness probe enough failures to cover that, or Kubernetes kills the pod in the middle of a try.
+down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds. It takes twice as long if the previous config hangs too,
+or at start-up the candidate. Give the liveness probe enough failures to cover that, or Kubernetes kills the pod
+in the middle of a try.
 
 ### Output
 
