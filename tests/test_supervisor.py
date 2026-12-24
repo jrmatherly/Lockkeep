@@ -190,6 +190,148 @@ def test_boot_reports_a_failed_first_candidate_again_without_applying_it(tmp_pat
         ("/internal/config/2/report", True)]
 
 
+def answering(h, *answers):
+    """Script what the console answers to the reports. `h.posts` still records them."""
+    left = list(answers)
+
+    def post(path, body):
+        h.posts.append((path, body))
+        return left.pop(0) if left else {"state": "active"}
+    h.post = post
+
+
+NEXT = {"id": 3, "sha256": "s3", "yaml": "a: 3\n"}
+
+
+def test_boot_stops_a_first_version_that_was_cancelled(tmp_path, sleeps):
+    last_good = tmp_path / "last-good.yaml"
+    h = Harness(tmp_path, candidate_script=[GOOD, None, NEXT])
+    answering(h, {"error": 409})
+    children, spawn = _spawn_recording(h)
+    s = h.make(last_good_path=last_good)
+    s.spawn = spawn
+    fetch, seen = h.fetch, []
+
+    def recording_fetch(path):
+        seen.append((any(c.poll() is None for c in children), last_good.exists()))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["a: 2\n", "a: 3\n"] and s.current_id == 3 and s.current_sha == "s3"
+    assert set(seen) == {(False, False)}
+    assert "current_sha=&current_id=" in h.active_paths[1] and sleeps == [2, 4]
+
+
+def test_boot_takes_the_active_version_when_another_pod_took_over_the_claim(tmp_path, sleeps):
+    h = Harness(tmp_path, active_script=[None], active=GOOD, candidate_script=[GOOD])
+    answering(h, {"error": 409})
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] * 2 and s.current_id == 2 and s.child.poll() is None
+
+
+@pytest.mark.parametrize("still_offered", [True, False])
+def test_tick_stops_a_first_version_that_was_cancelled_after_a_lost_report(
+        tmp_path, still_offered):
+    last_good = tmp_path / "last-good.yaml"
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make(last_good_path=last_good)
+    s.boot()
+    first = s.child
+    h.candidate = GOOD if still_offered else None
+    s.tick()
+    assert first.terminated and not last_good.exists()
+    assert s.current_text is s.current_sha is s.current_id is None
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n"] and len(h.posts) == 2   # nothing restarts from the file
+    h.active = NEXT
+    s.tick()
+    assert h.spawned == ["a: 2\n", "a: 3\n"] and s.current_id == 3
+
+
+def test_a_withdrawn_gateway_forgets_the_verdicts_that_were_never_sent(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make()
+    s.boot()
+    h.candidate = NEXT      # GOOD was cancelled, and NEXT is cancelled during its try
+    s.tick()
+    h.candidate = GOOD      # published again: it must run before it is reported
+    s.tick()
+    assert h.spawned == ["a: 2\n", "a: 3\n", "a: 2\n"] and s.current_id == 2
+
+
+def test_a_refused_version_after_a_cancelled_one_is_not_restarted(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD, ready_script=[True, False])
+    answering(h, None, {"error": 409}, {"state": "failed"})
+    s = h.make()
+    s.boot()
+    s.tick()
+    h.candidate = BROKEN
+    s.tick()
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n", "broken\n"]
+
+
+@pytest.mark.parametrize("answer", [{"error": 401}, {"error": 403}, {"error": 404}, None])
+def test_only_a_409_stops_a_first_version(tmp_path, answer):
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, answer, answer, answer)
+    s = h.make()
+    s.boot()
+    s.tick()
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n"] and s.child.poll() is None and s.current_id == 2
+
+
+def test_an_accepted_first_version_survives_a_later_cancel(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD)
+    s = h.make()
+    s.boot()
+    h.active, h.candidate = GOOD, NEXT
+    answering(h, {"error": 409})
+    s.tick()
+    assert s.child.poll() is None and s.current_id == 3
+    h.candidate = None
+    s.tick()
+    assert h.spawned[-1] == "a: 2\n" and s.current_id == 2
+
+
+def test_a_cancelled_candidate_leaves_a_fallback_pod_running(tmp_path):
+    fallback = tmp_path / "fallback.yaml"
+    fallback.write_text("fallback: true\n")
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, {"error": 409})
+    s = h.make(fallback_path=fallback)
+    s.boot()
+    s.tick()
+    assert s.child.poll() is None and s.current_id == 2
+
+
+def test_boot_backs_off_while_a_report_is_only_sent_again(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN] * 4 + [GOOD], ready_script=[False, True])
+    answering(h, None, None, None)
+    h.make().boot()
+    assert sleeps == [2, 4, 8, 16]
+
+
+def test_boot_logs_why_it_still_waits(tmp_path, sleeps):
+    h = Harness(tmp_path, ready_script=[False, True], candidate_script=[
+        None, BROKEN, supervisor.Unreachable("refused"), GOOD])
+    logged = []
+    h.make(log=logged.append).boot()
+    waits = [line for line in logged if "retrying in" in line]
+    assert len(waits) == 3, waits
+    assert "no active version and no fallback" in waits[0]
+    assert "v1 is not in use" in waits[1]
+    assert "control plane unreachable (refused)" in waits[2]
+    assert sum("store empty" in line for line in logged) == 1
+
+
 def test_boot_prefers_the_fallback_over_a_candidate(tmp_path, sleeps):
     fallback = tmp_path / "fallback.yaml"
     fallback.write_text("fallback: true\n")

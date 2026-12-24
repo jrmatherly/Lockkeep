@@ -18,7 +18,7 @@ new version first. The others take it only if that replica becomes ready.
 | State | Meaning |
 |---|---|
 | `draft` | Saved, and used by nobody |
-| `candidate` | One replica is trying it. **Cancel** makes it a draft again. Only one version can be a candidate |
+| `candidate` | One replica is trying it. **Cancel** makes it a draft again, and that replica returns to the active version. If the replica had no config before, it stops its gateway and waits for the next version. Only one version can be a candidate |
 | `active` | The replica became ready, and the others follow on their next poll |
 | `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |

@@ -39,7 +39,8 @@ gateway and waits for `/readyz`. When it can't get a version, the log says what 
 
 While it tries again, the pod isn't ready, but it doesn't exit. A first version that never becomes ready is
 reported as `failed` with the gateway's error output. The supervisor then stops that gateway and waits for
-the next version that you publish.
+the next version that you publish. It does the same when somebody cancels the first version during the try.
+During the start, the log then says that the version `is not in use`.
 
 An active or fallback config that never becomes ready makes the supervisor exit with the reason. A
 last-good config that never becomes ready doesn't.
