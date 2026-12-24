@@ -15,6 +15,8 @@ code.claude.com
 claude.com
 # Astral: the uv documentation
 docs.astral.sh
+# Docker: its documentation
+docs.docker.com
 # pre-commit: the hook manager's site
 pre-commit.com
 # Python Software Foundation: the package index and its files
@@ -24,8 +26,12 @@ files.pythonhosted.org
 json.schemastore.org
 # W3C: the SVG namespace
 www.w3.org
+# Anthropic: the Claude Console, where API keys are made
+platform.claude.com
 # Google: the sign-in issuer, the same for every account
 accounts.google.com
+# Google: the names of its OAuth scopes
+www.googleapis.com
 # Microsoft: the Entra sign-in host, the same for every tenant
 login.microsoftonline.com
 # Keycloak: the project's documentation

@@ -74,29 +74,35 @@ def poll(console: httpx.Client, device_code: str) -> dict:
         time.sleep(interval)
 
 
+def sign_in(console: httpx.Client, browser: bool = False) -> str:
+    """Sign in with this console session. Gives the page that the console leads to."""
+    begin("start the sign-in")
+    r = console.post("/signin/start")
+    link = re.search(r'href="([^"]*/device\?[^"]*)"', r.text)
+    code = re.search(r'const deviceCode = (".*?");', r.text)
+    check(r.status_code == 200 and link and code,
+          r.status_code if link and code else f"{r.status_code}, no device code")
+
+    begin("approve the code")
+    address = html.unescape(link[1])
+    if browser:
+        print(f"Open this link and sign in: {address}", flush=True)
+    else:
+        approve(address)
+
+    begin("wait for the sign-in")
+    answer = poll(console, json.loads(code[1]))
+    check(answer["status"] == "complete", answer["status"])
+    return answer["redirect"]
+
+
 def run(browser: bool, models: list[str]) -> None:
     wait_ready(f"{CONSOLE}/healthz")
     wait_ready(f"{GATEWAY}/readyz")
     with httpx.Client(base_url=CONSOLE, timeout=20) as console:
-        begin("start the sign-in")
-        r = console.post("/signin/start")
-        link = re.search(r'href="([^"]*/device\?[^"]*)"', r.text)
-        code = re.search(r'const deviceCode = (".*?");', r.text)
-        check(r.status_code == 200 and link and code,
-              r.status_code if link and code else f"{r.status_code}, no device code")
-
-        begin("approve the code")
-        address = html.unescape(link[1])
-        if browser:
-            print(f"Open this link and sign in: {address}", flush=True)
-        else:
-            approve(address)
-
-        begin("wait for the sign-in")
-        answer = poll(console, json.loads(code[1]))
-        check(answer["status"] == "complete", answer["status"])
+        redirect = sign_in(console, browser)
         begin("land on the console")
-        check(answer["redirect"] == "/spend/dashboard", answer["redirect"])
+        check(redirect == "/spend/dashboard", redirect)
 
         for page in PAGES:
             begin(f"GET {page}")
@@ -118,17 +124,21 @@ def run(browser: bool, models: list[str]) -> None:
             print(f"  reply: {text[:80]!r}")
 
 
+def guarded(steps, *args) -> None:
+    try:
+        steps(*args)
+    except Exception as e:
+        # Only the type: the message can hold the link, the device code or the token.
+        status = f" {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else ""
+        sys.exit(f"FAILED {step}: {type(e).__name__}{status}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--browser", action="store_true", help="a person approves the sign-in")
     ap.add_argument("--model", action="append", default=[], metavar="ID")
     args = ap.parse_args()
-    try:
-        run(args.browser, args.model)
-    except Exception as e:
-        # Only the type: the message can hold the link, the device code or the token.
-        status = f" {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else ""
-        sys.exit(f"FAILED {step}: {type(e).__name__}{status}")
+    guarded(run, args.browser, args.model)
 
 
 if __name__ == "__main__":

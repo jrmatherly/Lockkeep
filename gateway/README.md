@@ -35,11 +35,20 @@ gateway and waits for `/readyz`. When it can't get a version, the log says what 
 | The console | The supervisor |
 |---|---|
 | Can't be reached, or answers with a 5xx | Starts from the last-good file. Without one, it tries again until the console answers |
-| Has no active version, or answers with a 4xx | Starts from the last-good file, then from `FALLBACK_CONFIG_PATH`. Without either, it tries again |
+| Has no active version, or answers with a 4xx | Starts from the last-good file, then from `FALLBACK_CONFIG_PATH`. Without either, it tries the first version that you publish, and asks again until there is one |
 
-While it tries again, the pod isn't ready, but it doesn't exit. An active or fallback config that never
-becomes ready makes the supervisor exit with the reason. A last-good config that never becomes ready
-doesn't.
+While it tries again, the pod isn't ready, but it doesn't exit. A first version that never becomes ready is
+reported as `failed` with the gateway's error output. The supervisor then stops that gateway and waits for
+the next version that you publish. It does the same when somebody cancels the first version during the try.
+During the start, the log then says that the version `is not in use`.
+
+When the active version never becomes ready, the supervisor asks for a candidate and tries it. So a corrected
+version that you publish is used, even when no replica runs. If there is none, or it fails too, the supervisor
+exits with the reason of the active version, and asks again when the container starts again. A fallback config that
+never becomes ready also makes it exit with the reason. A last-good config that never becomes ready doesn't.
+
+With two replicas, the one that can't start may be the one that tries your new version. A good version can then
+end as `failed` with a reason from that replica. Check the replica's log, repair it, and publish again.
 
 ### Every poll
 
@@ -64,8 +73,9 @@ A restart replaces the gateway process inside the container. The pod's `restartC
 log or the **Gateway pods** table on the console's Gateway config page to see that a version arrived.
 
 A config that the gateway refuses makes it exit in under a second. A config that hangs keeps `/healthz`
-down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds, and longer if the previous config hangs too. Give
-the liveness probe enough failures to cover that, or Kubernetes kills the pod in the middle of a try.
+down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds. It takes twice as long if the previous config hangs too,
+or at start-up the candidate. Give the liveness probe enough failures to cover that, or Kubernetes kills the pod
+in the middle of a try.
 
 ### Output
 
@@ -88,25 +98,31 @@ gateway's own advice. The lasting fix is to turn on P-384 or X25519MLKEM768 on t
 ## Recovery
 
 The log line `supervisor: no active version and no fallback` means that the console answers, but has no
-config to give. The pod waits and isn't ready.
+config to give. The pod waits and isn't ready. On a new install, open the console and finish its
+[setup](../docs/setup.md). The pod tries the version that the setup publishes, and needs no fallback file. If the
+install had a config before:
 
 1. **Check the token.** If the log shows `HTTP 401` or `HTTP 403`, the two `CONTROL_PLANE_TOKEN` values
    differ. Make them equal.
 2. **Restore the database.** If the database was lost, restore it from a backup. It holds the config
    versions and the gateway's own tables.
-3. **Import an export.** Without a backup, use the git repository that `scripts/export-job.sh` writes.
-   It has one commit and one tag for each published version.
-   1. On **Gateway config**, paste `gateway.yaml` from the last commit, with its `managed:` block. Select
-      **Save draft**, then **Publish**.
-   2. Split `fleet.json` into two files. `mcp.json` has `catalog` and `grants` from its `mcp` part, and
-      `inference`. `policy.json` is its `policy` part.
-   3. On **Fleet lane**, import both files, then publish the new draft.
-   4. If the commit has `site.yaml`, wait until the version from step 3 is `active`. Then enter the
-      organization's details on **Site** and publish the new draft. `gateway_url` and `deployment_id` come
-      back by themselves.
-
-The imported version has no policy section, so its `managed:` block is served as you pasted it. **Start
-with recommended settings** on **Managed policy** replaces that block. Copy what you want to keep first.
+3. **Go through the setup again.** Without a backup, start the console with a new, empty database, and restart
+   the gateway, so that it makes its own tables again. A gateway with a last-good config keeps serving it
+   meanwhile. The console opens its setup. The code is in its log or in `SETUP_TOKEN`. Enter the old addresses,
+   the old admin group and the keys, and finish the setup by signing in. Spend limits and recorded spend are lost.
+4. **Import an export.** If you have the git repository that `scripts/export-job.sh` writes, bring back the rest.
+   It has one commit and one tag for each published version. Take the files from the last commit.
+   1. If the folder in `SECRETS_DIR` was lost too, the `${file:/secrets/...}` names in `gateway.yaml` lead to no
+      file. Replace them with the names in the version that the setup made.
+   2. On **Gateway config**, paste `gateway.yaml` without its `managed:` block. Select **Save draft**, then
+      **Publish**.
+   3. If the commit has `fleet.json`, split it into two files. `mcp.json` has `catalog` and `grants` from its `mcp`
+      part, and `inference`. `policy.json` is its `policy` part. When the version from the step before is
+      `active`, import both files on **Fleet lane** and publish the new draft.
+   4. Compare the `managed:` block of the export with the YAML of the active version. Enter what is missing on
+      **Managed policy** and **MCP catalog**.
+   5. Start `scripts/export-job.sh` with a new repository. It refuses the old one, because the version numbers
+      start again at 1.
 
 ## Limits
 

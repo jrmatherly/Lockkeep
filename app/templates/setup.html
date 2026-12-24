@@ -1,0 +1,343 @@
+{% extends "setup_base.html" %}
+{% block title %}{{ step_names[step] }} - Set up{% endblock %}
+
+{# A text field. The text between the call tags is its hint. #}
+{% macro field(name, value, required=true, label=none) %}
+<div class="form-field form-field--wide">
+  <label for="{{ name }}">{{ label or labels[name] }}{% if not required %} <span class="text-secondary">(optional)</span>{% endif %}</label>
+  <input type="text" id="{{ name }}" name="{{ name }}" value="{{ value or '' }}" autocomplete="off" aria-describedby="{{ name }}_hint"{% if required %} required{% endif %}>
+  <div class="form-field__hint" id="{{ name }}_hint">{{ caller() }}</div>
+</div>
+{% endmacro %}
+
+{% macro list_field(name, value, required=true) %}
+<div class="form-field">
+  <label for="{{ name }}">{{ labels[name] }}{% if not required %} <span class="text-secondary">(optional)</span>{% endif %}</label>
+  <textarea id="{{ name }}" name="{{ name }}" rows="{{ [[(value or '').splitlines()|length + 1, 3]|max, 12]|min }}" class="mono" spellcheck="false" aria-describedby="{{ name }}_hint"{% if required %} required{% endif %}>{{ value or '' }}</textarea>
+  <div class="form-field__hint" id="{{ name }}_hint">{{ caller() }}</div>
+</div>
+{% endmacro %}
+
+{# A field for a key. It never has a value. Without a safe connection, the reason takes its place. #}
+{% macro key(setting, owner=none, note="") %}
+{% if may_ask %}
+{% set file = saved.get((setting, owner)) %}
+<div class="form-field form-field--wide" data-secure-only>
+  <label for="{{ key_field }}{{ setting }}">{{ key_names[setting] }}</label>
+  {% if setting == "service_account_json" %}
+  <textarea id="{{ key_field }}{{ setting }}" name="{{ key_field }}{{ setting }}" rows="4" class="mono" autocomplete="off" spellcheck="false" aria-describedby="{{ key_field }}{{ setting }}_hint"></textarea>
+  {% else %}
+  <input type="password" id="{{ key_field }}{{ setting }}" name="{{ key_field }}{{ setting }}" autocomplete="off" spellcheck="false" aria-describedby="{{ key_field }}{{ setting }}_hint">
+  {% endif %}
+  <div class="form-field__hint" id="{{ key_field }}{{ setting }}_hint">{% if file %}A key was saved on {{ file.created.strftime("%Y-%m-%d") }}. Leave this blank to keep it.{% else %}You can also add it later.{% endif %} {{ note }}</div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro no_key_note() %}
+<div class="alert alert--info" data-insecure-only{% if may_ask %} hidden{% endif %}>{{ no_key }} {% if no_key_is_http %}Open the console through its <span class="mono">https://</span> address, and set <span class="mono">PUBLIC_URL</span> to that address. Or open it as <span class="mono">localhost</span> on the computer that runs it, for example through an SSH tunnel. {% endif %}{% if step == "secrets" %}{{ "Or set" if no_key_is_http else "Set" }} the keys on the gateway yourself, as this page shows below.{% else %}{{ "Or keep" if no_key_is_http else "Keep" }} the keys outside the console. Answer the other questions here, and the step <a href="/setup/secrets">Keys</a> shows what to set on the gateway.{% endif %}</div>
+{% endmacro %}
+
+{% block content %}
+{% set key_notes = {"anthropic": "For Anthropic's own API, create one in the Claude Console at https://platform.claude.com. A new address needs the key again.", "foundry": "A new resource needs the key again."} %}
+{% if step == "organization" %}
+<div class="page-header">
+  <h1>Your organization</h1>
+  <p class="page-header__description">The gateway is the server between Claude on people's computers and the company that runs the models. First, a few names and the gateway's address.</p>
+</div>
+<div class="container"><div class="container__body">
+  <form method="post" action="/setup/organization">
+    {% call field("display_name", values.display_name) %}The name that people see. One line, at most 64 characters.{% endcall %}
+    {% call field("short_name", values.short_name) %}For file and package names, so choose it once. Letters, digits and hyphens, at most 32.{% endcall %}
+    {% call field("dns_prefix", values.dns_prefix) %}Your domain in reverse, such as <span class="mono">com.example</span>. Choose it once too.{% endcall %}
+    {% call field("support_contact", values.support_contact, required=false) %}Where people get help, such as an address or a link.{% endcall %}
+    {% call field("gateway_url", values.gateway_url) %}The address that Claude on each person's computer connects to, such as <span class="mono">https://gateway.example.com</span>. It is not the address of this console. It needs <span class="mono">https://</span>, except on <span class="mono">localhost</span>.{% endcall %}
+    {% call list_field("trusted_proxies", values.trusted_proxies, required=false) %}Only if a load balancer or a reverse proxy passes requests on to the gateway. Its IP addresses or ranges, one per line, such as <span class="mono">192.0.2.10</span>.{% endcall %}
+    <button type="submit" class="btn btn--primary">Save and continue</button>
+  </form>
+</div></div>
+
+{% elif step == "sign_in" %}
+<div class="page-header">
+  <h1>Sign-in</h1>
+  <p class="page-header__description">People sign in with the accounts that they already have. Tell the gateway which service keeps those accounts.</p>
+</div>
+{% if not redirect_url %}
+<div class="alert alert--info">This step needs the gateway's address. Fill in <a href="/setup/organization">Organization</a> first.</div>
+{% endif %}
+{% if preset not in presets %}
+<div class="container">
+  <div class="container__header"><h2>Which service do you use?</h2></div>
+  <div class="container__body">
+    <ul class="setup-choices">
+      {% for key, name in presets.items() %}
+      <li><a class="btn btn--normal" href="/setup/sign_in?preset={{ key }}">{{ name }}</a></li>
+      {% endfor %}
+    </ul>
+    <p class="form-field__hint">Choose <strong>Another provider</strong> for Dex, or for any other service that supports OpenID Connect. Choose it too for Entra ID with App Roles, and for Keycloak with lightweight access tokens.</p>
+  </div>
+</div>
+{% else %}
+<div class="container">
+  <div class="container__header"><h2>1. Register the gateway</h2><a href="/setup/sign_in?preset=choose">Choose another service</a></div>
+  <div class="container__body">
+    <p>In {{ "your provider" if preset == "other" else presets[preset] }}, create a web application for OpenID Connect that can keep a secret. {% if preset == "entra" %}That is the platform <strong>Web</strong>.{% else %}Many services call it a confidential client.{% endif %} Give it this one redirect address.</p>
+    {% if redirect_url %}<p><span class="mono" id="redirect-url">{{ redirect_url }}</span> <button type="button" class="copy-btn" data-copy="{{ redirect_url }}" title="Copy" aria-label="Copy the redirect address"></button></p>{% endif %}
+    <p><strong>Groups.</strong>
+    {% if preset == "entra" %}Add a groups claim to the app registration. It holds object IDs. To use names instead, define App Roles, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, and enter <span class="mono">roles</span> as the groups claim.
+    {% elif preset == "okta_org" %}Allow your groups in the app's groups claim filter.
+    {% elif preset == "okta_custom" %}Have the server return <span class="mono">email</span> and <span class="mono">groups</span> in the ID token.
+    {% elif preset == "google" %}Google doesn't send groups at sign-in, so the gateway looks them up with a service account. It needs domain-wide delegation for this scope: <span class="mono">https://www.googleapis.com/auth/admin.directory.group.readonly</span> <button type="button" class="copy-btn" data-copy="https://www.googleapis.com/auth/admin.directory.group.readonly" title="Copy" aria-label="Copy the scope"></button><br> A group is then its email address.
+    {% elif preset == "keycloak" %}Use roles. Turn on <strong>Add to ID token</strong> in the mapper for realm roles or for client roles. If the client uses lightweight access tokens, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, enter the same groups claim, and tick the box about the userinfo endpoint.
+    {% elif preset == "pocket_id" %}Pocket ID lists the group names by itself. A person can untick <span class="mono">groups</span> during sign-in, and is then no admin.
+    {% else %}The provider must return <span class="mono">email</span> and the person's groups in the ID token, or from its userinfo endpoint. Dex lists the groups by itself if you ask for the scope <span class="mono">groups</span>.
+    {% endif %}</p>
+  </div>
+</div>
+<div class="container">
+  <div class="container__header"><h2>2. Enter what the provider gives you</h2></div>
+  <div class="container__body">
+    <form method="post" action="/setup/sign_in">
+      <input type="hidden" name="preset" value="{{ preset }}">
+      {% if preset == "google" %}
+      {% call field("admin_email", values.admin_email) %}An email address. The service account reads the groups in this person's name.{% endcall %}
+      {% else %}
+      {% call field("issuer", values.issuer) %}
+        {% if preset == "entra" %}<span class="mono">https://login.microsoftonline.com/&lt;tenant-id&gt;/v2.0</span>, with your tenant ID.
+        {% elif preset == "okta_org" %}Your Okta address, without a path.
+        {% elif preset == "okta_custom" %}Your Okta address and the server's path, such as <span class="mono">/oauth2/default</span> at the end.
+        {% elif preset == "keycloak" %}The Keycloak address, followed by <span class="mono">/realms/&lt;realm&gt;</span>.
+        {% elif preset == "pocket_id" %}The <span class="mono">APP_URL</span> of Pocket ID.
+        {% else %}The address that comes before <span class="mono">/.well-known/openid-configuration</span>.
+        {% endif %}
+        {% if preset in ("keycloak", "pocket_id", "other") %}A provider on the same computer as the gateway (<span class="mono">localhost</span>) works only if the gateway runs with <span class="mono">CLAUDE_GATEWAY_ALLOW_LOOPBACK=1</span>.{% endif %}
+      {% endcall %}
+      {% endif %}
+      {% call field("client_id", values.client_id) %}The provider shows it for the application that you created. It isn't secret.{% endcall %}
+      {% if "scopes" in sign_in_asks[preset].asks %}
+      {% call field("scopes", (values.scopes or "").split()|join(" "), required=false) %}What the gateway asks the provider for, with a space between two. Blank means <span class="mono">openid profile email offline_access</span>. For Dex, add <span class="mono">groups</span>.{% endcall %}
+      {% endif %}
+      {% if "groups_claim" in sign_in_asks[preset].asks %}
+      {% call field("groups_claim", values.groups_claim, required=preset == "keycloak") %}
+        {% if preset == "keycloak" %}<span class="mono">/realm_access/roles</span> for realm roles, or <span class="mono">/resource_access/&lt;client-id&gt;/roles</span> for client roles.
+        {% else %}Where the provider puts the groups. Blank means <span class="mono">groups</span>.{% endif %}
+      {% endcall %}
+      {% endif %}
+      {% if "userinfo_fallback" in sign_in_asks[preset].asks %}
+      <div class="form-field">
+        <label for="userinfo_fallback"><input type="checkbox" id="userinfo_fallback" name="userinfo_fallback" aria-describedby="userinfo_fallback_hint"{% if values.userinfo_fallback %} checked{% endif %}> {{ labels.userinfo_fallback }}</label>
+        <div class="form-field__hint" id="userinfo_fallback_hint">For a provider that leaves the email address or the groups out of the ID token.</div>
+      </div>
+      {% endif %}
+      {{ no_key_note() }}
+      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret.") }}
+      {% if preset == "google" %}{{ key("service_account_json", note="Paste the whole key file of the service account.") }}{% endif %}
+      <button type="submit" class="btn btn--primary">Save and continue</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% elif step == "people" %}
+<div class="page-header">
+  <h1>People</h1>
+  <p class="page-header__description">The sign-in service sends the groups of each person. Choose which groups may do what.</p>
+</div>
+<div class="alert alert--info">
+  {% if preset == "entra" %}<strong>Enter the object ID of a group,</strong> not its name. It looks like <span class="mono">00000000-0000-4000-8000-000000000001</span>.
+  {% elif preset == "google" %}<strong>Enter the email address of a group,</strong> such as <span class="mono">claude-admins@example.com</span>.
+  {% elif preset == "keycloak" %}<strong>Enter the name of a role,</strong> exactly as in Keycloak. Upper and lower case count.
+  {% else %}<strong>Enter each group exactly as the provider sends it.</strong> That is its name for most providers. Upper and lower case count.
+  {% endif %}
+  Many providers leave out nested groups, so people must be in the group directly.
+</div>
+<div class="container"><div class="container__body">
+  <form method="post" action="/setup/people">
+    {% call list_field("admin_groups", values.admin_groups) %}The admin groups, one per line. They can use this console. <strong>You must be in one of them,</strong> or you can't finish the setup.{% endcall %}
+    {% call list_field("allowed_groups", values.allowed_groups, required=false) %}One group per line. If you leave this blank, everybody who can sign in at your provider can use Claude through the gateway. If you fill it in, the admin groups are added automatically.{% endcall %}
+    <button type="submit" class="btn btn--primary">Save and continue</button>
+  </form>
+</div></div>
+
+{% elif step == "providers" %}
+<div class="page-header">
+  <h1>Model providers</h1>
+  <p class="page-header__description">The companies that run the Claude models for you. You need at least one. With more than one, the gateway tries them in the order of this list and moves on when one fails.</p>
+</div>
+{% if providers %}
+<div class="container">
+  <div class="container__header"><h2>Your providers</h2></div>
+  <div class="container__body">
+    <ol class="setup-rows">
+      {% for p in providers %}
+      <li>
+        <div>{{ loop.index }}. <strong class="mono">{{ p.name }}</strong><br><span class="text-secondary">{{ provider_names[p.provider] }}. {{ auth_choices.get((p.provider, p.auth), "") }}.{% if p.provider == "anthropic" %} {% if p.base_url %}Address: <span class="mono">{{ p.base_url }}</span>{% else %}Anthropic's own API.{% endif %}{% endif %}</span></div>
+        <div class="setup-actions">
+          {% if not loop.first %}
+          <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--normal btn--small" aria-label="Move {{ p.name }} up">Move up</button></form>
+          {% endif %}
+          <a class="btn btn--normal btn--small" href="/setup/providers?edit={{ p.name|urlencode }}#provider-form" aria-label="Change {{ p.name }}">Change</a>
+          <form method="post" action="/setup/providers" data-confirm="Remove {{ p.name }} and its keys from the setup?"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ p.name }}">Remove</button></form>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</div>
+{% endif %}
+
+<div class="container" id="provider-form">
+  {% if row.provider in provider_names %}
+  {% set spec = provider_fields[row.provider] %}
+  <div class="container__header"><h2>{{ provider_names[row.provider] }}</h2><a href="/setup/providers">Choose another provider</a></div>
+  <div class="container__body">
+    {% if row.provider == "foundry" %}
+    <div class="alert alert--info"><strong>Foundry uses the names that you gave your deployments.</strong> Add each model under <strong>Models</strong> on this page, with the name of its deployment. Otherwise nobody gets an answer from Foundry.</div>
+    {% elif row.provider == "bedrock" %}
+    <div class="alert alert--info"><strong>The gateway knows the model IDs for the US regions only,</strong> and not the ones for AWS GovCloud. For GovCloud or another region, add each model under <strong>Models</strong> on this page, with its ID in that region. Otherwise nobody gets an answer from Bedrock.</div>
+    {% endif %}
+    <form method="post" action="/setup/providers">
+      <input type="hidden" name="action" value="add">
+      <input type="hidden" name="provider" value="{{ row.provider }}">
+      {% call field("name", row.name) %}Your own short name for this provider: a-z, 0-9 and _, at most 20 characters. A new name adds another provider. A name from your list replaces that one.{% endcall %}
+      {% if "base_url" in spec.asks %}
+      {% call field("base_url", row.base_url, required=false) %}Blank means Anthropic's own API. Fill it in only for a proxy that speaks the same language, such as <span class="mono">https://models.example.com</span>. The gateway adds <span class="mono">/v1/messages</span>.{% endcall %}
+      {% endif %}
+      {% if "project_id" in spec.asks %}
+      {% call field("project_id", row.project_id) %}The project in which the Claude models are turned on, such as <span class="mono">example-prod</span>.{% endcall %}
+      {% endif %}
+      {% if "region" in spec.asks %}
+      {% call field("region", row.region) %}{% if row.provider == "vertex" %}Such as <span class="mono">us-east5</span>. With <span class="mono">global</span>, Google chooses a region for each request.{% else %}Such as <span class="mono">us-east-1</span>.{% endif %}{% endcall %}
+      {% endif %}
+      {% if "resource" in spec.asks %}
+      {% call field("resource", row.resource) %}The name of the Foundry resource in Azure, such as <span class="mono">example-foundry</span>. Not its whole address.{% endcall %}
+      {% endif %}
+      {% if spec.auth|length == 1 %}
+      <input type="hidden" name="auth" value="{{ spec.auth|first }}">
+      {% else %}
+      <div class="form-field">
+        <label for="auth">How the gateway signs in there</label>
+        <select id="auth" name="auth" aria-describedby="auth_hint">
+          {% for choice in spec.auth %}<option value="{{ choice }}"{% if row.auth == choice %} selected{% endif %}>{{ auth_choices[(row.provider, choice)] }}</option>{% endfor %}
+        </select>
+        <div class="form-field__hint" id="auth_hint">Without a key is safer, if the gateway runs in that cloud. A key works anywhere.</div>
+      </div>
+      {% endif %}
+      {% for choice, needs in spec.auth.items() %}
+      {% set keys = needs.items()|selectattr(1, "string")|map(attribute=0)|list %}
+      {% if keys %}
+      <div data-show-when="auth" data-show-value="{{ choice }}">
+        {{ no_key_note() }}
+        {% for setting in keys %}{{ key(setting, row.name, key_notes.get(row.provider, "")) }}{% endfor %}
+      </div>
+      {% endif %}
+      {% endfor %}
+      <button type="submit" class="btn btn--primary">Save this provider</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="container__header"><h2>Add {% if providers %}another{% else %}a{% endif %} provider</h2></div>
+  <div class="container__body">
+    <ul class="setup-choices">
+      {% for key, name in provider_names.items() %}
+      <li><a class="btn btn--normal" href="/setup/providers?provider={{ key }}#provider-form">{{ name }}</a></li>
+      {% endfor %}
+    </ul>
+    <p class="form-field__hint">Choose <strong>Anthropic</strong> too for a proxy that works like Anthropic's API.</p>
+  </div>
+  {% endif %}
+</div>
+
+{% if providers %}
+<div class="container">
+  <div class="container__header"><h2>Models</h2><span class="text-secondary">optional for most providers</span></div>
+  <div class="container__body">
+    <p>The gateway already knows the usual Claude models. Add one here only if a provider uses another ID for it. That is so for Foundry deployments with their own names, and for Bedrock outside the US or in AWS GovCloud. Without it, nobody gets an answer from that provider.</p>
+    {% if models %}
+    <ul class="setup-rows">
+      {% for m in models %}
+      <li>
+        <div><strong>{{ m.label }}</strong> <span class="mono">{{ m.id }}</span><br>{% for name, id in m.upstream_model.items() %}<span class="text-secondary">{{ name }}:</span> <span class="mono">{{ id }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+        <form method="post" action="/setup/providers"><input type="hidden" name="action" value="remove_model"><input type="hidden" name="id" value="{{ m.id }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ m.label }}">Remove</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% set model = values if values.action == "add_model" else {} %}
+    <form method="post" action="/setup/providers">
+      <input type="hidden" name="action" value="add_model">
+      {% call field("id", model.id) %}The ID that Claude Code asks for, such as <span class="mono">claude-sonnet-5</span>. An ID that is in the list replaces that model.{% endcall %}
+      {% call field("label", model.label) %}The name that people see, such as Sonnet 5.{% endcall %}
+      {% for p in providers %}
+      {% call field("model_" ~ p.name, model.get("model_" ~ p.name), required=false, label="Its ID at " ~ p.name) %}{% if p.provider == "foundry" %}The name of the deployment.{% elif p.provider == "bedrock" %}The inference profile or the model ID in your region.{% else %}The provider's own ID for this model.{% endif %}{% if loop.first %} If you leave every ID blank, {{ p.name }} gets the model ID above.{% endif %}{% endcall %}
+      {% endfor %}
+      <button type="submit" class="btn btn--normal">Add this model</button>
+    </form>
+  </div>
+</div>
+<a class="btn btn--primary" href="/setup/extras">Continue</a>
+{% endif %}
+
+{% elif step == "extras" %}
+<div class="page-header">
+  <h1>Extras</h1>
+  <p class="page-header__description">Both are optional, and you can change them later.</p>
+</div>
+<div class="container"><div class="container__body">
+  <form method="post" action="/setup/extras">
+    <div class="form-field">
+      <label for="desktop"><input type="checkbox" id="desktop" name="desktop" aria-describedby="desktop_hint"{% if values.desktop or not (values or "extras" in done) %} checked{% endif %}> {{ labels.desktop }}</label>
+      <div class="form-field__hint" id="desktop_hint">The gateway then sends recommended settings to the Claude Desktop app too. Without this, it serves Claude Code only.</div>
+    </div>
+    {% call field("telemetry_url", values.telemetry_url, required=false) %}The <span class="mono">https://</span> address of an OpenTelemetry collector, if you have one. The gateway passes on numbers, such as tokens and cost, together with each person's email address and groups. It doesn't send what people write.{% endcall %}
+    <button type="submit" class="btn btn--primary">Save and continue</button>
+  </form>
+</div></div>
+
+{% elif step == "secrets" %}
+<div class="page-header">
+  <h1>Keys</h1>
+  <p class="page-header__description">The gateway needs a key for each service that it signs in to. This page lists the ones that are still missing.</p>
+</div>
+<div class="container"><div class="container__body">
+  {{ no_key_note() }}
+  {% if missing %}
+  <ul class="setup-rows">
+    {% for m in missing %}
+    <li>
+      <div><strong>{{ key_names[m.setting] }}</strong> <span class="text-secondary">for {% if m.provider %}the model provider</span> <span class="mono">{{ m.provider }}</span>{% else %}the sign-in</span>{% endif %}<br><span class="mono">{{ m.variable }}</span></div>
+      {% if may_ask %}<a data-secure-only class="btn btn--normal btn--small" href="{% if m.provider %}/setup/providers?edit={{ m.provider|urlencode }}#provider-form{% else %}/setup/sign_in{% endif %}" aria-label="Paste the {{ key_names[m.setting] }} for {{ m.provider or 'the sign-in' }}">Paste it</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <div data-insecure-only{% if may_ask %} hidden{% endif %}>
+  <p>Set each name as an environment variable of the <strong>gateway</strong>, not of this console. On Kubernetes, fill in this Secret and load it with <span class="mono">envFrom</span>. Elsewhere, use the same names. The gateway doesn't start while one of them is missing, and this page can't see whether they are set.</p>
+  <pre class="mono setup-template" id="key-template" tabindex="0" aria-label="A Secret for Kubernetes">apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-keys
+type: Opaque
+stringData:
+{%- for m in missing %}
+{%- if m.setting == "service_account_json" %}
+  # The path of the key file inside the gateway, not its content.
+  {{ m.variable }}: "/path/to/key.json"
+{%- else %}
+  {{ m.variable }}: "replace-me"
+{%- endif %}
+{%- endfor %}
+  # install.sh sets these two. Leave them out if you used it.
+  # At least 32 random characters, such as from: openssl rand -base64 32
+  GATEWAY_JWT_SECRET: "replace-me"
+  # postgresql://&lt;user&gt;:&lt;password&gt;@&lt;host&gt;:5432/&lt;database&gt;
+  GATEWAY_POSTGRES_URL: "replace-me"
+</pre>
+  </div>
+  {% else %}
+  <p>Nothing is missing.</p>
+  {% endif %}
+  <p>If you didn't start Lockkeep with <span class="mono">install.sh</span>, the gateway also needs two variables that you can't paste here: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database.</p>
+  <form method="post" action="/setup/secrets"><button type="submit" class="btn btn--primary">Continue</button></form>
+</div></div>
+{% endif %}
+{% endblock %}

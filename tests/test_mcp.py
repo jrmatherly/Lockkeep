@@ -481,6 +481,13 @@ def test_refuses_an_env_ref_under_a_credential_named_key():
     assert "send its value to every matching device" in str(e.value)
 
 
+def test_refuses_a_file_reference_under_a_credential_named_key():
+    bad = {"catalog": {"x": {**GOOD_REMOTE, "oauth": {
+        "mode": "byo", "clientSecret": "${file:/secrets/mcp_key.f5807c2f}"}}}, "grants": []}
+    with pytest.raises(PolicyError, match="literal secret at mcp.*clientSecret"):
+        validate_mcp(bad, ALLOWED)
+
+
 def test_env_ref_elsewhere_in_the_document_is_still_fine():
     """The stricter rule is scoped to mcp; gateway.yaml still uses ${ENV} everywhere."""
     validate_document(_doc())          # the fixture is full of ${REF}s under secret keys

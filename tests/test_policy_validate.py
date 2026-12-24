@@ -94,6 +94,7 @@ def mutate(path: str, value):
     ("lanes.gateway.cli.set_env.DISABLE_LOGIN_COMAND", "0", "unknown env var"),
     ("lanes.gateway.cli.drop_env", ["OTEL_LOGS_EXPORTR"], "unknown env var"),
     ("gateway_env.ANTHROPIC_API_KEY", "x", "literal secret"),
+    ("gateway_env.ANTHROPIC_API_KEY", "${file:/secrets/key.f5807c2f}", "literal secret"),
     ("gateway_env.ANTHROPIC_API_KEY", "${ANTHROPIC_API_KEY}", "never ship"),
     ("lanes.gateway.cli.set_env.ANTHROPIC_AUTH_TOKEN", "${T}", "never ship"),
     ("gateway_env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1", "turns off automatic updates"),

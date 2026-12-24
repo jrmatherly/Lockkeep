@@ -1,0 +1,9 @@
+{% extends "setup_base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1>The database has a problem</h1>
+  <p class="page-header__description">The console keeps your answers there. If you just sent a form, it may not be saved.</p>
+</div>
+<div class="alert alert--error" role="alert">{{ reason }}</div>
+<a class="btn btn--primary" href="{{ path }}">Try again</a>
+{% endblock %}

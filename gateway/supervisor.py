@@ -3,10 +3,12 @@
 
 Runs the closed `claude gateway` binary as a child and owns its config file:
   boot  -> fetch the ACTIVE version from the control plane -> write it under
-           /tmp -> spawn -> wait for /readyz. Console UNREACHABLE: boot from the
-           last-good file (written only after a config became ready) or retry
-           with backoff, forever; console ANSWERS no-active/401/403: the mounted
-           fallback file.
+           /tmp -> spawn -> wait for /readyz. Not ready: canary a waiting
+           CANDIDATE, and exit when that isn't in use either. Console UNREACHABLE: boot from the
+           last-good file (written only after a config became ready). Console
+           ANSWERS no-active/401/403: the last-good file, then the mounted
+           fallback file, then canary the first CANDIDATE. With none of these,
+           retry with backoff, forever.
   tick  -> restart a dead child; if a CANDIDATE is offered to this pod, canary
            it (apply unless its text runs already, wait ready, report ok/failed WITH
            the binary's last stderr lines, restore on failure); else if the active
@@ -48,7 +50,8 @@ class Unreachable(Exception):
     """The control plane did not answer: connection error, timeout, or a 5xx (its own 503
     while its store is down). Every other status is an ANSWER we must respect -- 404 "no
     active version", 401/403 (misconfiguration, logged loudly), any other 4xx (logged) --
-    and means "nothing to apply from the console": last-good, then the mounted fallback."""
+    and means "nothing to apply from the console": last-good, then the mounted fallback,
+    then the first candidate."""
 
 
 class Tail:
@@ -115,6 +118,9 @@ class Supervisor:
         # Canary verdict per candidate id, kept until the control plane accepts
         # the report: a re-offered candidate is re-reported, never re-applied.
         self._verdicts: dict[int, tuple[bool, str | None]] = {}
+        # The running config is a candidate that the console hasn't accepted, and there was
+        # nothing before it. If the console withdraws it, no active version replaces it.
+        self._unaccepted_first = False
 
     # ---- lifecycle ----
 
@@ -141,13 +147,24 @@ class Supervisor:
                 if active:
                     self.log(f"supervisor: booting with active v{active['id']} "
                              f"({active['sha256'][:12]})")
-                    if not self._apply(active["yaml"], active["sha256"]):
-                        # A published version passed a canary elsewhere; not ready HERE is an
-                        # env mismatch worth a crashloop -- say why, the tail was echoed live.
-                        raise SystemExit("supervisor: active config did not become ready on "
-                                         f"boot: {self.last_error}")
-                    self.current_id = active["id"]
-                    return
+                    if self._apply(active["yaml"], active["sha256"]):
+                        self.current_id = active["id"]
+                        return
+                    why = self.last_error
+                    self._drop_child()   # one that hangs could still become ready
+                    # The correction may wait already, and no other replica may be there to try it.
+                    try:
+                        candidate = self.fetch(f"/internal/config/candidate?pod={self.pod}")
+                    except Unreachable:
+                        candidate = None
+                    if candidate:
+                        self._canary(candidate)
+                        if self.current_id is not None:
+                            return
+                    # A published version passed a canary elsewhere; not ready HERE is an
+                    # env mismatch worth a crashloop -- say why, the tail was echoed live.
+                    raise SystemExit("supervisor: active config did not become ready on "
+                                     f"boot: {why}")
                 # The console answered without a config (no active / 401 / 403 / other 4xx):
                 # what THIS pod last served ready beats the older mounted file.
                 if self._boot_file(self.last_good_path, "last-good", "no active version"):
@@ -157,8 +174,20 @@ class Supervisor:
                         return
                     raise SystemExit("supervisor: fallback config did not become ready on "
                                      f"boot: {self.last_error}")
-                self.log("supervisor: no active version and no fallback (store empty? see "
-                         f'gateway/README.md "Recovery"); retrying in {delay}s')
+                why = ("no active version and no fallback (store empty? see "
+                       'gateway/README.md "Recovery")')
+                try:
+                    candidate = self.fetch(f"/internal/config/candidate?pod={self.pod}")
+                    if candidate:
+                        if candidate["id"] not in self._verdicts:
+                            delay = 2   # somebody is probably correcting the first version now
+                        self._canary(candidate)
+                        if self.current_id is not None:
+                            return
+                        why = f"v{candidate['id']} is not in use, and there is no other config"
+                except Unreachable as e:
+                    why = f"control plane unreachable ({e})"
+                self.log(f"supervisor: {why}; retrying in {delay}s")
             time.sleep(delay)
             delay = min(delay * 2, self.boot_retry_max_seconds)
 
@@ -191,8 +220,12 @@ class Supervisor:
             self.log(f"supervisor: control plane unreachable ({e}); still serving current config")
             return
         if not active:
+            if self._unaccepted_first:
+                # The report was lost, and a cancelled version isn't offered again.
+                self._report(self.current_id, True, None)
             return
         if active["sha256"] == self.current_sha:
+            self._unaccepted_first = False
             # Same bytes, new id: a publish whose render did not change (a fleet.mcp /
             # fleet.inference edit, a same-value save; a fleet.policy edit to a
             # gateway-accepted key DOES move the bytes) leaves gateway.yaml untouched, so the
@@ -208,6 +241,7 @@ class Supervisor:
         time.sleep(delay)
         if self._apply(active["yaml"], active["sha256"]):
             self.current_id = active["id"]
+            self._unaccepted_first = False
 
     def run_forever(self) -> None:
         self.boot()
@@ -228,6 +262,7 @@ class Supervisor:
         vid = candidate["id"]
         if vid not in self._verdicts:
             self.log(f"supervisor: canarying candidate v{vid}")
+            first = self.current_text is None
             try:
                 ok = self._runs(candidate["sha256"]) or self._apply(
                     candidate["yaml"], candidate["sha256"])
@@ -241,15 +276,46 @@ class Supervisor:
             self._verdicts[vid] = (ok, failure)
             if ok:
                 self.current_id = vid
+                self._unaccepted_first = self._unaccepted_first or first
+            elif first:
+                # Nothing was restored, so a config that hung could still become ready.
+                self._drop_child()
         else:
             self.log(f"supervisor: re-reporting candidate v{vid} (earlier report not accepted)")
-        ok, failure = self._verdicts[vid]
-        accepted = self.post(
+        self._report(vid, *self._verdicts[vid])
+
+    def _report(self, vid: int, ok: bool, failure: str | None) -> None:
+        answer = self.post(
             f"/internal/config/{vid}/report",
             {"pod": self.pod, "ok": ok, "failure": failure},
         )
-        if accepted is not None:
-            self._verdicts.pop(vid, None)
+        if answer is None:
+            return
+        self._verdicts.pop(vid, None)
+        if ok and self._unaccepted_first:
+            if answer.get("error") == 409:
+                self.log(f"supervisor: v{vid} was withdrawn and there is no previous config; "
+                         "stopping the gateway")
+                self._forget_running()
+            elif "error" not in answer:
+                self._unaccepted_first = False
+
+    def _forget_running(self) -> None:
+        self._drop_child()
+        path = self.last_good_path
+        try:
+            if path and path.exists() and path.read_text() == self.current_text:
+                path.unlink()
+        except OSError as e:
+            self.log(f"supervisor: could not remove last-good {path}: {e}")
+        self.current_text = self.current_sha = self.current_id = None
+        self._unaccepted_first = False
+        self._verdicts.clear()   # a version that is published again must run again
+
+    def _drop_child(self) -> None:
+        """Stop the gateway for good: tick() restarts a child that is only dead."""
+        self._terminate()
+        self.child = None
 
     def _runs(self, sha: str) -> bool:
         """The gateway runs this text and is ready, so a restart would show nothing new."""
@@ -275,12 +341,16 @@ class Supervisor:
                     self.log(f"supervisor: could not write last-good {self.last_good_path}: {e} "
                              "(the on-disk last-good is now stale)")
             return True
-        self.last_error = f"gateway {self._why_not_ready()}; previous restored"
+        self.last_error = f"gateway {self._why_not_ready()}"
+        if previous is not None:
+            self.last_error += "; previous restored"
         detail = self._tail_text()
         if detail:
             self.last_error += "\n--- gateway stderr (last lines) ---\n" + detail
-        self.log("supervisor: readiness failed; restoring previous config")
-        if previous is not None:
+        if previous is None:
+            self.log("supervisor: readiness failed; no previous config to restore")
+        else:
+            self.log("supervisor: readiness failed; restoring previous config")
             self._write(previous)
             self._restart()
             if self.ready(self.child):

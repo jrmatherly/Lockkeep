@@ -7,7 +7,8 @@ differ). Plain dicts throughout -- the store keeps order-preserving JSON, Jinja
 reads keys, and the binary is the only schema authority (the canary).
 
 Secrets never enter a document: a value under a credential-named key must
-be a ${ENV} reference, and no string anywhere may look like a credential.
+be a ${ENV} reference, or at a few keys a reference to a file that the console
+wrote. No string anywhere may look like a credential.
 """
 
 from __future__ import annotations

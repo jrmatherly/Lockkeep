@@ -1,0 +1,88 @@
+# A whole install on one computer: the console, the gateway and their database. ./install.sh creates
+# the .env that this needs and starts it. docs/setup.md is the guide.
+# Both web ports answer on this computer only. For other computers, put a proxy with HTTPS in front.
+# dev/docker-compose.yml uses the same ports, so only one of the two can run.
+name: lockkeep
+
+# Docker keeps a log without a limit unless it gets one.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./install.sh, which creates .env}
+      POSTGRES_DB: claude_gateway
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: while the image creates the database, a server without TCP runs.
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      # Often, because install.sh waits for this. The log limits above keep the logs small.
+      start_period: 60s
+      interval: 5s
+    restart: unless-stopped
+    logging: *logging
+
+  console:
+    build: .
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?run ./install.sh, which creates .env}
+      CONTROL_PLANE_DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD:?run ./install.sh, which creates .env}@postgres:5432/claude_gateway"
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?run ./install.sh, which creates .env}
+      SETUP_TOKEN: ${SETUP_TOKEN:?run ./install.sh, which creates .env}
+      GATEWAY_BASE_URL: http://gateway:8080
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8090}
+      SECRETS_DIR: /secrets
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - secrets:/secrets
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      start_period: 60s
+      interval: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  gateway:
+    build: gateway
+    read_only: true
+    environment:
+      CONTROL_PLANE_URL: http://console:8080
+      CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?run ./install.sh, which creates .env}
+      # Fixed, or the console waits 5 minutes for a container that was replaced during a try.
+      POD_NAME: gateway
+      POLL_SECONDS: "5"
+      BOOT_RETRY_MAX_SECONDS: "5"
+      GATEWAY_POSTGRES_URL: "postgresql://postgres:${POSTGRES_PASSWORD:?run ./install.sh, which creates .env}@postgres:5432/claude_gateway"
+      GATEWAY_JWT_SECRET: ${GATEWAY_JWT_SECRET:?run ./install.sh, which creates .env}
+    ports:
+      - "127.0.0.1:8091:8080"
+    volumes:
+      - secrets:/secrets:ro
+      # Holds the last config that worked. A restart would empty a tmpfs.
+      - gateway-tmp:/tmp
+    depends_on:
+      # Not `service_healthy`: while the console has a problem, the gateway still starts from
+      # that config.
+      console:
+        condition: service_started
+    # Also needed without a reboot: the supervisor exits when the active config doesn't start.
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  postgres: {}
+  secrets: {}       # the keys that are pasted into the console
+  gateway-tmp: {}

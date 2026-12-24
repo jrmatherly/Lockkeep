@@ -20,6 +20,74 @@
     toggleScopeFields();
   }
 
+  // Setup: only the server knows whether it takes a key, and only the browser knows whether the
+  // page came over a safe connection. Without one, the reason takes the place of the key fields.
+  if (!window.isSecureContext) {
+    document.querySelectorAll("[data-secure-only]").forEach(function (el) {
+      el.remove();
+    });
+    document.querySelectorAll("[data-insecure-only]").forEach(function (el) {
+      el.hidden = false;
+    });
+  }
+
+  // Setup: a part that belongs to one choice of a <select>. A hidden field isn't sent, so a key
+  // that was typed before the choice changed stays in the browser.
+  document.querySelectorAll("[data-show-when]").forEach(function (part) {
+    var select = document.getElementById(part.dataset.showWhen);
+    if (!select) return;
+    var update = function () {
+      part.hidden = select.value !== part.dataset.showValue;
+      part.querySelectorAll("input, textarea").forEach(function (input) {
+        input.disabled = part.hidden;
+      });
+    };
+    select.addEventListener("change", update);
+    window.addEventListener("pageshow", update);   // Back restores the choice without an event
+    update();
+  });
+
+  // Setup: ask every 2 seconds whether the gateway has tried the answers, then show the result.
+  var setupWait = document.querySelector("[data-setup-wait]");
+  if (setupWait) {
+    var silent = setupWait.querySelector("[data-setup-silent]");
+    var offline = setupWait.querySelector("[data-setup-offline]");
+    var silentSince = silent.hidden ? null : 0;
+    var failures = 0;                             // in a row, and one says nothing
+    var askSetup = function () {
+      fetch("/setup/status").then(function (r) {
+        if (r.redirected || r.status === 404) {   // locked, or finished in another window
+          location.href = "/";
+          return;
+        }
+        if (!r.ok) throw new Error(r.status);
+        return r.json().then(function (now) {
+          failures = 0;
+          offline.hidden = true;
+          if (now.state === "failed" || now.state === "active") {
+            // Only a reload shows the new page when the address stays the same.
+            if (location.pathname === "/setup/finish") location.reload();
+            else location.href = "/setup/finish#gateway";
+            return;
+          }
+          if (now.state !== "no_gateway") silentSince = null;
+          else if (silentSince === null) silentSince = Date.now();
+          silent.hidden = silentSince === null || Date.now() - silentSince < 60000;
+          setTimeout(askSetup, 2000);
+        });
+      }).catch(function () {
+        offline.hidden = ++failures < 5;
+        setTimeout(askSetup, 2000);
+      });
+    };
+    setTimeout(askSetup, 2000);
+  }
+
+  // The last line of the gateway's output says why it stopped.
+  document.querySelectorAll("[data-scroll-end]").forEach(function (el) {
+    el.scrollTop = el.scrollHeight;
+  });
+
   // Edit-prefill: copy a configured cap into the create form. The gateway
   // upserts on create, so saving replaces the existing cap for that scope.
   // Unlimited caps prefill an empty amount; the field's `required` forces

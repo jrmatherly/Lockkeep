@@ -1,0 +1,138 @@
+{% extends "setup_base.html" %}
+{% block title %}Finish - Set up{% endblock %}
+
+{% macro card(key) %}
+<div class="container">
+  <div class="container__header"><h2>{{ step_names[key] }}</h2><a href="/setup/{{ key }}" aria-label="Change {{ step_names[key] }}">Change</a></div>
+  <div class="container__body"><dl class="setup-summary">{{ caller() }}</dl></div>
+</div>
+{% endmacro %}
+{% macro item(name, value, blank="Not set") %}
+<dt>{{ name }}</dt><dd>{% if value %}{% for line in value.splitlines() %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}<span class="text-secondary">{{ blank }}</span>{% endif %}</dd>
+{% endmacro %}
+
+{% macro start() %}
+<form method="post" action="/setup/publish">
+  <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
+</form>
+{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Check your answers</h1>
+  <p class="page-header__description">You can go back to any step. {% if version %}<a href="#gateway">The end of this page</a> shows what the gateway does with your answers.{% else %}When everything is right, <a href="#gateway">start the gateway</a> at the end of this page.{% endif %}</p>
+</div>
+{% if try_proof %}
+<p><a class="btn btn--primary" href="/setup/proof">Try again</a></p>
+{% endif %}
+{% if refusal %}
+<div class="container">
+  <div class="container__header"><h2>Your groups</h2></div>
+  <div class="container__body">
+    <p>{{ refusal.hint }}</p>
+    <dl class="setup-summary" id="your-groups">
+      {{ item("Groups in your sign-in", refusal.groups|join("\n"), "None") }}
+      {{ item("Groups that may change settings", refusal.wanted|join("\n"), "None") }}
+    </dl>
+    {% if refusal.fits %}
+    <p><a href="/setup/proof">Try again</a></p>
+    {% else %}
+    <p>To correct it, change the group on <a href="/setup/people">People</a>, start the gateway again, and sign in again.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% if unfinished %}
+<div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.{% if problem %} The reason: {{ problem }}.{% endif %}</div>
+{% endif %}
+{% for name in without_model %}
+<div class="alert alert--warning"><strong>No model for {{ name }}.</strong> The gateway doesn't know which model IDs this provider uses, so nobody gets an answer from it. Add its models under <a href="/setup/providers">Model providers</a>.</div>
+{% endfor %}
+
+{% call card("organization") %}
+{% set o = forms.organization %}
+{{ item("Display name", o.display_name) }}
+{{ item("Short name", o.short_name) }}
+{{ item("DNS prefix", o.dns_prefix) }}
+{{ item("Support contact", o.support_contact) }}
+{{ item("The gateway's address", o.gateway_url) }}
+{{ item("Proxies in front of it", o.trusted_proxies, "None") }}
+{% endcall %}
+
+{% call card("sign_in") %}
+{% set s = forms.sign_in %}
+{{ item("Service", presets.get(s.preset)) }}
+{{ item("The provider's address", s.issuer) }}
+{{ item(labels.client_id, s.client_id) }}
+{% if s.admin_email %}{{ item(labels.admin_email, s.admin_email) }}{% endif %}
+{% if s.scopes %}{{ item(labels.scopes, s.scopes.split()|join(" ")) }}{% endif %}
+{% if s.groups_claim %}{{ item(labels.groups_claim, s.groups_claim) }}{% endif %}
+{% if s.userinfo_fallback %}{{ item(labels.userinfo_fallback, "Yes") }}{% endif %}
+{{ item("Redirect address", redirect_url) }}
+{% endcall %}
+
+{% call card("people") %}
+{{ item("May change settings", forms.people.admin_groups) }}
+{{ item("May use Claude", forms.people.allowed_groups, "Everybody who can sign in" if forms.people.admin_groups else "Not set") }}
+{% endcall %}
+
+{% call card("providers") %}
+{% for p in providers %}
+{% set lines = [provider_names[p.provider], auth_choices.get((p.provider, p.auth), "")] %}
+{% for ask in provider_fields[p.provider].asks if p[ask] %}{% set _ = lines.append(labels[ask] ~ ": " ~ p[ask]) %}{% endfor %}
+{{ item(loop.index ~ ". " ~ p.name, lines|join("\n")) }}
+{% else %}
+{{ item("Providers", "") }}
+{% endfor %}
+{% if models %}{{ item("Models", models|map(attribute="id")|join("\n")) }}{% endif %}
+{% endcall %}
+
+{% call card("extras") %}
+{{ item("Claude Desktop", "Yes" if forms.extras.desktop else "", "No" if "extras" in done else "Not set") }}
+{{ item("Usage numbers go to", forms.extras.telemetry_url, "Nowhere") }}
+{% endcall %}
+
+{% call card("secrets") %}
+{% for m in missing %}
+<dt>{{ m.variable }}</dt><dd>{% if may_ask %}<a href="/setup/secrets" data-secure-only>Paste it</a>{% endif %}<span data-insecure-only{% if may_ask %} hidden{% endif %}>Set it on the gateway</span></dd>
+{% else %}
+{{ item("Keys", "All saved") }}
+{% endfor %}
+{% endcall %}
+
+<div class="container" id="gateway">
+  <div class="container__header"><h2>The gateway</h2></div>
+  <div class="container__body">
+    {% if not version %}
+    <p>The gateway tries your answers. If it can't start with them, you see why and can correct them.</p>
+    {% elif progress in ("waiting", "no_gateway") %}
+    <div data-setup-wait>
+      <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
+      <div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
+      <div data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}>
+      <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself, or you can start again here.</div>
+      {% if is_changed is false %}{{ start() }}{% endif %}
+      </div>
+      <noscript><p><a href="/setup/finish#gateway">Check again</a></p></noscript>
+    </div>
+    {% elif progress == "failed" %}
+    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {% if is_stored %}{{ meaning or "" }} Correct this, then start it again.{% else %}{{ version.failure }}{% endif %}</div>
+    {% if is_stored %}
+    <p id="failure-name">What the gateway said:</p>
+    <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
+    {% endif %}
+    {% elif is_changed is false %}
+    <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close for good.</p>
+    <form method="post" action="/signin/start">
+      <button type="submit" class="btn btn--primary">Sign in to finish</button>
+    </form>
+    {% endif %}
+    {% if version and is_changed %}
+    <div class="alert alert--info">The gateway doesn't have your last change yet. Start it again to use the change.</div>
+    {% endif %}
+    {% if not version or progress == "failed" or is_changed is not false %}
+    {{ start() }}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -6,8 +6,8 @@ spend_limits_create. Every mutation audits as oidc:<sub>; page views do not
 Authorization: unlike the spend-limit routes, these writes never round-trip to
 the gateway, so require_admin (the token's groups claim, unverified signature)
 is the ONLY gate. The token is gateway-issued via the device flow and the
-cookie is signed, so the exposure is group-membership staleness of <= 8 h (the
-session TTL) for a removed admin."""
+cookie is signed, so somebody who is removed from an admin group stays an admin
+until the token ends."""
 
 from __future__ import annotations
 
@@ -151,7 +151,6 @@ async def config_page(request: Request, error: str = "", success: str = "",
     return _page(
         request, "config.html", admin,
         configured=store is not None,
-        store_error=getattr(request.app.state, "store_error", None),
         versions=versions, versions_total=versions_total, all_versions=all_versions,
         audit=audit, changes_total=changes_total, all_changes=all_changes, rows_shown=ROWS_SHOWN,
         pods=pods, stale_pod=STALE_POD, prune_pod=PRUNE_POD,

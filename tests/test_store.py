@@ -39,7 +39,22 @@ def test_migrations_are_idempotent(truncate_db):
     with psycopg.connect(TEST_DB) as conn:
         names = [r[0] for r in conn.execute(
             "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
-    assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql"]
+    assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql",
+                     "004_setup.sql"]
+
+
+def test_a_dead_connection_fails_soon(truncate_db):
+    """Without these, a query on a connection that a firewall forgot waits for 15 minutes."""
+    async def go():
+        s = await _open()
+        async with s._pool.connection() as conn:
+            options = conn.info.get_parameters()
+        await s.close()
+        return options
+
+    options = run(go())
+    assert options["tcp_user_timeout"] == "10000"            # ms
+    assert int(options["keepalives_idle"]) <= 60             # before a firewall forgets it
 
 
 def test_create_is_draft_and_listed(truncate_db):
@@ -245,7 +260,7 @@ def test_migrate_as_owner_role_without_database_create(truncate_db):
             names = [r[0] for r in conn.execute(
                 "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
         assert names == ["001_init.sql", "002_document_json.sql",
-                         "003_published_at_pod_status.sql"]
+                         "003_published_at_pod_status.sql", "004_setup.sql"]
     finally:
         with psycopg.connect(TEST_DB, autocommit=True) as conn:
             conn.execute(f"REASSIGN OWNED BY {role} TO CURRENT_USER")
@@ -265,7 +280,8 @@ def test_migrate_creates_the_schema_when_absent(truncate_db):
     with psycopg.connect(TEST_DB) as conn:
         names = [r[0] for r in conn.execute(
             "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
-    assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql"]
+    assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql",
+                     "004_setup.sql"]
 
 
 def test_list_published_is_publish_ordered_not_id_ordered(truncate_db):
@@ -387,6 +403,60 @@ def test_migration_003_backfills_published_at_from_the_canary_report(truncate_db
     assert [(r["id"], r["state"]) for r in rows] == [(2, "superseded"), (1, "active")]
     assert all(r["published_at"] is not None for r in rows)
     assert rows[0]["published_at"] < rows[0]["state_at"]
+
+
+@pytest.mark.parametrize("result", ["active", "failed", None])
+def test_migration_004_finishes_setup_only_on_a_database_with_an_active_version(
+        truncate_db, result):
+    async def upgrade():
+        s = await _open()
+        vid = await _new(s)
+        if result:
+            await s.submit_candidate(vid)
+            await s.claim_candidate("p")
+            await s.report_candidate(vid, "p", result == "active", None)
+        await s.close()
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("DROP TABLE control_plane.setup")
+            conn.execute("DELETE FROM control_plane.schema_migrations "
+                         "WHERE name = '004_setup.sql'")
+        s = await _open()
+        setup = await s.get_setup()
+        await s.close()
+        return setup
+
+    setup = run(upgrade())
+    assert (setup["completed_at"] is not None) == (result == "active")
+    assert setup["answers"] == {} and setup["completed_by"] is None
+
+
+def test_setup_keeps_answers_until_it_is_complete(truncate_db):
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.setup SET completed_at = NULL")
+
+    async def go():
+        s = await _open()
+        await s.save_setup_answers({"people": {"admin_groups": ["authors"]}})
+        await s.save_setup_answers({"people": {"admin_groups": ["second"]}})
+        saved = await s.get_setup()
+        await s.complete_setup("oidc:admin-sub-1", "digest-1", reopened_with="2026-01-01")
+        first = await s.get_setup()
+        await s.complete_setup("oidc:admin-sub-2", "digest-2")
+        second = await s.get_setup()
+        audit = await s.list_audit()
+        await s.close()
+        return saved, first, second, audit
+
+    saved, first, second, audit = run(go())
+    assert saved["answers"] == {"people": {"admin_groups": ["second"]}}
+    assert saved["completed_at"] is None
+    assert first["answers"] == {} and first["completed_at"] is not None
+    assert (first["completed_by"], first["proven_sign_in"], first["reopened_with"]) == (
+        "oidc:admin-sub-1", "digest-1", "2026-01-01")
+    # The last value that was used stays, or an old one would open setup again.
+    assert (second["proven_sign_in"], second["reopened_with"]) == ("digest-2", "2026-01-01")
+    assert [(e["actor"], e["action"]) for e in audit] == [
+        ("oidc:admin-sub-2", "setup_complete"), ("oidc:admin-sub-1", "setup_complete")]
 
 
 def test_owner_repoll_refreshes_the_claim_so_it_is_not_stealable(truncate_db):

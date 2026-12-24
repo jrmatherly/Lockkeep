@@ -20,6 +20,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -27,9 +28,11 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from psycopg import OperationalError
 from pydantic import BaseModel, Field
 
+from app.auth import use_admin_groups_of
 from app.config import settings
 from app.control_plane.model import document_fleet, redact
 from app.control_plane.policy.export import tar_bytes, version_bundle
+from app.control_plane.secret_files import SecretFiles
 from app.control_plane.store import (STATES_PUBLISHED, Store, StoreError, error_text,
                                      log_error)
 
@@ -51,15 +54,29 @@ def _store(request: Request) -> Store:
     return store
 
 
+def setup_error_page(request: Request, reason: str, status: int):
+    """The setup's own page for a database that doesn't work, because all its pages need one."""
+    # The page links there, and a link sends a GET, which not every address of a form has.
+    path = request.scope["path"]
+    if request.method != "GET":
+        path = "/setup/finish" if path == "/setup/publish" else "/setup"
+    return request.app.state.templates.TemplateResponse(
+        request, "setup_error.html", {"reason": reason, "path": path}, status_code=status,
+        headers={"Cache-Control": "no-store"})
+
+
 async def _db_error(request: Request, exc: Exception):
-    """A psycopg.Error that no route caught: the banner for the admin pages. For the supervisors,
-    an OperationalError (connection lost, pool timeout) gets the same answer as store None, and
-    any other one is a bug and a 500. Always logged with the stack -- a transient answer must
-    never hide a real failure."""
+    """A psycopg.Error that no route caught: the banner for the admin pages, and a page of its own
+    for the setup. For the supervisors, an OperationalError (connection lost, pool timeout) gets
+    the same answer as store None, and any other one is a bug and a 500. Always logged with the
+    stack -- a transient answer must never hide a real failure."""
     log_error(exc, f" on {request.method} {request.url.path}")
     if request.url.path.startswith("/config"):
         msg = f"Control plane database error: {error_text(exc)}"
         return RedirectResponse(f"/config?error={quote(msg)}", status_code=303)
+    if request.scope["path"].startswith("/setup"):
+        return setup_error_page(request, error_text(exc),
+                                503 if isinstance(exc, OperationalError) else 500)
     if isinstance(exc, OperationalError):
         return JSONResponse(status_code=503,
                             content={"detail": "control plane database unavailable"})
@@ -117,6 +134,10 @@ async def active_config(
             )
         await store.record_pod(pod, current_sha or None, int(current_id) if current_id else None)
     v = await store.get_active()
+    # Also here: a report whose answer the database lost has changed the active version, and
+    # nothing else would say so. A poll that read the row just before a promotion can put the
+    # older list back, until the next poll.
+    use_admin_groups_of(v and v["document"])
     if v is None:
         raise HTTPException(status_code=404, detail="no active version")
     return _payload(v)
@@ -136,11 +157,20 @@ async def candidate_config(
 
 
 FAILURE_MAX = 64_000
+NOT_STORED = ("The failure text is not stored, because the console could not check it for keys. "
+              "The gateway's log has it, and the console's log names the file or folder that the "
+              "console could not read.")
 
 
 def stored_failure(text: str) -> str:
-    """The failure text without secrets. A long one is cut first, at a space: half a secret may no
-    longer look like one."""
+    """The failure text without secrets. The pasted keys go first, because they can have any shape.
+    Then a long text is cut, at a space: half a secret may no longer look like one."""
+    if settings.secrets_dir:
+        try:
+            text = SecretFiles(Path(settings.secrets_dir)).redact(text)
+        except OSError as e:                     # the result of the canary matters more
+            logging.getLogger("uvicorn.error").warning("failure text not stored: %s", e)
+            return NOT_STORED
     if len(text) <= FAILURE_MAX:
         return redact(text)
     head = text[:FAILURE_MAX]
@@ -159,6 +189,8 @@ async def report_candidate(request: Request, version_id: int, report: Report):
         v = await store.report_candidate(version_id, report.pod, report.ok, failure)
     except StoreError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
+    if report.ok:       # before the audit row, whose error must not leave the old groups
+        use_admin_groups_of(v["document"])
     await store.audit(
         f"supervisor:{report.pod}",
         "canary_ok" if report.ok else "canary_failed",

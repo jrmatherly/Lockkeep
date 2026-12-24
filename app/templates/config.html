@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Gateway config - Claude Gateway Admin{% endblock %}
+{% block title %}Gateway config - Lockkeep{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1>Gateway config</h1>
@@ -14,11 +14,7 @@
 <div class="alert alert--success">{{ success }}</div>
 {% endif %}
 
-{% if not configured and store_error %}
-<div class="alert alert--error">
-  The control plane database was unreachable when this console started, so versions, publishing, and the supervisor API are disabled. The console tries again every 15 seconds: <span class="mono">{{ store_error }}</span>
-</div>
-{% elif not configured %}
+{% if not configured %}
 <div class="alert alert--info">
   The control plane is not configured on this deployment (no <span class="mono">CONTROL_PLANE_DATABASE_URL</span>). Versions, publishing, and the supervisor API are unavailable until you set it, together with <span class="mono">CONTROL_PLANE_TOKEN</span>.
 </div>
@@ -32,7 +28,7 @@
       <div class="form-field">
         <label for="yaml">gateway.yaml</label>
         <textarea id="yaml" name="yaml" rows="14" class="mono" required placeholder="listen:&#10;  public_url: https://..."></textarea>
-        <div class="form-field__hint">Secrets must be <span class="mono">${ENV_NAME}</span> references &mdash; a literal key is rejected. The document is stored as parsed YAML; comments are not preserved.</div>
+        <div class="form-field__hint">A secret must be a <span class="mono">${ENV_NAME}</span> reference, or the <span class="mono">${file:/secrets/&hellip;}</span> reference of a key that the console saved. A literal key is rejected. The document is stored as parsed YAML; comments are not preserved.</div>
       </div>
       <div class="form-field">
         <label for="note">Note</label>

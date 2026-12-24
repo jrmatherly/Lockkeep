@@ -1,0 +1,19 @@
+{% extends "setup_base.html" %}
+{% block content %}
+<div class="page-header">
+  <h1>Set up this console</h1>
+  <p class="page-header__description">Enter the setup code first. It shows that you may change this server.</p>
+</div>
+<div class="container">
+  <div class="container__body">
+    <form method="post" action="/setup/unlock">
+      <div class="form-field">
+        <label for="code">Setup code</label>
+        <input type="text" id="code" name="code" class="mono" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="code_hint" required autofocus>
+        <div class="form-field__hint" id="code_hint">It is the value of <span class="mono">SETUP_TOKEN</span>, if somebody set one. If not, the console made a code when it started. Look for &ldquo;setup code&rdquo; in its log, for example with <span class="mono">docker compose logs console</span>.</div>
+      </div>
+      <button type="submit" class="btn btn--primary">Continue</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

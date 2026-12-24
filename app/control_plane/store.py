@@ -53,6 +53,16 @@ STALE_CLAIM = "5 minutes"
 # the table, PRUNE_POD is the knob -- never STALE_POD.
 STALE_POD = "10 minutes"
 PRUNE_POD = "24 hours"
+# A replica whose last poll is older doesn't count as asking for a config, and the first setup then
+# says that no gateway asks. A replica that tries a version doesn't poll for a minute or two.
+QUIET_POD = "2 minutes"
+
+# A firewall can drop an idle connection without telling either side. The keepalives stop it from
+# doing so. If it happens anyway, the query fails after 10 s (in ms, on Linux only), and not after
+# the kernel's 15 minutes. A timeout around the query can't do this, because psycopg waits for the
+# end of a cancelled query.
+DEAD_CONNECTION = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
+                   "keepalives_count": 3, "tcp_user_timeout": 10_000}
 
 
 class StoreError(RuntimeError):
@@ -88,7 +98,7 @@ class Store:
         # when the DB is down -- 30 s default would trip the liveness probe.
         pool = AsyncConnectionPool(
             url, min_size=1, max_size=4, open=False, timeout=10,
-            kwargs={"row_factory": dict_row},
+            kwargs={"row_factory": dict_row, **DEAD_CONNECTION},
         )
         await pool.open()
         store = cls(pool)
@@ -113,9 +123,8 @@ class Store:
             )
             # Check-then-create: two consoles booting at once against an absent schema
             # would race; the loser's UniqueViolation/DuplicateSchema surfaces as
-            # store_error (the lifespan keeps the pod up with /config disabled until a
-            # restart). Unreachable with one console replica; IF NOT
-            # EXISTS has the same race.
+            # store_error (the lifespan keeps the pod up and opens the store again).
+            # Unreachable with one console replica; IF NOT EXISTS has the same race.
             if await cur.fetchone() is None:
                 await conn.execute("CREATE SCHEMA control_plane")
             await conn.execute(
@@ -228,6 +237,19 @@ class Store:
             )
             return await cur.fetchall()
 
+    async def gateway_polls(self) -> bool:
+        """Whether any replica has asked for its config lately. One that tries a version doesn't,
+        so its claim counts until another replica may take it over."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM control_plane.pod_status "
+                f"WHERE seen_at > now() - interval '{QUIET_POD}') "
+                "OR EXISTS (SELECT 1 FROM control_plane.config_versions "
+                "WHERE state = 'candidate' AND canary_pod IS NOT NULL "
+                f"AND state_at >= now() - interval '{STALE_CLAIM}') AS polls"
+            )
+            return (await cur.fetchone())["polls"]
+
     async def submit_candidate(self, version_id: int) -> dict:
         async with self._pool.connection() as conn:
             cur = await conn.execute(
@@ -334,6 +356,35 @@ class Store:
             if not row:
                 raise StoreError(f"version {version_id} is not the candidate")
             return row
+
+    # ---- setup (one row, from migration 004) ----
+
+    async def get_setup(self) -> dict:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM control_plane.setup")
+            return await cur.fetchone()
+
+    async def save_setup_answers(self, answers: dict) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.setup SET answers = %s", (Jsonb(answers),))
+
+    async def complete_setup(
+        self, actor: str, proven_sign_in: str, reopened_with: str | None = None
+    ) -> None:
+        """Finish the setup and drop its answers. Without `reopened_with`, the last one stays."""
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "UPDATE control_plane.setup SET answers = '{}', completed_at = now(), "
+                    "completed_by = %s, proven_sign_in = %s, "
+                    "reopened_with = COALESCE(%s, reopened_with)",
+                    (actor, proven_sign_in, reopened_with),
+                )
+                await conn.execute(
+                    "INSERT INTO control_plane.audit_events (actor, action) "
+                    "VALUES (%s, 'setup_complete')",
+                    (actor,),
+                )
 
     # ---- audit ----
 

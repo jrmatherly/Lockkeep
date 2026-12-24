@@ -110,6 +110,7 @@ FORWARD = ("telemetry", "forward_to", 0)
 ANTHROPIC = {"provider": "anthropic", "auth": {"api_key": REF}}
 BEDROCK = {"provider": "bedrock", "region": "us-east-1"}
 URL_RULE = "must be an https:// URL"
+FILE = "${file:/secrets/provider_anthropic_key.f5807c2f}"
 
 
 def certificate(**assertion):
@@ -461,6 +462,7 @@ SENT = [
     ("models[0].upstream_model.anthropic", put("models", 0, "upstream_model", "anthropic", REF)),
     ("admin.blocked_message", put("admin", "blocked_message", REF)),
     ("login_notice", put("login_notice", REF)),
+    ("login_notice", put("login_notice", FILE)),
     ("listen.public_url", put("listen", "public_url", "https://gw.${DOMAIN}")),
     ("telemetry.resource_attributes.(hidden)",
      put("telemetry", "resource_attributes", {"team.name": REF})),
@@ -471,6 +473,31 @@ SENT = [
     ("oidc.form_action_origins[0]", put("oidc", "form_action_origins", [REF])),
 ]
 REFUSALS += [(22, change, f"secrets: {path} must not contain ${{") for path, change in SENT]
+
+# Where the gateway would read a file that is no key, or that somebody else could see.
+FILES = [
+    *[(path, put(*keys, bad))
+      for path, keys in (("oidc.client_secret", ("oidc", "client_secret")),
+                         ("upstreams[0].auth.api_key", ("upstreams", 0, "auth", "api_key")))
+      for bad in ("${file:/etc/passwd}", "${file:/secrets/../etc/passwd}",
+                  "${file:/secrets/key}", f"x{FILE}", f"{FILE}\n", FILE.upper(), [FILE])],
+    ("session.jwt_secret", put("session", "jwt_secret", FILE)),
+    ("store.postgres_url", put("store", "postgres_url", FILE)),
+    ("oidc.client_assertion.private_key_pem", certificate(private_key_pem=FILE)),
+    ("upstreams[0].auth.oauth_token", put("upstreams", 0, "auth", {"oauth_token": FILE})),
+    ("upstreams[0].headers.(hidden)", put("upstreams", 0, "headers", {"X-Proxy-Token": FILE})),
+    ("managed.policies[0].cli.env.ANTHROPIC_API_KEY",
+     put(*CLI, "env", "ANTHROPIC_API_KEY", FILE)),
+]
+REFUSALS += [(22, change, f"secrets: {path} ") for path, change in FILES]
+REFUSALS += [(22, change, f"secrets: {path} must not contain ${{file:") for path, change in [
+    ("upstreams[0].base_url", put("upstreams", 0, "base_url", f"https://a.example.com/{FILE}")),
+    ("listen.host", put("listen", "host", FILE)),
+    ("upstreams[0].headers.(hidden)", put("upstreams", 0, "headers", {"X-Org": FILE})),
+    ("listen.(hidden)", put("listen", FILE, "x")),
+    ("oidc.ca_cert_pem", put("oidc", "ca_cert_pem", "x ${file:/etc/gateway/idp-ca.pem}")),
+    ("oidc.client_assertion.certificate_pem", certificate(certificate_pem=f"{FILE} x")),
+]]
 
 # The same URL rule guards the public address, the sign-in provider and every upstream.
 URL_KEYS = [(3, "listen: public_url", ("listen", "public_url")),
@@ -510,6 +537,9 @@ WARNINGS = [
     (12, put("auto_include_builtin_models", True), "models: auto_include_builtin_models is not"),
     (12, drop("auto_include_builtin_models"), "models: auto_include_builtin_models is not false"),
     (13, without_sonnet_5, "models: claude-sonnet-5 is missing. Claude Desktop's Auto mode"),
+    (23, put("admin", "admin_groups", ["authors", "x-${ADMINS}"]),
+     "admin: 1 of 2 admin_groups hold a ${NAME} reference. The console ignores"),
+    (23, put("admin", "admin_groups", ["${ADMINS}"]), "nobody can use the console"),
     (25, put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5"),
      "cli.env.ANTHROPIC_DEFAULT_OPUS_MODEL has no [1m]"),
     (25, drop(*CLI, "env", "OTEL_EXPORTER_OTLP_PROTOCOL"),
@@ -653,6 +683,19 @@ ACCEPTED = [
     *[(f"no public_url on {h}", without_public_url(h))
       for h in ("127.0.0.1", "localhost", "::1", "[::1]")],
     ("a certificate instead of a client secret", certificate()),
+    ("keys in files", several(
+        put("oidc", "client_secret", FILE),
+        put("upstreams", [ANTHROPIC, {**BEDROCK, "auth": {
+            "aws_access_key_id": FILE, "aws_secret_access_key": FILE}}]),
+        put("upstreams", 0, "auth", "api_key", FILE))),
+    ("mounted certificates", several(
+        certificate(certificate_pem="${file:/etc/gateway/idp-client.crt}"),
+        put("oidc", "ca_cert_pem", "${file:/etc/gateway/idp-ca.pem}"))),
+    *[(f"service accounts at {path}", several(
+        put("oidc", "google_groups", {"service_account_json_path": path}),
+        put("upstreams", [{"provider": "vertex", "region": "us-east5", "project_id": "p",
+                           "auth": {"service_account_json": path}}])))
+      for path in ("/secrets/sa.json", "/secrets/google.f5807c2f", "/etc/gateway/sa.json")],
     ("two signing secrets", put("session", "jwt_secret", ["${NEW_SECRET}", "${OLD_SECRET}"])),
     ("telemetry with a bearer reference", put("telemetry", {"forward_to": [
         {"url": "https://otel.example.com", "headers": {"Authorization": "Bearer ${OTEL}"}}]})),

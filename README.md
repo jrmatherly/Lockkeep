@@ -1,11 +1,11 @@
 # Lockkeep
 
 A web console for the [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway). Admins use
-it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop. The name is
-temporary.
+it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop.
 
-> **This project isn't ready to use yet.** There is no release, no published image and no install guide, and
-> the config format can still change.
+> **This project isn't ready to use yet.** There is no release and no published image, and the config format can
+> still change. You can try a new install with the [install guide](docs/setup.md). A finished setup can't be opened
+> again yet, and this version isn't for an install that already has admins.
 
 ## What it does
 
@@ -32,6 +32,7 @@ It works with any OpenID Connect sign-in provider and any model provider that th
 The console's Fleet lane page also has settings for the Office service, which configures the Claude add-in for
 Microsoft 365. That service isn't published yet.
 
+- [Set up a new install](docs/setup.md)
 - [Sign in and manage spend](docs/console.md)
 - [Which configuration page to use](docs/configuration-pages.md)
 - [Publish a configuration](docs/publish-runbook.md)
@@ -39,20 +40,28 @@ Microsoft 365. That service isn't published yet.
 
 ## Try it
 
-Follow [Run the whole stack on your machine](dev/README.md). You need Docker and
-[uv](https://docs.astral.sh/uv/), but no Claude account.
+To install it with your own sign-in and model provider, you need Docker and one command. It prints an address and
+a code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each step.
+
+```bash
+./install.sh
+```
+
+To look around without any account, follow [Run the whole stack on your machine](dev/README.md). It has its own
+sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ## Settings
 
 | Variable | Required | Meaning |
 |---|---|---|
 | `GATEWAY_BASE_URL` | yes | The gateway's address |
-| `ADMIN_GROUP` | yes | The groups that may use the console, separated by commas |
 | `SESSION_SECRET_KEY` | yes | A long random value that signs the session cookie |
-| `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only |
+| `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only. The setup pages take forms only from this address and from `localhost`, and keys only if it starts with `https://` or from `localhost` |
 | `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |
 | `CONTROL_PLANE_TOKEN` | with the database | The token that the gateway's supervisor uses |
 | `CONTROL_PLANE_EXPORT_TOKEN` | for the export and the Office service | A read-only token. It must differ from the one above |
+| `SECRETS_DIR` | no | The folder for keys that are pasted into the console. The console's image has `/secrets` for this. Mount the same folder in the gateway at `/secrets`, read-only. A new named volume gets the right permissions from the image. Any other folder must be writable by user 10001 and have group 1000 and the setgid bit (`chown 10001:1000`, `chmod 2750`) |
+| `SETUP_TOKEN` | no | The code that opens the setup pages of a new install, with at least 16 characters. Without it, the console makes a new code at each start and writes it to its log until the setup is finished |
 | `GROUP_NAMES` | no | Display names for group IDs, as JSON |
 
 Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on

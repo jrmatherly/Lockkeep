@@ -18,10 +18,14 @@ new version first. The others take it only if that replica becomes ready.
 | State | Meaning |
 |---|---|
 | `draft` | Saved, and used by nobody |
-| `candidate` | One replica is trying it. **Cancel** makes it a draft again. Only one version can be a candidate |
+| `candidate` | One replica is trying it. **Cancel** makes it a draft again, and that replica returns to the active version. Without an active version, a replica that started from a file keeps the cancelled config until the next publish, and one that had no config stops its gateway and waits for the next version. Only one version can be a candidate |
 | `active` | The replica became ready, and the others follow on their next poll |
-| `failed` | The replica didn't become ready, and went back to its previous config. The version's page shows the gateway's own error. **Publish** tries the same version again |
+| `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |
+
+**`setup` in the history** is the first setup of the console. It publishes before anybody is an admin, so the
+versions and changes that it made have this name and not a person's. The person is in the change
+`setup_complete`: the first admin whom the gateway accepted. After that, only a signed-in admin can publish.
 
 ## Roll back
 
@@ -37,7 +41,9 @@ Being ready means that the gateway started. Check these yourself after a publish
 
 - **`access_control`**: a wrong range locks people out, and the replica is still ready. Sign in from a
   computer on your users' network.
-- **`oidc` and `admin_groups`**: sign in again, in a private window, before you sign out of the console.
+- **`oidc`**: sign in again, in a private window, before you sign out of the console.
+- **`admin_groups`**: check the list before you publish. It counts as soon as the version is active, also for
+  open sessions, so a list without your own group locks you out at once.
 - **`upstreams`**: send a request to a model. The gateway doesn't call the provider when it starts.
 
 ## When people get the change
@@ -59,9 +65,9 @@ while the active version needs the newer one.
 | What | What happens |
 |---|---|
 | The console | The gateway keeps running. A replica that restarts uses its last good config |
-| The console's database | The configuration pages show the error, and the spend pages work. A console that starts without its database also answers "not ready" at `/readyz` until it can connect, so a readiness probe on that path keeps it out of service |
+| The console's database | If it goes away while the console runs, the configuration pages show the error, and the spend pages work. A console that starts without it doesn't know the admin groups, so it lets nobody in until it can connect. It tries every 15 seconds. Until then `/readyz` answers "not ready", `/setup` says that the database doesn't answer, and the log has the error |
 | The gateway's database | The gateway isn't ready until the database is back |
-| The console has no active version | A new gateway pod without a fallback config waits. See [Recovery](../gateway/README.md#recovery) |
+| The console's database is new and empty | The console opens its setup, and nobody is an admin until the setup is finished. A gateway keeps its last good config, and a new pod waits for the first version that the setup publishes. To bring the old settings back, see [Recovery](../gateway/README.md#recovery) |
 
 Back up the database. As a second copy, run `scripts/export-job.sh` on a schedule. It writes every published
 version to a git repository.

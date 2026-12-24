@@ -49,18 +49,26 @@ def test_export_token_accepted_with_the_pair(monkeypatch):
     assert Settings().control_plane_export_token.startswith("export-")
 
 
-def test_admin_group_accepts_a_comma_separated_list(monkeypatch):
-    # A single group is the
-    # one-element case of the same rule. Whitespace is stripped, nothing else is normalised.
-    from app.config import Settings
-    s = Settings(session_secret_key="x",
-                 admin_group="00000000-0000-4000-8000-000000000004, "
-                             "00000000-0000-4000-8000-000000000005")
-    assert s.admin_groups == ["00000000-0000-4000-8000-000000000004",
-                              "00000000-0000-4000-8000-000000000005"]
+def test_an_admin_group_variable_is_not_read(monkeypatch):
+    monkeypatch.setenv("ADMIN_GROUP", "example-admins")
+    assert "example-admins" not in str(Settings().model_dump())
 
 
 def test_the_gateway_address_has_no_default(monkeypatch):
     monkeypatch.delenv("GATEWAY_BASE_URL", raising=False)
     with pytest.raises(ValidationError, match="gateway_base_url"):
         Settings()
+
+
+@pytest.mark.parametrize("code", ["short-code-0001", "   ", "x" + " " * 20])
+def test_a_short_setup_code_is_refused_without_showing_it(monkeypatch, code):
+    monkeypatch.setenv("SETUP_TOKEN", code)
+    with pytest.raises(ValidationError, match="SETUP_TOKEN needs at least 16 characters") as e:
+        Settings()
+    assert "input_value" not in str(e.value) and "short-code" not in str(e.value)
+
+
+def test_a_setup_code_of_16_characters_is_accepted(monkeypatch):
+    assert Settings().setup_token == ""
+    monkeypatch.setenv("SETUP_TOKEN", "x" * 16)
+    assert Settings().setup_token == "x" * 16

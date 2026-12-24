@@ -12,7 +12,13 @@ admin.admin_groups, so a forged/expired token still fails at the gateway. The
 exception is the control plane's /config/* writes (app/control_plane/routes.py),
 which mutate the console's own database and never round-trip to the gateway --
 there require_admin is the only gate (the token is still gateway-issued and the
-cookie signed; the exposure is <= 8 h membership staleness).
+cookie signed; somebody who leaves an admin group stays an admin until the token ends).
+
+The admin groups are `admin.admin_groups` of the active config version, so the console
+and the gateway use one list. They are kept in memory and set again when the store opens,
+when a version becomes active, and when a supervisor asks for the active version. Without
+a database the console has no list, no /config page can change anything, and the gateway
+decides.
 
 `groups` is the gateway's own claim. The gateway reads the groups from the
 identity provider as its `oidc` section says (groups_claim, groups_jsonpath,
@@ -26,24 +32,32 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
 
-# The admin groups come from settings (every value of the gateway's admin.admin_groups),
-# read per call so a test can point settings at a different list. On the /config pages this
-# is the real check; on the others the gateway enforces its own.
+# None: no database, so the gateway decides. Empty until the app starts, so nobody is an admin.
+_admin_groups: list[str] | None = []
+
+# For a gateway token without a number in `exp`.
+DEFAULT_SESSION_SECONDS = 8 * 60 * 60
 
 # Session dict key name, not a credential -- Bandit's B105 heuristic flags
 # any string literal assigned to a "*token*"-named variable regardless of
 # whether it holds a value or just a lookup key.
 SESSION_KEY_TOKEN = "gateway_token"  # nosec B105
 SESSION_KEY_EXPIRES_AT = "gateway_token_expires_at"
+SESSION_KEY_UNLOCK = "setup_unlocked"
+
+_PORTS = {"http": 80, "https": 443}
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 # A browser drops a longer cookie (name, value and attributes) without an error.
@@ -54,9 +68,51 @@ class TokenTooLarge(Exception):
     """The session cookie for this token would be longer than a browser takes."""
 
 
+def _stored_groups(document: dict) -> list[str]:
+    """What `gateway.admin.admin_groups` holds, or [] when it is malformed."""
+    node: Any = document
+    for key in ("gateway", "admin", "admin_groups"):
+        node = node.get(key) if isinstance(node, dict) else None
+    return [g for g in node if isinstance(g, str) and g] if isinstance(node, list) else []
+
+
+def admin_groups_of(document: dict) -> list[str]:
+    """The groups that `gateway.admin.admin_groups` names. A `${NAME}` reference is left out,
+    because only the gateway knows its value."""
+    return [g for g in _stored_groups(document) if "${" not in g]
+
+
+def admin_groups() -> list[str]:
+    """The list for display. Empty when the console doesn't know the groups."""
+    return _admin_groups or []
+
+
+def set_admin_groups(groups: list[str] | None) -> None:
+    global _admin_groups
+    _admin_groups = groups
+
+
+def use_admin_groups_of(document: dict | None, at_start: bool = False) -> None:
+    """Take the groups of the active version. None: no version is active, so nobody is an admin.
+    The log gets a line at the start and when the list changes, not for every poll."""
+    groups = admin_groups_of(document or {})
+    if groups == _admin_groups and not at_start:
+        return
+    set_admin_groups(groups)
+    log = logging.getLogger("uvicorn.error")
+    if groups:
+        log.info("console admin gate: %d group(s)", len(groups))
+    else:
+        # /readyz stays green, so only the log says why every sign-in lands on /not-authorized.
+        log.warning("no active version that names an admin group (%d ignored, because only the "
+                    "gateway knows the value of a ${NAME} reference); nobody can use the console",
+                    sum("${" in g for g in _stored_groups(document or {})))
+
+
 def _session_options() -> dict[str, Any]:
+    # No max_age: gateway_token_expires_at ends the session with the gateway's token.
     return {"secret_key": settings.session_secret_key,
-            "max_age": settings.session_ttl_seconds,
+            "max_age": None,
             "same_site": "lax",
             "https_only": settings.public_url.startswith("https://")}
 
@@ -69,8 +125,7 @@ def _cookie_bytes(session: dict[str, Any]) -> int:
     """The length of the cookie that SessionMiddleware sends for this session."""
     m = SessionMiddleware(None, **_session_options())
     value = m.signer.sign(base64.b64encode(json.dumps(session).encode())).decode()
-    return len(f"{m.session_cookie}={value}; path={m.path}; Max-Age={m.max_age}; "
-               f"{m.security_flags}")
+    return len(f"{m.session_cookie}={value}; path={m.path}; {m.security_flags}")
 
 
 def _b64url_decode(segment: str) -> bytes:
@@ -79,10 +134,9 @@ def _b64url_decode(segment: str) -> bytes:
 
 
 def decode_jwt_payload_unverified(token: str) -> dict[str, Any]:
-    """Decode a JWT's payload without verifying the signature. See module docstring
-    for why this is safe: it's used only to render the UI, never to authorize an
-    action -- every write still round-trips through the gateway, which verifies
-    the signature and re-checks admin.admin_groups itself."""
+    """Decode a JWT's payload without verifying the signature. The spend writes go through
+    the gateway, which verifies it and checks admin.admin_groups itself. For /config, see the
+    module's docstring."""
     parts = token.split(".")
     if len(parts) != 3:
         raise ValueError("not a JWT")
@@ -101,10 +155,12 @@ class SignedInAdmin:
 
     @property
     def is_admin(self) -> bool:
+        if _admin_groups is None:
+            return True
         # Strings only: a non-list claim never matches, and a non-string entry is skipped
         # rather than raising on every page.
         groups = self.groups if isinstance(self.groups, list) else []
-        return bool(set(settings.admin_groups) & {g for g in groups if isinstance(g, str)})
+        return bool(set(_admin_groups) & {g for g in groups if isinstance(g, str)})
 
 
 def _admin(claims: dict[str, Any], token: str) -> SignedInAdmin:
@@ -129,9 +185,14 @@ def get_signed_in_admin(request: Request) -> SignedInAdmin | None:
 
 def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
     claims = decode_jwt_payload_unverified(token)
-    exp = claims.get("exp", time.time() + settings.session_ttl_seconds)
+    exp = claims.get("exp")
+    if not isinstance(exp, (int, float)):
+        exp = time.time() + DEFAULT_SESSION_SECONDS
     # Only the token, not its claims beside it: a second copy fills the cookie twice as fast.
     session = {SESSION_KEY_TOKEN: token, SESSION_KEY_EXPIRES_AT: exp}
+    # The last step of the setup is a sign-in, and the setup goes on after it.
+    if unlock := request.session.get(SESSION_KEY_UNLOCK):
+        session[SESSION_KEY_UNLOCK] = unlock
     if _cookie_bytes(session) > COOKIE_MAX_BYTES:
         raise TokenTooLarge
     request.session.clear()
@@ -141,6 +202,49 @@ def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
 
 def clear_session(request: Request) -> None:
     request.session.clear()
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """The scheme, the host and the port, or None when it isn't a web address."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in _PORTS or not host:
+        return None
+    return parts.scheme, host, _PORTS[parts.scheme] if port is None else port
+
+
+def same_origin(request: Request) -> bool:
+    """Whether the form came from a page of this console. The browser sends `Origin` and a proxy
+    leaves it alone. A proxy often rewrites `Host`, so only its port counts, and only for this
+    computer, where each port is another program."""
+    origin = _origin(request.headers.get("origin", ""))
+    if origin is None:
+        return False
+    host = _origin(f"{origin[0]}://{request.headers.get('host', '')}")
+    if origin[1] in _LOOPBACK and host and host[2] == origin[2]:
+        return True
+    return origin == _origin(settings.public_url)
+
+
+def may_paste_key(request: Request) -> bool:
+    """Whether the console takes a key from this form. Never one that crossed a network in plain
+    HTTP."""
+    if not settings.secrets_dir or not same_origin(request):
+        return False
+    scheme, host, _ = _origin(request.headers["origin"])
+    return scheme == "https" or host in _LOOPBACK
+
+
+def may_ask_for_key(request: Request) -> bool:
+    """Whether a page shows the fields for keys. A GET has no `Origin`, so this can be wrong
+    behind a proxy that rewrites `Host`. console.js then hides them, and `may_paste_key`
+    refuses the form."""
+    host = _origin(f"http://{request.headers.get('host', '')}")
+    return bool(settings.secrets_dir) and (
+        settings.public_url.startswith("https://") or bool(host and host[1] in _LOOPBACK))
 
 
 def require_admin(request: Request) -> SignedInAdmin | None:

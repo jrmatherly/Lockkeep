@@ -3,7 +3,9 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.control_plane.internal_api import FAILURE_MAX, stored_failure
+from app.control_plane.secret_files import SecretFiles
 from app.control_plane.store import Store
 from app.main import app
 from tests.conftest import TEST_DB, requires_db
@@ -157,6 +159,62 @@ def test_a_secret_split_by_the_length_cap_is_still_removed(label, text, parts):
         assert len(stored) <= FAILURE_MAX + 100
         assert not [p for p in parts if p in stored], (inside, stored[-200:])
     assert stored_failure("boot: refused") == "boot: refused"
+
+
+def _report_failure(text: str) -> tuple:
+    """What the version and the audit log hold after a replica reported this failure."""
+    vid = seed("sha-6")
+    with TestClient(app) as c:
+        c.get("/internal/config/candidate", params={"pod": "pod-a"}, headers=AUTH)
+        r = c.post(f"/internal/config/{vid}/report",
+                   json={"pod": "pod-a", "ok": False, "failure": text}, headers=AUTH)
+        assert r.status_code == 200 and r.json()["state"] == "failed"
+
+    async def go():
+        s = await Store.open(TEST_DB)
+        stored = (await s.get_version(vid))["failure"], (await s.list_audit())[0]["detail"]
+        await s.close()
+        return stored
+
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("padding", [0, FAILURE_MAX - 20], ids=["short", "cut inside the key"])
+def test_a_stored_failure_holds_no_key_from_a_file(truncate_db, tmp_path, monkeypatch, padding):
+    key = "correct-horse battery-staple"       # no known shape, and a space where a cut may land
+    SecretFiles(tmp_path).write("provider_proxy_key", key)
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path))
+    text = ("word " * FAILURE_MAX)[:padding] + f"{key} was refused"
+    failure, detail = _report_failure(text)
+    assert "[redacted]" in failure and detail["failure"] == failure
+    assert "correct" not in failure and "staple" not in failure
+
+
+@pytest.mark.parametrize("label", ["PRIVATE", "EXAMPLE"])
+@pytest.mark.parametrize("quoted", ["\r\n", "\n", "\\r\\n"], ids=["CRLF", "LF", "escaped"])
+@pytest.mark.parametrize("lines", [["first-part", "second-part"],
+                                   ["CorrectHunterBatteryStaple" * 2, "ShortEnd=="]],
+                         ids=["short lines", "a short last line"])
+def test_a_stored_failure_holds_no_key_with_windows_line_breaks(
+        tmp_path, monkeypatch, label, quoted, lines):
+    key = [f"-----BEGIN {label} KEY-----", *lines, f"-----END {label} KEY-----"]
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path))
+    for saved in (key, lines):                  # with and without the marks of a PEM
+        SecretFiles(tmp_path).write("provider_proxy_key", "\r\n".join(saved))
+        stored = stored_failure(f"bad key {quoted.join(saved)} was refused")
+        assert "[redacted]" in stored and "was refused" in stored
+        assert not [line for line in lines if line in stored], stored
+        for file in SecretFiles(tmp_path).list():
+            SecretFiles(tmp_path).delete(file.file)
+
+
+def test_a_report_is_stored_without_its_text_when_a_key_file_cannot_be_read(
+        truncate_db, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path / "missing"))
+    failure, detail = _report_failure("some-key was refused")
+    assert "not stored" in failure and detail["failure"] == failure
+    assert "some-key" not in failure + caplog.text
+    assert "missing" in caplog.text
 
 
 def test_internal_is_503_while_a_configured_store_is_down(truncate_db):

@@ -46,13 +46,15 @@ class Harness:
     """Fakes for fetch/post/spawn/ready with scripted responses."""
 
     def __init__(self, tmp_path, active=None, candidate=None, ready_script=None, tails=None,
-                 active_script=None):
+                 active_script=None, candidate_script=None):
         self.active = active
         self.candidate = candidate
         self.ready_script = list(ready_script or [True])
         self.tails = list(tails or [])
-        # Scripted answers for the active poll, consumed first; an Exception item is raised.
+        # Scripted answers for each poll, consumed first; an Exception item is raised.
         self.active_script = list(active_script or [])
+        self.candidate_script = list(candidate_script or [])
+        self.candidate_paths = []
         self.active_paths = []
         self.ready_timeouts = []
         self.posts = []
@@ -61,16 +63,19 @@ class Harness:
 
     def fetch(self, path):
         if path.startswith("/internal/config/candidate"):
-            return self.candidate
+            self.candidate_paths.append(path)
+            return self._next(self.candidate_script, self.candidate)
         if path.startswith("/internal/config/active"):
             self.active_paths.append(path)
-            if self.active_script:
-                item = self.active_script.pop(0)
-                if isinstance(item, Exception):
-                    raise item
-                return item
-            return self.active
+            return self._next(self.active_script, self.active)
         raise AssertionError(path)
+
+    @staticmethod
+    def _next(script, default):
+        item = script.pop(0) if script else default
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     def post(self, path, body):
         self.posts.append((path, body))
@@ -97,7 +102,11 @@ def sleeps(monkeypatch):
     """Record boot back-off sleeps instead of sleeping. Opt-in (not autouse): the Tail
     tests below need the REAL time.sleep, and supervisor.time is the same module."""
     recorded = []
-    monkeypatch.setattr(supervisor.time, "sleep", recorded.append)
+
+    def sleep(seconds):
+        recorded.append(seconds)
+        assert len(recorded) < 20, "boot() never returned"
+    monkeypatch.setattr(supervisor.time, "sleep", sleep)
     yield recorded
 
 
@@ -125,6 +134,232 @@ def test_boot_without_any_config_waits_instead_of_exiting(tmp_path, sleeps):
     assert h.spawned == ["a: 1\n"] and sleeps == [5, 10]
     # The on-call reader's only pointer: this line must name the runbook (gateway/README.md).
     assert sum('see gateway/README.md "Recovery"' in line for line in logged) == 2, logged
+
+
+GOOD = {"id": 2, "sha256": "s2", "yaml": "a: 2\n"}
+BROKEN = {"id": 1, "sha256": "s1", "yaml": "broken\n"}
+
+
+def test_boot_claims_a_first_candidate(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate=GOOD)
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] and s.current_id == 2 and s.current_sha == "s2"
+    assert h.posts == [
+        ("/internal/config/2/report", {"pod": "pod-a", "ok": True, "failure": None})]
+    assert h.candidate_paths == ["/internal/config/candidate?pod=pod-a"] and sleeps == []
+
+
+def test_boot_keeps_waiting_after_a_failed_first_candidate(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN, None, GOOD], ready_script=[False, True],
+                tails=["zod: refused"])
+    children, spawn = _spawn_recording(h)
+    s = h.make()
+    s.spawn = spawn
+    running_while_waiting = []
+    fetch = h.fetch
+
+    def recording_fetch(path):
+        running_while_waiting.append(any(c.poll() is None for c in children))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["broken\n", "a: 2\n"] and s.current_id == 2
+    assert not any(running_while_waiting)   # a refused config must not serve later
+    assert [(path, body["ok"]) for path, body in h.posts] == [
+        ("/internal/config/1/report", False), ("/internal/config/2/report", True)]
+    failure = h.posts[0][1]["failure"]
+    assert "did not become ready" in failure and "zod: refused" in failure
+    assert "previous" not in failure        # there was none to restore
+    assert sleeps == [2, 4]
+
+
+def test_boot_reports_a_failed_first_candidate_again_without_applying_it(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN, BROKEN, GOOD], ready_script=[False, True])
+    answers = [None, {"state": "failed"}, {"state": "active"}]
+    posts = []
+
+    def post(path, body):
+        posts.append((path, body["ok"]))
+        return answers.pop(0)
+    h.post = post
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["broken\n", "a: 2\n"] and s.current_id == 2 and s._verdicts == {}
+    assert posts == [("/internal/config/1/report", False)] * 2 + [
+        ("/internal/config/2/report", True)]
+
+
+def answering(h, *answers):
+    """Script what the console answers to the reports. `h.posts` still records them."""
+    left = list(answers)
+
+    def post(path, body):
+        h.posts.append((path, body))
+        return left.pop(0) if left else {"state": "active"}
+    h.post = post
+
+
+NEXT = {"id": 3, "sha256": "s3", "yaml": "a: 3\n"}
+
+
+def test_boot_stops_a_first_version_that_was_cancelled(tmp_path, sleeps):
+    last_good = tmp_path / "last-good.yaml"
+    h = Harness(tmp_path, candidate_script=[GOOD, None, NEXT])
+    answering(h, {"error": 409})
+    children, spawn = _spawn_recording(h)
+    s = h.make(last_good_path=last_good)
+    s.spawn = spawn
+    fetch, seen = h.fetch, []
+
+    def recording_fetch(path):
+        seen.append((any(c.poll() is None for c in children), last_good.exists()))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["a: 2\n", "a: 3\n"] and s.current_id == 3 and s.current_sha == "s3"
+    assert set(seen) == {(False, False)}
+    assert "current_sha=&current_id=" in h.active_paths[1] and sleeps == [2, 4]
+
+
+def test_boot_takes_the_active_version_when_another_pod_took_over_the_claim(tmp_path, sleeps):
+    h = Harness(tmp_path, active_script=[None], active=GOOD, candidate_script=[GOOD])
+    answering(h, {"error": 409})
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] * 2 and s.current_id == 2 and s.child.poll() is None
+
+
+@pytest.mark.parametrize("still_offered", [True, False])
+def test_tick_stops_a_first_version_that_was_cancelled_after_a_lost_report(
+        tmp_path, still_offered):
+    last_good = tmp_path / "last-good.yaml"
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make(last_good_path=last_good)
+    s.boot()
+    first = s.child
+    h.candidate = GOOD if still_offered else None
+    s.tick()
+    assert first.terminated and not last_good.exists()
+    assert s.current_text is s.current_sha is s.current_id is None
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n"] and len(h.posts) == 2   # nothing restarts from the file
+    h.active = NEXT
+    s.tick()
+    assert h.spawned == ["a: 2\n", "a: 3\n"] and s.current_id == 3
+
+
+def test_a_withdrawn_gateway_forgets_the_verdicts_that_were_never_sent(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make()
+    s.boot()
+    h.candidate = NEXT      # GOOD was cancelled, and NEXT is cancelled during its try
+    s.tick()
+    h.candidate = GOOD      # published again: it must run before it is reported
+    s.tick()
+    assert h.spawned == ["a: 2\n", "a: 3\n", "a: 2\n"] and s.current_id == 2
+
+
+def test_a_refused_version_after_a_cancelled_one_is_not_restarted(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD, ready_script=[True, False])
+    answering(h, None, {"error": 409}, {"state": "failed"})
+    s = h.make()
+    s.boot()
+    s.tick()
+    h.candidate = BROKEN
+    s.tick()
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n", "broken\n"]
+
+
+@pytest.mark.parametrize("answer", [{"error": 401}, {"error": 403}, {"error": 404}, None])
+def test_only_a_409_stops_a_first_version(tmp_path, answer):
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, answer, answer, answer)
+    s = h.make()
+    s.boot()
+    s.tick()
+    h.candidate = None
+    s.tick()
+    assert h.spawned == ["a: 2\n"] and s.child.poll() is None and s.current_id == 2
+
+
+def test_an_accepted_first_version_survives_a_later_cancel(tmp_path):
+    h = Harness(tmp_path, candidate=GOOD)
+    s = h.make()
+    s.boot()
+    h.active, h.candidate = GOOD, NEXT
+    answering(h, {"error": 409})
+    s.tick()
+    assert s.child.poll() is None and s.current_id == 3
+    h.candidate = None
+    s.tick()
+    assert h.spawned[-1] == "a: 2\n" and s.current_id == 2
+
+
+@pytest.mark.parametrize("active", [GOOD, {"id": 9, "sha256": "s9", "yaml": "a: 9\n"}],
+                         ids=["the same version", "another version"])
+def test_an_active_version_ends_the_wait_for_a_lost_report(tmp_path, active):
+    """The console had stored the report, so a later cancel must not stop the gateway."""
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make()
+    s.boot()
+    h.candidate, h.active = None, active
+    s.tick()
+    h.candidate = NEXT                      # cancelled during its try
+    s.tick()
+    assert s.child is not None and s.child.poll() is None
+
+
+def test_a_cancelled_candidate_leaves_a_fallback_pod_running(tmp_path):
+    fallback = tmp_path / "fallback.yaml"
+    fallback.write_text("fallback: true\n")
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, {"error": 409})
+    s = h.make(fallback_path=fallback)
+    s.boot()
+    s.tick()
+    assert s.child.poll() is None and s.current_id == 2
+
+
+def test_boot_backs_off_while_a_report_is_only_sent_again(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN] * 4 + [GOOD], ready_script=[False, True])
+    answering(h, None, None, None)
+    h.make().boot()
+    assert sleeps == [2, 4, 8, 16]
+
+
+def test_boot_logs_why_it_still_waits(tmp_path, sleeps):
+    h = Harness(tmp_path, ready_script=[False, True], candidate_script=[
+        None, BROKEN, supervisor.Unreachable("refused"), GOOD])
+    logged = []
+    h.make(log=logged.append).boot()
+    waits = [line for line in logged if "retrying in" in line]
+    assert len(waits) == 3, waits
+    assert "no active version and no fallback" in waits[0]
+    assert "v1 is not in use" in waits[1]
+    assert "control plane unreachable (refused)" in waits[2]
+    assert sum("store empty" in line for line in logged) == 1
+
+
+def test_boot_prefers_the_fallback_over_a_candidate(tmp_path, sleeps):
+    fallback = tmp_path / "fallback.yaml"
+    fallback.write_text("fallback: true\n")
+    h = Harness(tmp_path, candidate=GOOD)
+    h.make(fallback_path=fallback).boot()
+    assert h.spawned == ["fallback: true\n"] and h.candidate_paths == []
+
+
+def test_boot_survives_a_console_that_goes_away_between_the_two_calls(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[supervisor.Unreachable("refused"), GOOD])
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] and s.current_id == 2 and sleeps == [5]
 
 
 def test_candidate_ok_is_reported_and_kept(tmp_path):
@@ -222,7 +457,7 @@ def test_candidate_failure_restores_previous_and_reports_the_tail(tmp_path):
     assert h.spawned == ["a: 1\n", "broken\n", "a: 1\n"]
     path, body = h.posts[0]
     assert path == "/internal/config/2/report" and body["ok"] is False
-    assert "did not become ready" in body["failure"]
+    assert "did not become ready within the timeout; previous restored" in body["failure"]
     assert "unknown key not_a_real_section" in body["failure"]
     assert s.current_sha == "s1" and s.current_id == 1
     assert h.config_path.read_text() == "a: 1\n"
@@ -689,6 +924,15 @@ def test_http_fetch_maps_status_codes(monkeypatch):
         fetch("/internal/config/active")
 
 
+@pytest.mark.parametrize("code, answer", [
+    (401, {"error": 401}), (404, {"error": 404}), (409, {"error": 409}), (500, None), (503, None)])
+def test_http_post_tells_an_answer_from_an_outage(monkeypatch, code, answer):
+    """An answer ends a report, and after an outage it is sent again."""
+    _, post = supervisor._http("http://console", "t")
+    monkeypatch.setattr(supervisor.urllib.request, "urlopen", _http_error(code, b"x"))
+    assert post("/internal/config/1/report", {}) == answer
+
+
 def test_answered_no_active_prefers_last_good_over_the_fallback(tmp_path, sleeps):
     """401/403/404 all arrive as None; what this pod last served ready beats
     the mounted fallback."""
@@ -721,6 +965,58 @@ def test_boot_exits_with_the_reason_when_the_active_config_never_becomes_ready(t
         s.boot()
     assert "active config did not become ready" in str(ei.value)
     assert "zod: refused" in str(ei.value)          # the binary's own stderr rides along
+
+
+ACTIVE = {"id": 1, "sha256": "s1", "yaml": "a: 1\n"}
+
+
+def test_boot_tries_a_corrected_version_when_the_active_one_does_not_start(tmp_path):
+    """Otherwise the correction would wait for a gateway that only exits and starts again."""
+    h = Harness(tmp_path, active=ACTIVE, candidate=GOOD, ready_script=[False, True],
+                tails=["issuer gone"])
+    children, spawn = _spawn_recording(h)
+    s = h.make()
+    s.spawn = spawn
+    fetch, hung = h.fetch, []
+
+    def recording_fetch(path):
+        hung.append(any(c.poll() is None for c in children))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["a: 1\n", "a: 2\n"] and s.current_id == 2 and s.current_sha == "s2"
+    assert h.posts == [
+        ("/internal/config/2/report", {"pod": "pod-a", "ok": True, "failure": None})]
+    assert hung == [False, False] and s.child.poll() is None
+
+
+def test_boot_reports_a_corrected_version_that_fails_too_and_exits(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, candidate=BROKEN | {"id": 2}, ready_script=[False] * 2,
+                tails=["issuer gone", "zod: refused"])
+    s = h.make()
+    with pytest.raises(SystemExit) as ei:
+        s.boot()
+    assert "active config did not become ready" in str(ei.value)
+    assert "issuer gone" in str(ei.value) and "zod" not in str(ei.value)
+    (path, body), = h.posts
+    assert path == "/internal/config/2/report" and body["ok"] is False
+    assert "zod: refused" in body["failure"] and "previous" not in body["failure"]
+
+
+def test_boot_exits_when_the_corrected_version_was_withdrawn(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, candidate=GOOD, ready_script=[False, True])
+    answering(h, {"error": 409})
+    s = h.make()
+    with pytest.raises(SystemExit, match="active config did not become ready"):
+        s.boot()
+    assert s.child is None
+
+
+def test_boot_exits_with_the_reason_when_the_console_goes_away_after_the_active_version(tmp_path):
+    h = Harness(tmp_path, active=ACTIVE, ready_script=[False], tails=["issuer gone"],
+                candidate_script=[supervisor.Unreachable("refused")])
+    with pytest.raises(SystemExit, match="issuer gone"):
+        h.make().boot()
 
 
 def test_boot_exits_when_the_fallback_never_becomes_ready(tmp_path):

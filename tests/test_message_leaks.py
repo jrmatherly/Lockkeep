@@ -1,9 +1,12 @@
 """A message may land in a redirect URL, and a key or a value may be a pasted secret. So no
 message or warning of the policy, mcp, fleet and site checks shows text from the document."""
 
+import asyncio
 import copy
 import json
+import socket
 
+import httpx
 import pytest
 
 from app.control_plane.fleet import (fleet_warnings, import_fleet, remove_catalog_entry,
@@ -15,11 +18,16 @@ from app.control_plane.policy.fragments import PolicyError, import_fragments
 from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.policy.sections import apply_section
 from app.control_plane.policy.validate import policy_warnings, validate_policy
+from app.control_plane.secret_files import SecretFiles
+from app.control_plane.setup_checks import address_warning, discovery_problem
+from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError,
+                                              build_document, check_step)
 from app.control_plane.site import validate_site
 from tests.test_fleet import doc_with_fleet, fleet_fixture, price_row
 from tests.test_mcp import ALLOWED, GOOD_CONNECTOR, MCP
 from tests.test_policy_fragments import read_tree
 from tests.test_policy_merge import fleet_policy_fixture, policy_with_desktop_rows
+from tests.test_setup_document import (EXTRAS, ORGANIZATION, PEOPLE, PROVIDERS, SIGN_INS, answered)
 
 LETTERS = "CorrectHunterBatteryStaple"
 DIGITS = "00000000-0000-4000-8000-000000000099"     # GUID-shaped, so it passes as a group ID
@@ -176,6 +184,88 @@ def test_no_message_of_an_edit_shows_what_was_typed(m):
         message = _message(*call)
         assert message, i
         _assert_clean(message, i)
+
+
+@pytest.mark.parametrize("m", MARKERS)
+def test_no_message_about_a_key_file_shows_what_was_typed(tmp_path, m):
+    files = SecretFiles(tmp_path)
+    for i, call in enumerate((lambda: files.write(f"{m}!", "x"), lambda: files.write("A", m),
+                              lambda: files.write("a", f"{m}\ud800"), lambda: files.delete(m))):
+        with pytest.raises(ValueError) as e:
+            call()
+        _assert_clean(str(e.value), i)
+
+
+@pytest.mark.parametrize("m", MARKERS)
+def test_no_message_about_a_setup_answer_shows_what_was_typed(m):
+    forms = [("organization", ORGANIZATION), ("people", PEOPLE), ("extras", EXTRAS),
+             ("secrets", {}),
+             *(("sign_in", form) for form, _ in SIGN_INS.values()),
+             *(("providers", {"action": "add", "name": "", **form})
+               for form, _ in PROVIDERS.values()),
+             *(("providers", {"action": a, "name": "main"}) for a in ("remove", "up")),
+             ("providers", {"action": "add_model", "id": "a", "label": "A", "model_main": ""}),
+             ("providers", {"action": "remove_model", "id": "a"})]
+    assert {step for step, _ in forms} == set(STEPS)
+    assert {f["preset"] for f, _ in SIGN_INS.values()} == set(SIGN_IN_PRESETS)
+    assert {f["provider"] for f, _ in PROVIDERS.values()} == set(PROVIDER_FIELDS)
+    # The name of a provider is typed too, and a model has one field for each provider.
+    name = m.lower().replace("-", "_")[:20]
+    named = json.loads(json.dumps(answered()).replace('"main"', f'"{name}"'))
+    values = (m, m.lower(), f"sk-ant-{m}", f"{m}\n{m}", f"${{{m}}}", f"https://a:{m}@example.com",
+              f"http://{m}", f"{m}\t")
+    seen = 0
+    for step, form in forms:
+        changed = [{**form, m: m}, {**form, f"model_{name}": f"{m}\t"}, {**form, m: ""}]
+        changed += [{**form, field: value} for field in form for value in values]
+        for new in changed:
+            for answers in (answered(), answered("google"), named):
+                try:
+                    built = check_step(step, new, answers)
+                    build_document(built)
+                except (StepError, ConfigError) as e:
+                    seen += 1
+                    _assert_clean(str(e), (step, list(new)))
+    with pytest.raises(StepError) as e:
+        check_step(m, {}, {})
+    _assert_clean(str(e.value), "step")
+    assert seen > 200
+
+
+@pytest.mark.parametrize("m", MARKERS)
+def test_no_setup_check_shows_an_address_or_an_answer(m):
+    url = f"https://{m}.example.com/{m}"
+    good = {"issuer": url, "token_endpoint": m}
+    answers = [httpx.ConnectError(m), httpx.ReadTimeout(m), httpx.ReadError(m),
+               httpx.Response(200, text=m), httpx.Response(200, json={**good, "issuer": m}),
+               httpx.Response(200, headers={"content-encoding": m}, text=m),
+               httpx.ProxyError(m),
+               httpx.Response(200, json={"issuer": url, m: m}),
+               *(httpx.Response(status, text=m, headers={"location": url},
+                                extensions={"reason_phrase": m.encode()})
+                 for status in (302, 404, 500))]
+
+    def answering(answer):
+        def handle(request):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return httpx.MockTransport(handle)
+
+    async def fails(host):
+        raise socket.gaierror(8, m)
+
+    async def public(host):
+        return ["203.0.113.7"]
+    calls = [discovery_problem(url, answering(answer)) for answer in answers]
+    for bad in (m, f"http://{m}", f"https://a:{m}@example.com", f"{url}?{m}", f"{url}#{m}"):
+        calls.append(discovery_problem(bad, answering(httpx.Response(200, json=good))))
+    calls += [address_warning(url, fails), address_warning(url, public), address_warning(m)]
+    for i, call in enumerate(calls):
+        message = asyncio.run(call)
+        assert message, i
+        _assert_clean(message, i)
+        assert "203.0.113.7" not in message
 
 
 def test_the_loose_documents_have_every_warning():

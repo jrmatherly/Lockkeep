@@ -65,17 +65,21 @@ An import replaces the whole `gateway` section. The new draft keeps every other 
 the active version, or of the newest version when none is active. The message after the import names that
 version and the sections.
 
-If that version has a `policy` section, paste the YAML without its `managed` block:
-
-- **With an active version**, the console refuses an import that has the block.
-- **Without one**, the pasted block replaces the `policy` and `mcp` sections, and the message says so. The
-  [recovery steps](../gateway/README.md#recovery) use this.
+If that version has a `policy` section, paste the YAML without its `managed` block. The console refuses an import
+that has it, because it builds the block from the other sections. Every version that the setup makes has a
+`policy` section.
 
 A version with `fleet` and no `policy` gets a warning. The gateway then serves the `managed` block that you
 imported, not the settings on Fleet lane.
 
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
 literal secret, and a reference in text that reaches users or devices.
+
+Some fields can also take their whole value from a file:
+
+- `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
+  `auth`. Only a key that the console saved, as `${file:/secrets/<name>.<8 hex digits>}`.
+- `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`. Any mounted file, as `${file:/path}`.
 
 ## Model catalog
 
@@ -112,7 +116,7 @@ upstreams:
   - name: direct
     provider: anthropic
     auth:
-      api_key: ${ANTHROPIC_API_KEY}
+      api_key: ${LOCKKEEP_ANTHROPIC_KEY}
   - name: cloud
     provider: bedrock
     region: us-east-1

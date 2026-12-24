@@ -26,14 +26,17 @@ services:
     build: ..
     environment:
       SESSION_SECRET_KEY: dev-session-secret-dev-session-secret
-      ADMIN_GROUP: ${ADMIN_GROUP:-authors}
       GATEWAY_BASE_URL: http://gateway:8080
       PUBLIC_URL: http://localhost:8090
       CONTROL_PLANE_DATABASE_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
       CONTROL_PLANE_EXPORT_TOKEN: dev-export-token-dev-export-token-00000
+      SETUP_TOKEN: dev-setup-code-0000
+      SECRETS_DIR: /secrets
     ports:
       - "127.0.0.1:8090:8080"
+    volumes:
+      - secrets:/secrets
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,7 +51,6 @@ services:
       POD_NAME: gateway-local
       # For this stack only: the gateway refuses a sign-in provider on localhost without it.
       CLAUDE_GATEWAY_ALLOW_LOOPBACK: "1"
-      FALLBACK_CONFIG_PATH: /etc/claude/gateway.yaml
       LAST_GOOD_PATH: /tmp/last-good.yaml
       BOOT_RETRY_MAX_SECONDS: "10"
       POLL_SECONDS: "10"
@@ -56,13 +58,13 @@ services:
       # (grep -ohE '\$\{\w+' over both, sorted -u). Dev values only.
       GATEWAY_POSTGRES_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
       GATEWAY_JWT_SECRET: dev-jwt-secret-at-least-32-bytes-long-000
-      GATEWAY_OIDC_CLIENT_SECRET: dev   # Dex's, in dev/dex.yaml
+      GATEWAY_OIDC_CLIENT_SECRET: dev-client-secret   # Dex's, in dev/dex.yaml
       GATEWAY_UPSTREAM_KEY: ${GATEWAY_UPSTREAM_KEY:-dev}
       UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-dev}
       GATEWAY_ADMIN_WRITE_KEY: dev-admin-write-key-32-bytes-minimum-000
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-dev}
     volumes:
-      - ./gateway.dev.yaml:/etc/claude/gateway.yaml:ro
+      - secrets:/secrets:ro
       # a named volume, not tmpfs: docker restart empties a tmpfs, a k8s emptyDir survives a
       # container restart -- the volume is the closer analogue (still the only writable path
       # under read_only)
@@ -95,3 +97,4 @@ services:
 
 volumes:
   gateway-tmp: {}
+  secrets: {}   # the keys that are pasted into the console

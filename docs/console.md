@@ -5,17 +5,23 @@ with your token. For the pages under **Configuration**, see [Which configuration
 
 ## Who can sign in
 
-You need to be in a group that both of these name:
+You need to be in a group that `admin.admin_groups` in `gateway.yaml` names. The gateway checks it for the
+spend pages, and the console checks the same list in the active version for all its pages. A new list counts
+as soon as its version is active.
 
-- `admin.admin_groups` in `gateway.yaml`. The gateway uses it for the spend pages.
-- `ADMIN_GROUP` in the console's environment. The console uses it to decide who may use its pages. Separate
-  several groups with commas.
+Write each group exactly as your identity provider puts it in the token, in the same case. That is a name for
+most providers, and an object ID for Microsoft Entra ID. Write the group itself, because the console ignores
+an entry with a `${NAME}` reference. The version then gets a warning, and if there is no other group, nobody can
+use the console.
 
-Set both to the same list. Write each group exactly as your identity provider puts it in the token. That is a
-name for most providers, and an object ID for Microsoft Entra ID.
+**The console's check is the only one on the configuration pages**, because they work on the console's own
+database. Anybody in one of these groups can change what every device gets.
 
-**`ADMIN_GROUP` is the only check on the configuration pages**, because they work on the console's own
-database. Anybody in that group can change what every device gets.
+A console with a new database leads every page to its setup, which starts with a setup code. Its log or
+`SETUP_TOKEN` has the code. The setup ends when the gateway accepts the person who signs in as an admin, and
+its pages are gone after that. If no version is active later, the console has no list and sends everybody to
+**Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The
+gateway then decides what they see, and there are no configuration pages to change anything.
 
 Many providers list only direct membership in the token. If a member of a nested group lands on **Not
 authorized**, add that person to the group directly, or have the provider send nested groups too.
@@ -34,16 +40,22 @@ If the provider sends no groups, the gateway's token has none, and nobody is an 
 
 ## Set up your identity provider
 
-Register a confidential OpenID Connect web application with your provider. Give it one redirect address, the
-gateway's address followed by `/oauth/callback`. Then put the `issuer`, the `client_id` and a `${NAME}`
-reference for the `client_secret` in the `oidc` section of `gateway.yaml`.
+On a new install, the setup asks for the provider and writes the `oidc` section of `gateway.yaml` for you.
+[Set up a new install](setup.md#4-sign-in) describes that step. You need no file for it.
 
-Nobody can sign in before the first start, so mount that file and name it in
-[`FALLBACK_CONFIG_PATH`](../gateway/README.md#environment). Later, import a changed file on **Gateway
-config**.
+To change the provider later:
 
-The table lists what else `oidc` needs for each provider. "The default" means that you leave `scopes` out.
-The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
+1. Register a confidential OpenID Connect web application with the new provider. Give it one redirect address,
+   the gateway's address followed by `/oauth/callback`.
+2. Copy the YAML of the active version from **Gateway config**, without its `managed:` block.
+3. In its `oidc` section, change the `issuer`, the `client_id` and the `client_secret`. The secret is a `${NAME}`
+   reference to a variable of the gateway, because the setup's page for pasting it is closed.
+4. If the new provider names the admins' group in another way, change `admin.admin_groups` too.
+5. Import the file on **Gateway config** and publish it. Then sign in again, in a private window, before you sign
+   out of the console.
+
+The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means
+that you leave `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 
 | Provider | `scopes` | Groups | Also needed | Checked |
 |---|---|---|---|---|
@@ -78,8 +90,9 @@ endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
 2. Select **Open verification page**, and check that both pages show the same code.
 3. Sign in with your identity provider. The console page continues by itself.
 
-A session lasts 8 hours, or until the gateway's token ends if that is sooner. If you remove someone from the
-admin group, an open session keeps its access until then. Keep the console on a private network.
+A session lasts as long as the gateway's token, which `session.ttl_hours` in `gateway.yaml` sets. If your
+identity provider removes someone from an admin group, an open session keeps its access until then. Keep the
+console on a private network.
 
 ## The pages
 
