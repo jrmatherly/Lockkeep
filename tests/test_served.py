@@ -278,6 +278,15 @@ def test_a_malformed_imported_block_is_labelled_not_raised(settings):
         "cli": dict.fromkeys(settings, "Gateway config (managed)"), "desktop": {}}
 
 
+@pytest.mark.parametrize("policies", [
+    5, "x", {"a": 1}, [None], [3], ["x"], [{"cli": 5}], [{"cli": "ab"}], [{"cli": [["a"]]}],
+    [{"desktop": 5}], [{"desktop": "ab"}]])
+def test_malformed_imported_policies_give_no_labels(policies):
+    from app.control_plane.model import served_key_sources
+    assert served_key_sources({"gateway": {"managed": {"policies": policies}}}) == {
+        "cli": {}, "desktop": {}}
+
+
 @requires_db
 def test_served_page_legend_attributes_each_served_key(truncate_db, fake_gateway):
     from app.control_plane.model import SOURCE_GATEWAY

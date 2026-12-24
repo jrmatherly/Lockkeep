@@ -865,15 +865,11 @@ def _import(c, text: str, note: str = "") -> None:
     assert "success=" in r.headers["location"], unquote(r.headers["location"])
 
 
-# The fixture still has the ended tab keys. desktopHome makes them harmless.
-NO_WARNINGS = FIXTURE.read_text().replace("chatTabEnabled: true", "desktopHome: standard")
-
-
 @requires_db
 def test_a_version_page_lists_its_warnings(truncate_db):
     with signed_in() as c:
-        _import(c, NO_WARNINGS)
-        _import(c, NO_WARNINGS.replace("ttl_hours: 8", "ttl_hours: 24"))
+        _import(c, FIXTURE.read_text())
+        _import(c, FIXTURE.read_text().replace("ttl_hours: 8", "ttl_hours: 24"))
         assert WARNING_HEADING not in c.get("/config/versions/1").text
         page = c.get("/config/versions/2").text
     section = page.split('id="warnings"')[1].split("Diff against")[0]      # above the diff
@@ -884,8 +880,8 @@ def test_a_version_page_lists_its_warnings(truncate_db):
 @requires_db
 def test_the_versions_table_counts_warnings_beside_publish(truncate_db):
     with signed_in() as c:
-        _import(c, NO_WARNINGS)
-        _import(c, NO_WARNINGS.replace("ttl_hours: 8", "ttl_hours: 24"))
+        _import(c, FIXTURE.read_text())
+        _import(c, FIXTURE.read_text().replace("ttl_hours: 8", "ttl_hours: 24"))
         _import(c, MINIMAL.read_text())
         page = c.get("/config").text
 

@@ -53,7 +53,8 @@ def _loose_policy() -> dict:
 
 def _loose_fleet() -> dict:
     f = _fleet()
-    f["policy"].update(isDesktopExtensionSignatureRequired=False, sessionRetentionHold=True)
+    f["policy"].update(isDesktopExtensionSignatureRequired=False, sessionRetentionHold=True,
+                       chatTabEnabled=False)
     return f
 
 

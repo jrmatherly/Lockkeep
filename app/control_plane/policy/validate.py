@@ -13,7 +13,7 @@ import re
 
 from app.control_plane.fleet import (_POLICY_VALUE_CHECKS, GATEWAY_DESKTOP_REFUSED,
                                      ended_key_warnings, project_desktop, unsigned_extensions)
-from app.control_plane.model import _SECRET_KEY, _secret_paths
+from app.control_plane.model import _SECRET_KEY, _at, _secret_paths
 from app.control_plane.policy.fragments import PolicyError, strip_maintainer_comments
 from app.control_plane.policy.keys import (
     KNOWN_ENV,
@@ -283,12 +283,6 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
             _fail(f"the served block lost {key} (a lane drop?)")
     _check_model_triples("served env", served_env)
     _check_addresses("served env", served_env)
-
-
-def _at(node, *path):
-    for key in path:
-        node = node.get(key) if isinstance(node, dict) else None
-    return node
 
 
 def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:

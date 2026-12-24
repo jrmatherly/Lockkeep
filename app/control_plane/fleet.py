@@ -1048,6 +1048,9 @@ def _validate_entry(position: int, name: str, entry) -> None:
         _fail(f"{p}: entry names are lowercase [a-z0-9_-]")
     if not isinstance(entry, dict):
         _fail(f"{p} must be a mapping")
+    if entry.get("server") == "websearch":
+        _fail(f"{p}: Fleet lane takes no websearch connector, because it can't work there. "
+              "Import the fleet section again without it")
     if set(entry) - ENTRY_KEYS:
         _fail(f"{p}: unknown key; allowed: {', '.join(sorted(ENTRY_KEYS))}")
     if ("url" in entry) == ("server" in entry):
@@ -1238,17 +1241,18 @@ def unsigned_extensions(desktop: dict) -> bool:
         key in desktop or desktop.get("isDesktopExtensionEnabled") is True)
 
 
-def ended_key_warnings(where: str, keys: dict, served: dict) -> list[str]:
+def ended_key_warnings(where: str, keys: dict, served: dict,
+                       home: str = "on Fleet lane") -> list[str]:
     """Warnings for the Desktop settings in `keys` that no longer do what they say. `served` is
-    everything the same people get. With desktopHome in it, no version that knows desktopHome
-    reads the tab keys, so they are harmless."""
+    everything the same people get, and `home` is where an admin sets desktopHome. With
+    desktopHome in `served`, no version that knows it reads the tab keys, so they are harmless."""
     warnings = []
-    ended = [k for k in ENDED_TAB_KEYS if k in keys]
+    ended = [k for k in ENDED_TAB_KEYS if keys.get(k) is False]
     if ended and "desktopHome" not in served:
         warnings.append(
             f"{', '.join(f'{where}.{k}' for k in ended)}: Desktop versions after 4.4212 ignore "
-            "this since 2026-12-17 and show chats and tasks to everybody. Set desktopHome on "
-            "Fleet lane, where \"off\" leaves only Code")
+            "this since 2026-12-17 and show chats and tasks to everybody. Set desktopHome "
+            f'{home}. The value "off" leaves only Code')
     if keys.get("sessionRetentionHold") is True:
         warnings.append(
             f"{where}.sessionRetentionHold: Desktop versions after 4.4212 ignore this since "
@@ -1256,8 +1260,9 @@ def ended_key_warnings(where: str, keys: dict, served: dict) -> list[str]:
             "keep them, set chatSessionRetentionDays, coworkSessionRetentionDays and "
             "codeSessionRetentionDays to 3650, wait until every device has the new periods, and "
             "then remove this key")
-    if ("chatSessionRetentionDays" in keys and "coworkSessionRetentionDays" not in served
-            and served.get("desktopHome") != "off"):
+    # Newer Desktop versions read the task period under both names.
+    if ("chatSessionRetentionDays" in keys and served.get("desktopHome") != "off"
+            and not {"coworkSessionRetentionDays", "taskSessionRetentionDays"} & set(served)):
         warnings.append(
             f"{where}.chatSessionRetentionDays doesn't cover new conversations that are tasks, so "
             "Desktop never deletes them. Set coworkSessionRetentionDays too")

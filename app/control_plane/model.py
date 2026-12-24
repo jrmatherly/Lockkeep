@@ -220,11 +220,13 @@ def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
         desktop["inferenceModels"] = "Model catalog (gateway.models)"
     policy = document.get("policy") if document_has_policy(document) else None
     if policy is None:
-        for block in _at(gateway, "managed", "policies") or []:
+        policies = _at(gateway, "managed", "policies")
+        for block in policies if isinstance(policies, list) else []:
             settings = next((block[k] for k in validate_gateway_config.SETTINGS_KEYS
-                             if k in block), None) or {}
+                             if isinstance(_at(block, k), dict)), {})
             cli.update(dict.fromkeys(settings, SOURCE_IMPORTED))
-            desktop.update(dict.fromkeys(block.get("desktop") or {}, SOURCE_IMPORTED))
+            if isinstance(for_desktop := _at(block, "desktop"), dict):
+                desktop.update(dict.fromkeys(for_desktop, SOURCE_IMPORTED))
             if _disables_desktop_tools(settings):
                 desktop["disabledBuiltinTools"] = SOURCE_IMPORTED
             # Only an import can hold `sandbox`: no policy page takes it.
@@ -303,12 +305,13 @@ def document_warnings(document: dict, rendered: str) -> list[str]:
             warnings.append("fleet.policy: this version has no policy section, so the gateway "
                             "doesn't serve the Fleet lane settings")
         policies = _at(document, "gateway", "managed", "policies")
-        blocks = [_at(p, "desktop") for p in policies] if isinstance(policies, list) else []
-        for i, block in enumerate(blocks):
+        # Only the last policy, the catch-all, may set these keys.
+        if isinstance(policies, list) and policies:
+            block = _at(policies[-1], "desktop")
             if isinstance(block, dict):
-                # The gateway fills in what a policy leaves out from the last one, the catch-all.
-                served = {**(blocks[-1] if isinstance(blocks[-1], dict) else {}), **block}
-                warnings += ended_key_warnings(f"managed.policies[{i}].desktop", block, served)
+                warnings += ended_key_warnings(
+                    f"managed.policies[{len(policies) - 1}].desktop", block, block,
+                    home="in the same block and import it again")
     return warnings + fleet_warnings(fleet)
 
 

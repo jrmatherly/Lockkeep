@@ -203,12 +203,8 @@ def test_an_imported_desktop_block_gets_the_warnings_for_ended_keys():
     found = _imported_warnings({"match": {}, "desktop": {
         "chatTabEnabled": False, "sessionRetentionHold": True}})
     assert len(found) == 2 and all("managed.policies[0].desktop" in w for w in found)
-
-
-def test_an_imported_block_takes_desktop_home_from_the_catch_all():
-    group = {"match": {"groups": ["g"]}, "desktop": {"chatTabEnabled": False}}
-    assert _imported_warnings(group, {"match": {}, "desktop": {"desktopHome": "off"}}) == []
-    assert len(_imported_warnings(group, {"match": {}, "desktop": {}})) == 1
+    # Fleet lane isn't served without a policy section, so the advice must not name it.
+    assert "in the same block" in found[0] and "Fleet lane" not in found[0]
 
 
 def test_a_malformed_imported_block_gives_no_error_in_the_warnings():
