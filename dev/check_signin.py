@@ -57,6 +57,9 @@ def approve(link: str) -> None:
         # The gateway refuses a form that another site sent.
         r = browser.post(f"{url.scheme}://{url.netloc}{url.path}", data={"user_code": code},
                          headers={"Origin": GATEWAY, "Sec-Fetch-Site": "same-origin"})
+    # A provider that asks for a password also answers 200, on its own page.
+    if not str(r.url).startswith(f"{GATEWAY}/"):
+        check(False, "the provider asks for something, use --browser")
     check(r.status_code == 200, r.status_code)
 
 

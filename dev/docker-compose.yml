@@ -2,6 +2,7 @@
 # binary's own tables, and the pytest suite's cp_test database), the console, the
 # gateway image under its supervisor, and Dex to sign in with. Ports: console 8090 (8080 is
 # often taken on the host), gateway 8091, Dex 5556, Postgres 5434. See dev/README.md.
+# The ports answer on this machine only, because Dex signs anybody in as an admin.
 #   docker compose -f dev/docker-compose.yml up --build -d
 #   export CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test
 services:
@@ -11,7 +12,7 @@ services:
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: claude_gateway
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - ./initdb:/docker-entrypoint-initdb.d:ro
     tmpfs:
@@ -32,7 +33,7 @@ services:
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
       CONTROL_PLANE_EXPORT_TOKEN: dev-export-token-dev-export-token-00000
     ports:
-      - "8090:8080"
+      - "127.0.0.1:8090:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,8 +67,8 @@ services:
       # under read_only)
       - gateway-tmp:/tmp
     ports:
-      - "8091:8080"
-      - "5556:5556"   # Dex, which shares this container's network
+      - "127.0.0.1:8091:8080"
+      - "127.0.0.1:5556:5556"   # Dex, which shares this container's network
     depends_on:
       console:
         condition: service_started
@@ -78,6 +79,7 @@ services:
     # The browser and the gateway must reach the issuer under the same address, so Dex shares the
     # gateway's network and is localhost:5556 for both. Dex must restart whenever the gateway
     # container does, or it stays in the old network. `docker restart` of the gateway alone cuts it off.
+    # A restart of Dex alone makes new signing keys, so sign-in fails until the gateway reads them again.
     network_mode: "service:gateway"
     volumes:
       - ./dex.yaml:/dex.yaml:ro

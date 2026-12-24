@@ -7,7 +7,9 @@
 # Prints the binary's whole output (all of it is stderr), then a VERDICT line; [log] keeps a copy.
 # Needs the dev compose stack up (dev_default network + the postgres service).
 set -u
-IMG=$1; CFG=$2; OUT=$(mktemp); COPY=$(mktemp)
+IMG=$1; CFG=$2; OUT=$(mktemp)
+# Here and not in $TMPDIR, because some Docker VMs share only the home folder.
+mkdir -p .out; COPY=$(mktemp "$PWD/.out/bootgate.XXXXXX")
 # In this container localhost:5556 isn't the stack's Dex, so the copy that boots gets an issuer that
 # answers. The issuer isn't what this tests.
 sed 's#http://localhost:5556/dex#https://accounts.google.com#' "$CFG" >"$COPY" ||
