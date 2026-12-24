@@ -101,6 +101,8 @@ config to give. The pod waits and isn't ready.
    2. Split `fleet.json` into two files. `mcp.json` has `catalog` and `grants` from its `mcp` part, and
       `inference`. `policy.json` is its `policy` part.
    3. On **Fleet lane**, import both files, then publish the new draft.
+   4. If the commit has `site.yaml`, enter the organization's details from it on **Site**, then publish the new
+      draft.
 
 The imported version has no policy section, so its `managed:` block is served as you pasted it. **Start
 with recommended settings** on **Managed policy** replaces that block. Copy what you want to keep first.

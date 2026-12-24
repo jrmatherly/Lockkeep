@@ -45,9 +45,13 @@ Returns a tar file. The same version always gives the same file names and order.
 | `version.json` | `id`, `state`, `rendered_sha`, `created_by`, `note`, `created_at` and `published_at` |
 | `client-policies/` | The Claude Code settings as files. Only if the version has a `policy` section |
 | `fleet.json` | The `fleet` section. Only if the version has one |
+| `site.yaml` | The organization's details, the gateway's address and the deployment ID. Only if the version has a `site` section |
 
 The bundle doesn't have the overrides from **Gateway lane** on Managed policy. They are already applied in
 `gateway.yaml`, which is right if two files differ.
+
+`site.yaml` has `format: 1` and an `organization` mapping. `gateway_url` and `deployment_id` are there only if the
+version has them.
 
 `note` is text that an admin typed. The console removes what looks like a secret from it.
 

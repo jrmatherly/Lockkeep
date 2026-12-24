@@ -440,6 +440,7 @@ def test_attach_policy_carries_fleet_only_when_told_to():
     kept = attach_policy(plain, policy_with_lane(), None, fleet=d["fleet"])
     assert kept["fleet"] == d["fleet"]
     assert "fleet" not in attach_policy(plain, policy_with_lane())
+    assert attach_policy(d, policy_with_lane())["fleet"] == d["fleet"]   # already in the document
 
 
 # ---- the scan and the type guards must each be the rule that FIRES ----------------------

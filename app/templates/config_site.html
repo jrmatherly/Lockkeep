@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Site - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Site</h1>
+  <p class="page-header__description">Your organization's own details. <strong>No client reads these values yet.</strong> The gateway never gets them. They export as <span class="mono">site.yaml</span>.</p>
+  <p class="page-header__description">The <span class="mono">site</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+{% if base %}
+
+<div class="container">
+  <div class="container__header"><h2>Organization</h2></div>
+  <div class="container__body">
+    <div class="alert alert--info"><strong>Choose the short name and the DNS prefix once.</strong> Device packages will use them to recognize an earlier install, so a later change can break updates.</div>
+    <form method="post" action="/config/site/organization?version={{ base.id }}" data-confirm="Save these details as a new draft?">
+      <div class="form-field form-field--wide">
+        <label for="display_name">Display name</label>
+        <input type="text" id="display_name" name="display_name" value="{{ organization.display_name or '' }}" aria-describedby="display_name_hint" required>
+        <div class="form-field__hint" id="display_name_hint">The name that people see. One line, at most 64 characters.</div>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="short_name">Short name</label>
+        <input type="text" id="short_name" name="short_name" value="{{ organization.short_name or '' }}" class="mono" aria-describedby="short_name_hint" required>
+        <div class="form-field__hint" id="short_name_hint">For file and package names. Letters, digits and hyphens, at most 32, and not a hyphen first.</div>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="dns_prefix">DNS prefix</label>
+        <input type="text" id="dns_prefix" name="dns_prefix" value="{{ organization.dns_prefix or '' }}" class="mono" placeholder="com.example" aria-describedby="dns_prefix_hint" required>
+        <div class="form-field__hint" id="dns_prefix_hint">Your domain in reverse and in lowercase, such as <span class="mono">com.example</span>.</div>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="support_contact">Support contact</label>
+        <input type="text" id="support_contact" name="support_contact" value="{{ organization.support_contact or '' }}" aria-describedby="support_contact_hint">
+        <div class="form-field__hint" id="support_contact_hint">Optional. Where people get help, such as an address or a link. One line, at most 200 characters.</div>
+      </div>
+      <button type="submit" class="btn btn--primary">Save as a new draft</button>
+    </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>site.yaml</h2></div>
+  <div class="container__body">
+    <p>The file has the details above, the gateway's address from <a href="/config">Gateway config</a>, and the deployment ID. Set the deployment ID on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>, as <span class="mono">deploymentOrganizationUuid</span>.</p>
+    {% if site %}
+    <p><a href="/config/versions/{{ base.id }}/site.yaml">Download site.yaml</a></p>
+    {% else %}
+    <p class="text-secondary">This version has no site details yet, so there is nothing to download.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

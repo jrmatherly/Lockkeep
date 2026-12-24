@@ -14,6 +14,7 @@ of the document they edit, and so in who gets the change.
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
 | The gateway itself | `gateway.yaml` | Gateway config, Model catalog |
+| Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
 point at it. It isn't published yet.
@@ -26,19 +27,41 @@ point at it. It isn't published yet.
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
 | `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
+| `site` | The organization's own details | Site |
 
 The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
 one policy for each MCP grant, then one for everyone. A document without a `policy` section keeps the
 `managed` block that you imported.
+
+## Site
+
+This page holds the organization's details that no other section has a place for. The gateway never gets them,
+and no client reads them yet.
+
+| Field | Rule |
+|---|---|
+| Display name | Required. One line of printable characters, at most 64 |
+| Short name | Required. Letters, digits and hyphens, at most 32, and not a hyphen first |
+| DNS prefix | Required. Your domain in reverse, such as `com.example`. Lowercase, at most 100 characters |
+| Support contact | Optional. One line of printable characters, at most 200 |
+
+**Choose the short name and the DNS prefix once.** Device packages will use them to recognize an earlier
+install.
+
+**Download site.yaml** gives a file with these details, the gateway's address (`listen.public_url`) and the
+deployment ID. The deployment ID is `deploymentOrganizationUuid` on Fleet lane. The file leaves out an address
+or an ID that the version doesn't have.
+
+A version's page says when its site details differ from the active version's.
 
 ## Gateway config
 
 This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
 settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
 
-An import replaces the whole `gateway` section. The new draft keeps the `policy`, `mcp` and `fleet` sections
-of the active version, or of the newest version when none is active. The message after the import names that
-version.
+An import replaces the whole `gateway` section. The new draft keeps every other section of
+the active version, or of the newest version when none is active. The message after the import names that
+version and the sections.
 
 If that version has a `policy` section, paste the YAML without its `managed` block:
 
@@ -146,4 +169,4 @@ the version.
 - **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
   on the newest draft when nothing is published. After a save it stays on the new draft.
 - **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A
-  change to `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.
+  change to `site`, `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.

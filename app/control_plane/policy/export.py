@@ -8,8 +8,10 @@ import io
 import json
 import tarfile
 
-from app.control_plane.model import document_fleet, document_has_policy, redact
+from app.control_plane.model import (
+    document_fleet, document_has_policy, document_site, redact)
 from app.control_plane.policy.fragments import PolicyError, render_fragments
+from app.control_plane.site import site_yaml
 
 
 def export_tree(document: dict) -> dict[str, str]:
@@ -52,4 +54,6 @@ def version_bundle(v: dict) -> dict[str, str]:
             files[f"client-policies/{rel}"] = text
     if document_fleet(v["document"]) is not None:
         files["fleet.json"] = json.dumps(v["document"]["fleet"], indent=2, sort_keys=True) + "\n"
+    if document_site(v["document"]) is not None:
+        files["site.yaml"] = site_yaml(v["document"])
     return files
