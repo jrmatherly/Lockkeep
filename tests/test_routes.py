@@ -1,4 +1,5 @@
 import html
+import re
 import time
 import types
 from pathlib import Path
@@ -590,6 +591,26 @@ def test_the_page_has_a_field_for_each_provider_and_explains_the_order(truncate_
     assert one.count("Save IDs") == three.count("Save IDs") == 5
     note = "The gateway tries the providers from left to right"
     assert note in three and note not in one
+
+
+@requires_db
+def test_each_field_on_the_page_belongs_to_the_provider_it_names(truncate_db):
+    field = re.compile(r'<label for="([^"]+)">([^<]+)</label>\s*'
+                       r'<input type="hidden" name="upstream" value="([^"]*)">\s*'
+                       r'<input type="text" id="([^"]+)" name="upstream_id"(?: value="([^"]*)")?')
+    names = [u.get("name", "anthropic") for u in PROVIDERS]
+    with signed_in() as c:
+        _import_with_providers(c)
+        c.post("/config/models/map?version=1", data={
+            "model_id": "claude-opus-5", "upstream": names, "upstream_id": ["id-1", "", "id-3"]})
+        page = c.get("/config/models?version=2").text
+    rows = [[html.unescape(x) for x in f] for f in field.findall(page)]
+    # five models and the add form
+    assert [upstream for _, _, upstream, _, _ in rows] == names * 6
+    assert [label.removeprefix("ID at ") for _, label, *_ in rows] == names * 6
+    assert all(f[0] == f[3] for f in rows) and len({f[3] for f in rows}) == 18
+    first = page[page.index('aria-label="IDs of claude-opus-5"'):]
+    assert [f[4] for f in field.findall(first)[:3]] == ["id-1", "", "id-3"]
 
 
 def test_map_needs_a_sign_in():

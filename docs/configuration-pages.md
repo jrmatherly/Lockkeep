@@ -95,6 +95,13 @@ The gateway tries the providers in their order in `gateway.yaml` and moves on wh
 
 To limit a provider to some models, import a `models` list for that provider on Gateway config.
 
+A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
+an edit changes them together with their model.
+
+If you remove `claude-sonnet-5` while `auto_include_builtin_models` is `false`, the version gets a warning.
+Claude Desktop's Auto mode uses that model for its safety check until 2027-02-16. Otherwise the gateway
+serves its built-in models too.
+
 ### An example with two providers
 
 This part of a `gateway.yaml` has two providers and two models:
@@ -130,13 +137,6 @@ models:
 The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or `404` answer, or a timeout.
 It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
 exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
-
-A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
-an edit changes them together with their model.
-
-If you remove `claude-sonnet-5` while `auto_include_builtin_models` is `false`, the version gets a warning.
-Claude Desktop's Auto mode uses that model for its safety check until 2027-02-16. Otherwise the gateway
-serves its built-in models too.
 
 Claude Code's default models are a separate setting, under **Model pins** on Managed policy.
 
