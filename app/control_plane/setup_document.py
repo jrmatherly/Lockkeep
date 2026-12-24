@@ -1,0 +1,480 @@
+"""The answers of the first setup, and the config document that they become.
+
+Pure functions. The answers are JSON types, because a database column keeps them, and a stored
+answer may come from an older form. So everything here reads a stored answer through the same
+checks as a new form. A message names the field and the rule, never the value.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from datetime import datetime
+
+from app.control_plane.catalog import add_model
+from app.control_plane.model import ConfigError, document_site, validate_document
+from app.control_plane.secret_files import SecretFile
+from app.control_plane.site import ORGANIZATION_KEYS, set_organization, validate_site
+from app.control_plane.starter import starter_sections
+from app.control_plane.validate_gateway_config import (
+    SECRET_FILE, URL_RULE, _SECRET_VALUE, _networks, plain_url)
+
+STEPS = ("organization", "sign_in", "people", "providers", "extras", "secrets")
+PROVIDER_ACTIONS = ("add", "remove", "up", "add_model", "remove_model")
+
+
+class StepError(ValueError):
+    """An answer that can't be used."""
+
+
+_GROUP_SCOPES = ["openid", "profile", "email", "offline_access", "groups"]
+# The table in docs/console.md. `oidc` holds the fixed settings. `asks` holds the questions beside
+# the issuer and the client ID, and whether each needs an answer. `issuer` is there when there is
+# only one.
+SIGN_IN_PRESETS: dict[str, dict] = {
+    "entra": {"oidc": {}, "asks": {}},
+    "okta_org": {"oidc": {"scopes": _GROUP_SCOPES, "userinfo_fallback": True,
+                          "scope_on_refresh": True}, "asks": {}},
+    "okta_custom": {"oidc": {"scope_on_refresh": True}, "asks": {}},
+    "google": {"oidc": {"scopes": ["openid", "profile", "email"],
+                        "extra_auth_params": {"access_type": "offline", "prompt": "consent"}},
+               "asks": {"admin_email": True}, "issuer": "https://accounts.google.com"},
+    "keycloak": {"oidc": {}, "asks": {"groups_claim": True}},
+    "pocket_id": {"oidc": {"scopes": _GROUP_SCOPES}, "asks": {}},
+    "other": {"oidc": {}, "asks": {"scopes": False, "groups_claim": False,
+                                   "userinfo_fallback": False}},
+}
+# `auth` holds the choices of a credential. A text is the end of a secret's name, and any other
+# value is written as it is.
+PROVIDER_FIELDS: dict[str, dict] = {
+    "anthropic": {"asks": {"base_url": False}, "auth": {"api_key": {"api_key": "key"}}},
+    "bedrock": {"asks": {"region": True}, "auth": {
+        "identity": {},
+        "access_key": {"aws_access_key_id": "key_id", "aws_secret_access_key": "secret_key"}}},
+    "vertex": {"asks": {"region": True, "project_id": True}, "auth": {
+        "identity": {}, "service_account": {"service_account_json": "key"}}},
+    "foundry": {"asks": {"resource": True}, "auth": {
+        "identity": {"use_azure_ad": True}, "api_key": {"api_key": "key"}}},
+}
+_ORGANIZATION_ASKS = {**{key: key != "support_contact" for key in ORGANIZATION_KEYS},
+                      "gateway_url": True, "trusted_proxies": False}
+
+
+# Each reader takes the trimmed text of one field, and raises a StepError with the rule.
+
+def _line(text: str) -> str:
+    if not text.isprintable():
+        raise StepError("must be one line of printable characters")
+    if "${" in text or _SECRET_VALUE.search(text):
+        raise StepError("must not hold a credential or a ${NAME} reference")
+    return text
+
+
+def _matches(pattern: str, rule: str):
+    def read(text: str) -> str:
+        if not re.fullmatch(pattern, _line(text)):
+            raise StepError(rule)
+        return text
+    return read
+
+
+def _url(text: str) -> str:
+    if not plain_url(_line(text)):
+        raise StepError(URL_RULE)
+    return text
+
+
+def _origin(text: str) -> str:
+    url = _url(text).rstrip("/")
+    if re.search(r"://.*[/?#]", url):
+        raise StepError("must be an address without a path")
+    return url
+
+
+def _collector(text: str) -> str:
+    if not plain_url(_line(text), local=False):
+        raise StepError("must be an https:// URL without a user name")
+    return text
+
+
+def _lines(text: str) -> list[str]:
+    lines = [_line(line.strip()) for line in text.splitlines() if line.strip()]
+    return list(dict.fromkeys(lines))
+
+
+def _proxies(text: str) -> list[str]:
+    proxies = _lines(text)
+    if _networks(proxies) is None:
+        raise StepError("must be CIDRs or IP addresses, one per line")
+    return proxies
+
+
+def _scopes(text: str) -> list[str]:
+    scopes = list(dict.fromkeys(_line(s) for s in re.split(r"[\s,]+", text) if s))
+    if "openid" not in scopes:
+        raise StepError("must have openid, and a space between two scopes")
+    return scopes
+
+
+def _checkbox(text: str) -> bool:
+    if text not in ("on", "true"):
+        raise StepError("must be on or left out")
+    return True
+
+
+def _provider_name(text: str) -> str:
+    _matches("[a-z0-9_]{1,20}", "must be 1 to 20 characters of a-z, 0-9 and _")(text)
+    # `provider_x_secret_key` would be the key of `x_secret` and also belong to `x`.
+    if text.endswith("_secret"):
+        raise StepError("must not end in _secret")
+    return text
+
+
+_READERS = {
+    **dict.fromkeys((*ORGANIZATION_KEYS, "preset", "client_id", "groups_claim", "provider", "auth",
+                     "id", "label"), _line),
+    "gateway_url": _origin,
+    "trusted_proxies": _proxies,
+    "issuer": _url,
+    "admin_email": _matches(r"[^@\s]+@[^@\s]+", "must be an email address"),
+    "scopes": _scopes,
+    "userinfo_fallback": _checkbox,
+    "admin_groups": _lines,
+    "allowed_groups": _lines,
+    "name": _provider_name,
+    "base_url": _url,
+    "region": _matches("[a-z0-9-]{1,40}",
+                       "must be lowercase letters, digits and hyphens, at most 40"),
+    "project_id": _matches("[a-z0-9.:-]{1,100}",
+                           "must be lowercase letters, digits, hyphens, dots and colons, at most "
+                           "100"),
+    "resource": _matches("[A-Za-z0-9-]{2,64}", "must be 2 to 64 letters, digits or hyphens"),
+    "telemetry_url": _collector,
+    "desktop": _checkbox,
+}
+
+
+def _fields(form: dict[str, str], asks: dict[str, bool]) -> dict:
+    """The answers to the questions in `asks`, without the blank ones. A page sends every field,
+    blank ones too, and a browser leaves out only a checkbox."""
+    for field, text in form.items():
+        if field not in asks and field not in _READERS:
+            raise StepError("the form has a field that this step doesn't take")
+        if field not in asks and text.strip():
+            raise StepError(f"{field} isn't a setting of this choice, so leave it blank")
+    values = {}
+    for field, required in asks.items():
+        # Any other field is `model_` and a name that somebody typed.
+        shown = field if field in _READERS else "a provider's model ID"
+        read = _READERS.get(field, _line)
+        if field not in form and read is not _checkbox:
+            raise StepError(f"the form has no {shown}, so nothing was saved. Reload the page and "
+                            "try again")
+        if text := form.get(field, "").strip():
+            try:
+                values[field] = read(text)
+            except StepError as e:
+                raise StepError(f"{shown} {e}") from None
+        elif required:
+            raise StepError(f"{shown} is required")
+    return values
+
+
+def _choice(field: str, value, choices) -> str:
+    if value not in choices:
+        raise StepError(f"{field} must be one of {', '.join(choices)}")
+    return value
+
+
+def _organization(form: dict[str, str]) -> dict:
+    values = _fields(form, _ORGANIZATION_ASKS)
+    try:
+        validate_site(document_site(_with_site({}, values)))
+    except ConfigError as e:
+        raise StepError(str(e).replace("site.organization.", "")) from None
+    return values
+
+
+def _with_site(document: dict, organization: dict) -> dict:
+    return set_organization(document, {k: v for k, v in organization.items()
+                                       if k in ORGANIZATION_KEYS})
+
+
+def _sign_in(form: dict[str, str]) -> dict:
+    preset = SIGN_IN_PRESETS[_choice("preset", form.get("preset", "").strip(), SIGN_IN_PRESETS)]
+    issuer = preset.get("issuer")
+    if issuer and not form.get("issuer", "").strip():
+        form = {**form, "issuer": issuer}
+    values = _fields(form, {"preset": True, "issuer": True, "client_id": True, **preset["asks"]})
+    if issuer and values["issuer"] != issuer:
+        raise StepError(f"issuer must be {issuer} for this provider")
+    return values
+
+
+def _provider(form: dict[str, str]) -> dict:
+    provider = _choice("provider", form.get("provider", "").strip(), PROVIDER_FIELDS)
+    spec = PROVIDER_FIELDS[provider]
+    values = _fields(form, {"provider": True, "name": False, "auth": True, **spec["asks"]})
+    _choice("auth", values["auth"], spec["auth"])
+    return {**values, "name": values.get("name", provider)}
+
+
+def _model(form: dict[str, str], names: list[str]) -> dict:
+    """A row of `gateway.models`. Without IDs, the first provider serves it under its own ID."""
+    if not names:
+        raise StepError("add a provider before a model")
+    asks = {f"model_{name}": False for name in names}
+    values = _fields(form, {"id": True, "label": True, **asks})
+    ids = {name: values[f"model_{name}"] for name in names if f"model_{name}" in values}
+    upstreams = {"gateway": {"upstreams": [{"name": name} for name in names]}}
+    try:
+        return add_model(upstreams, values["id"], values["label"], ids)["gateway"]["models"][0]
+    except ConfigError as e:
+        raise StepError(str(e)) from None
+
+
+# The steps that take one whole form.
+_FORMS = {
+    "organization": _organization,
+    "sign_in": _sign_in,
+    "people": lambda form: _fields(form, {"admin_groups": True, "allowed_groups": False}),
+    "extras": lambda form: _fields(form, {"telemetry_url": False, "desktop": False}),
+}
+
+
+def _as_form(stored) -> dict[str, str]:
+    """A stored answer as the form that gives it."""
+    if not isinstance(stored, dict):
+        raise StepError("a step has no answer yet")
+    form = dict.fromkeys(_READERS, "")
+    for field, value in stored.items():
+        if isinstance(value, list) and all(isinstance(x, str) for x in value):
+            value = "\n".join(value)
+        elif value is None or isinstance(value, bool):
+            value = "true" if value else ""
+        if not isinstance(value, str):
+            raise StepError("a stored answer can't be read, so fill in its step again")
+        form[field] = value
+    return form
+
+
+def _rows(answers: dict, key: str) -> list[dict]:
+    rows = answers.get(key)
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _stored_providers(answers: dict) -> tuple[list[dict], list[dict]]:
+    """The checked rows of the providers and of the models."""
+    providers = [_provider(_as_form(row)) for row in _rows(answers, "providers")]
+    if not providers:
+        raise StepError("add at least one provider")
+    names = [row["name"] for row in providers]
+    if len(set(names)) < len(names):
+        raise StepError("each provider needs its own name")
+    models = []
+    for row in _rows(answers, "models"):
+        ids = row.get("upstream_model")
+        if not isinstance(ids, dict) or not ids:
+            raise StepError("a model needs the name of a provider")
+        fields = {k: v for k, v in row.items() if k != "upstream_model"}
+        fields |= {f"model_{name}": ids.get(name) for name in {*names, *ids}}
+        models.append(_model(_as_form(fields), names))
+    return providers, models
+
+
+def _forget_provider(answers: dict, name: str) -> None:
+    """Drop the keys and the model IDs of a provider. A model that nobody serves goes too."""
+    _drop_secrets(answers, _possible_secrets(name))
+    models = _rows(answers, "models")
+    for row in models:
+        if isinstance(ids := row.get("upstream_model"), dict):
+            ids.pop(name, None)
+    if "models" in answers:
+        answers["models"] = [row for row in models if row.get("upstream_model")]
+
+
+def _possible_secrets(name: str) -> set[str]:
+    """Every secret that a provider with this name can have."""
+    return {f"provider_{name}_{end}" for spec in PROVIDER_FIELDS.values()
+            for auth in spec["auth"].values() for end in auth.values() if isinstance(end, str)}
+
+
+def _drop_secrets(answers: dict, names: set[str]) -> None:
+    if isinstance(secrets := answers.get("secrets"), dict):
+        answers["secrets"] = {k: v for k, v in secrets.items() if k not in names}
+
+
+def _change_providers(form: dict[str, str], answers: dict) -> None:
+    form = dict(form)
+    action = _choice("action", form.pop("action", ""), PROVIDER_ACTIONS)
+    rows, models = _rows(answers, "providers"), _rows(answers, "models")
+    if action == "add_model":
+        names = [r["name"] for r in rows if isinstance(r.get("name"), str)]
+        _put(models, "id", _model(form, names))
+        answers["models"] = models
+    elif action == "remove_model":
+        model_id = _fields(form, {"id": True})["id"]
+        answers["models"] = [row for row in models if row.get("id") != model_id]
+    elif action == "add":
+        row = _provider(form)
+        name = row["name"]
+        old = _put(rows, "name", row)
+        if old and old.get("provider") != row["provider"]:   # its key must not go to another kind
+            _forget_provider(answers, name)
+        _drop_secrets(answers, _possible_secrets(name) - set(_provider_secrets(row).values()))
+        answers["providers"] = rows
+    else:
+        name = _fields(form, {"name": True})["name"]
+        at = next((i for i, row in enumerate(rows) if row.get("name") == name), None)
+        if at is None:
+            raise StepError("no provider has this name")
+        row = rows.pop(at)
+        if action == "up":
+            rows.insert(max(at - 1, 0), row)
+        else:
+            _forget_provider(answers, name)
+        answers["providers"] = rows
+
+
+def _put(rows: list[dict], key: str, row: dict) -> dict | None:
+    """Replace the row with the same key in place, or append. Returns the old one."""
+    for i, old in enumerate(rows):
+        if old.get(key) == row[key]:
+            rows[i] = row
+            return old
+    rows.append(row)
+    return None
+
+
+def check_step(step: str, form: dict[str, str], answers: dict) -> dict:
+    """New answers with this step's form, or a StepError. `providers` changes one row at a time, by
+    `form["action"]`. A model has a field `model_<name>` for the ID at each provider. A file that a
+    changed answer no longer needs leaves `answers["secrets"]`."""
+    if step not in STEPS:
+        raise StepError("unknown step")
+    new = copy.deepcopy(answers)
+    if step == "providers":
+        _change_providers(form, new)
+    elif step == "secrets":
+        _fields(form, {})                        # the page saves a key, and this takes none
+    else:
+        new[step] = _FORMS[step](form)
+        if step == "sign_in" and new[step]["preset"] != "google":
+            _drop_secrets(new, {"google_service_account"})
+    return new
+
+
+def _provider_secrets(row: dict) -> dict[str, str]:
+    """The secret's name for each setting under `auth` that needs one."""
+    auth = PROVIDER_FIELDS[row["provider"]]["auth"][row["auth"]]
+    return {setting: f"provider_{row['name']}_{end}" for setting, end in auth.items()
+            if isinstance(end, str)}
+
+
+def _saved(name: str, answers: dict) -> SecretFile | None:
+    secrets = answers.get("secrets")
+    file = secrets.get(name) if isinstance(secrets, dict) else None
+    if (isinstance(file, str) and re.fullmatch(SECRET_FILE, file)
+            and file.partition(".")[0] == name):
+        return SecretFile(name, file, datetime.min)          # only its path is used here
+    return None
+
+
+def _variable(name: str) -> str:
+    return f"${{{name.upper()}}}"
+
+
+def secret_ref(name: str, answers: dict) -> str:
+    saved = _saved(name, answers)
+    return saved.ref if saved else _variable(name)
+
+
+def _secret_path(name: str, answers: dict) -> str:
+    """For a setting that takes the path of a file. The variable then holds the path."""
+    saved = _saved(name, answers)
+    return saved.path if saved else _variable(name)
+
+
+def missing_secrets(answers: dict) -> list[str]:
+    """The secrets that the answers need and that have no saved file."""
+    names = ["oidc_client_secret"]
+    sign_in = answers.get("sign_in")
+    if isinstance(sign_in, dict) and sign_in.get("preset") == "google":
+        names.append("google_service_account")
+    for row in _rows(answers, "providers"):
+        try:
+            names += _provider_secrets(_provider(_as_form(row))).values()
+        except StepError:                        # first_unfinished sends the person back to it
+            continue
+    return [name for name in names if not _saved(name, answers)]
+
+
+def first_unfinished(answers: dict, can_paste_keys: bool) -> str | None:
+    """The first step that still needs an answer. Without a folder for keys, the operator sets the
+    variables, and nothing here can see them."""
+    for step in STEPS[:-1]:
+        try:
+            if step == "providers":
+                _stored_providers(answers)
+            else:
+                _FORMS[step](_as_form(answers.get(step)))
+        except StepError:
+            return step
+    return "secrets" if can_paste_keys and missing_secrets(answers) else None
+
+
+def _oidc(sign_in: dict, people: dict, answers: dict) -> dict:
+    preset = SIGN_IN_PRESETS[sign_in["preset"]]
+    oidc = {"issuer": sign_in["issuer"], "client_id": sign_in["client_id"],
+            "client_secret": secret_ref("oidc_client_secret", answers),
+            **copy.deepcopy(preset["oidc"]),
+            **{k: sign_in[k] for k in ("scopes", "groups_claim", "userinfo_fallback")
+               if k in sign_in}}
+    if sign_in["preset"] == "google":
+        oidc["google_groups"] = {
+            "service_account_json_path": _secret_path("google_service_account", answers),
+            "admin_email": sign_in["admin_email"]}
+    if allowed := people.get("allowed_groups"):
+        # The gateway refuses the sign-in of anybody else, an admin too.
+        oidc["allowed_groups"] = list(dict.fromkeys([*allowed, *people["admin_groups"]]))
+    return oidc
+
+
+def _upstream(row: dict, answers: dict) -> dict:
+    spec = PROVIDER_FIELDS[row["provider"]]
+    auth = dict(spec["auth"][row["auth"]])
+    for setting, name in _provider_secrets(row).items():
+        ref = _secret_path if setting == "service_account_json" else secret_ref
+        auth[setting] = ref(name, answers)
+    return {"name": row["name"], "provider": row["provider"],
+            **{k: row[k] for k in spec["asks"] if k in row}, "auth": auth}
+
+
+def build_document(answers: dict) -> dict:
+    """The whole document, or a StepError or ConfigError."""
+    organization, sign_in, people, extras = (
+        _FORMS[step](_as_form(answers.get(step)))
+        for step in ("organization", "sign_in", "people", "extras"))
+    providers, models = _stored_providers(answers)
+    listen = {"host": "0.0.0.0", "port": 8080, "public_url": organization["gateway_url"]}
+    if proxies := organization.get("trusted_proxies"):
+        listen["trusted_proxies"] = proxies
+    gateway = {
+        "listen": listen,
+        "oidc": _oidc(sign_in, people, answers),
+        "session": {"jwt_secret": "${GATEWAY_JWT_SECRET}", "ttl_hours": 8},
+        "store": {"postgres_url": "${GATEWAY_POSTGRES_URL}"},
+        "enforcement": {"fail_closed_on_error": True},
+        "admin": {"admin_groups": people["admin_groups"]},
+        "upstreams": [_upstream(row, answers) for row in providers],
+        "auto_include_builtin_models": True,
+    }
+    if models:
+        gateway["models"] = models
+    if url := extras.get("telemetry_url"):
+        gateway["telemetry"] = {"forward_to": [{"url": url}]}
+    document = {**_with_site({"gateway": gateway}, organization), **starter_sections()}
+    if not extras.get("desktop"):
+        del document["fleet"]
+    validate_document(document)
+    return document

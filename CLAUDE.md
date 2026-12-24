@@ -24,6 +24,7 @@ messages, test data and pull requests.
 | `app/control_plane/model.py` | Import, render and check of a whole document |
 | `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
 | `app/control_plane/secret_files.py` | Pasted keys in `SECRETS_DIR`. A document holds only `${file:/secrets/…}` |
+| `app/control_plane/setup_document.py` | The answers of the first setup, and the document that they become |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
 
