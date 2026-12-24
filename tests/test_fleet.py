@@ -493,6 +493,8 @@ def test_credential_scan_fires_on_its_own_and_names_the_path(mutate, path):
      "fleet.inference.models[0] must be a bare id or {name, ...}"),
     (lambda f: f["inference"]["models"].__setitem__(0, {}),
      "fleet.inference.models[0] must be a bare id or {name, ...}"),
+    (lambda f: f["mcp"]["catalog"].__setitem__("ws", {"server": "websearch"}),
+     "fleet.mcp.catalog (entry 4).server must be one of ['microsoft365']"),
     (lambda f: f["mcp"]["catalog"].__setitem__("GitHub", {"url": "https://x", "label": "x"}),
      "fleet.mcp.catalog (entry 4): entry names are lowercase [a-z0-9_-]"),
     (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("url", "https://localhost/mcp"),
@@ -503,7 +505,7 @@ def test_credential_scan_fires_on_its_own_and_names_the_path(mutate, path):
      "fleet.mcp.catalog (entry 3): exactly one of url (remote) or server (built-in connector)"),
     (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("extra", 1),
      "fleet.mcp.catalog (entry 3): unknown key; allowed: azureCloud, clientId, headers, label, "
-     "oauth, provider, scope, server, tenantId, toolPolicy, url"),
+     "oauth, scope, server, tenantId, toolPolicy, url"),
     (lambda f: f["inference"].__setitem__("bogus", 1),
      "fleet.inference: unknown key; allowed: addin_gateway_url, gateway_audience, gateway_url, "
      "model_discovery, models, oidc_client_id, oidc_issuer, oidc_scopes"),
@@ -1681,8 +1683,17 @@ def test_a_connector_that_is_not_a_name_is_refused():
 SIGNATURE = "isDesktopExtensionSignatureRequired"
 
 
-def test_unsigned_extensions_are_shown_as_a_warning():
+ENDED = ["coworkTabEnabled", "chatTabEnabled", "chatAdvancedFileAnalysisEnabled"]
+
+
+def without_ended_keys() -> dict:
     f = fleet_fixture()
+    f["policy"] = {k: v for k, v in f["policy"].items() if k not in ENDED}
+    return f
+
+
+def test_unsigned_extensions_are_shown_as_a_warning():
+    f = without_ended_keys()
     assert fleet_warnings(f) == []
     f["policy"][SIGNATURE] = False
     validate_fleet(f)
@@ -1693,8 +1704,44 @@ def test_unsigned_extensions_are_shown_as_a_warning():
     assert fleet_warnings(f) == []
 
 
+@pytest.mark.parametrize("key", ENDED)
+def test_a_tab_key_that_desktop_ignores_is_shown_as_a_warning(key):
+    f = without_ended_keys()
+    f["policy"][key] = False
+    validate_fleet(f)                       # older Desktop versions still read it
+    assert len(found := fleet_warnings(f)) == 1
+    assert f"fleet.policy.{key}" in found[0] and "desktopHome" in found[0]
+    f["policy"]["desktopHome"] = "off"      # with it, every version that knows it ignores the key
+    assert fleet_warnings(f) == []
+
+
+def test_several_ended_tab_keys_give_one_warning():
+    f = without_ended_keys()
+    f["policy"].update(dict.fromkeys(ENDED, False))
+    assert len(found := fleet_warnings(f)) == 1 and all(key in found[0] for key in ENDED)
+
+
+def test_a_retention_hold_that_no_longer_holds_is_shown_as_a_warning():
+    f = without_ended_keys()
+    f["policy"]["sessionRetentionHold"] = True
+    validate_fleet(f)
+    assert len(found := fleet_warnings(f)) == 1
+    assert "sessionRetentionHold" in found[0] and "3650" in found[0]
+    f["policy"]["sessionRetentionHold"] = False     # nobody relies on it
+    assert fleet_warnings(f) == []
+
+
+def test_a_chat_retention_period_alone_is_shown_as_a_warning():
+    f = without_ended_keys()
+    f["policy"]["chatSessionRetentionDays"] = 90
+    assert len(found := fleet_warnings(f)) == 1 and "coworkSessionRetentionDays" in found[0]
+    for fix in ({"coworkSessionRetentionDays": 90}, {"desktopHome": "off"}):
+        assert fleet_warnings({"policy": {**f["policy"], **fix}}) == []
+
+
 def test_fleet_warnings_never_raise():
     for junk in (None, 3, "x", [], [None], {}, {"policy": None}, {"policy": []}, {"policy": 3},
+                 {"policy": {"sessionRetentionHold": []}}, {"policy": {"chatTabEnabled": {}}},
                  {"policy": {SIGNATURE: []}}, {"policy": {SIGNATURE: {}, None: 1}}, (1,), {1}):
         assert isinstance(fleet_warnings(junk), list)
 

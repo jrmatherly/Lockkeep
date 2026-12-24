@@ -53,7 +53,7 @@ def _loose_policy() -> dict:
 
 def _loose_fleet() -> dict:
     f = _fleet()
-    f["policy"]["isDesktopExtensionSignatureRequired"] = False
+    f["policy"].update(isDesktopExtensionSignatureRequired=False, sessionRetentionHold=True)
     return f
 
 
@@ -179,7 +179,7 @@ def test_no_message_of_an_edit_shows_what_was_typed(m):
 
 def test_the_loose_documents_have_every_warning():
     assert len(policy_warnings(_loose_policy(), {})) == 3
-    assert len(fleet_warnings(_loose_fleet())) == 1
+    assert len(fleet_warnings(_loose_fleet())) == 3
 
 
 def test_a_message_gives_the_position_or_the_allowed_names():

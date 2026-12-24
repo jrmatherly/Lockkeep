@@ -191,3 +191,26 @@ def test_a_json_object_may_not_hold_the_same_name_twice(text, line):
 def test_json_objects_may_share_names():
     text = '{"a": {"x": 1}, "b": {"x": 1}, "c": [{"x": {"x": "x"}}, {"x": 2}]}'
     assert strict_json.loads(text)["c"][1] == {"x": 2}
+
+
+def _imported_warnings(*policies):
+    from app.control_plane.model import document_warnings
+    doc = {"gateway": {"managed": {"policies": list(policies)}}}
+    return [w for w in document_warnings(doc, render_gateway_yaml(doc)) if "2026-12-17" in w]
+
+
+def test_an_imported_desktop_block_gets_the_warnings_for_ended_keys():
+    found = _imported_warnings({"match": {}, "desktop": {
+        "chatTabEnabled": False, "sessionRetentionHold": True}})
+    assert len(found) == 2 and all("managed.policies[0].desktop" in w for w in found)
+
+
+def test_an_imported_block_takes_desktop_home_from_the_catch_all():
+    group = {"match": {"groups": ["g"]}, "desktop": {"chatTabEnabled": False}}
+    assert _imported_warnings(group, {"match": {}, "desktop": {"desktopHome": "off"}}) == []
+    assert len(_imported_warnings(group, {"match": {}, "desktop": {}})) == 1
+
+
+def test_a_malformed_imported_block_gives_no_error_in_the_warnings():
+    for junk in (None, 3, "x", [], {"desktop": 3}, {"desktop": {"chatTabEnabled": {}}}):
+        assert isinstance(_imported_warnings(junk), list)

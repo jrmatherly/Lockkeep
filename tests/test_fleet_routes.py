@@ -35,7 +35,7 @@ def _new_version(r) -> int:
 def entry_form(**fields) -> dict:
     """Every field that the page's catalog form sends."""
     return {**dict.fromkeys(("name", "label", "url", "oauth", "server", "client_id", "tenant_id",
-                             "scope", "azure_cloud", "provider", "tool_policy"), ""),
+                             "scope", "azure_cloud", "tool_policy"), ""),
             "kind": "url", **fields}
 
 

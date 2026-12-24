@@ -456,6 +456,16 @@ def test_unsigned_extensions_allowed_by_a_lane_row_are_shown():
     assert policy_warnings(policy_with_lane(), {**fleet_policy_fixture(), SIGNATURE: False}) == []
 
 
+def test_an_ended_tab_key_on_the_gateway_lane_is_shown_as_a_warning():
+    p, fleet_policy = policy_with_lane(), fleet_policy_fixture()
+    del fleet_policy["chatTabEnabled"]      # a key may be set in only one of the two places
+    p["lanes"]["gateway"]["desktop"]["set"] = {"chatTabEnabled": False}
+    validate_policy(p, fleet_policy)
+    assert len(found := policy_warnings(p, fleet_policy)) == 1
+    assert "lanes.gateway.desktop.set.chatTabEnabled" in found[0] and "desktopHome" in found[0]
+    assert policy_warnings(p, {**fleet_policy, "desktopHome": "standard"}) == []
+
+
 JUNK = (None, 3, 1.5, True, "x", "", [], [None], ["x"], {}, {"x": None}, {None: 1}, (1,), {1})
 
 

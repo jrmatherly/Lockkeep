@@ -196,6 +196,12 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   same thing through the shell.
 - **`disabledBuiltinTools`**: rules such as `Read(**/.env)` work in the Code tab. In a Cowork task they may
   not stop a read, so test this on your version.
+- **`coworkTabEnabled`, `chatTabEnabled` and `chatAdvancedFileAnalysisEnabled`**: Desktop versions after 4.4212
+  ignore these since 17 December 2026, and show chats and tasks to everybody. Use `desktopHome`, where `off`
+  leaves only Code.
+- **`sessionRetentionHold`**: Desktop versions after 4.4212 ignore this since the same date, and the retention
+  periods then delete the idle sessions that it kept. To keep them, set all three `...SessionRetentionDays`
+  keys to 3650, wait until every device has the new periods, and then remove the hold.
 - **`mcpToolTimeoutSec`** also limits every shell command in Cowork.
 - **`disableBypassPermissionsMode`** needs gateway 2.1.281 or later.
 

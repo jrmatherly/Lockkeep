@@ -104,10 +104,9 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     # The Office service has a floor for these. A document value wins over it.
     "userPluginMarketplacesEnabled", "userPluginUploadsEnabled", "disableDeploymentModeChooser",
 }) | frozenset({
-    # desktopHome replaces chatTabEnabled + chatAdvancedFileAnalysisEnabled, which Desktop
-    # releases after 4.4212 ignore from 2026-12-17 (vendor configuration reference). The two stay
-    # PERMITTED so documents that carry them stay valid. desktopHome: standard|off; unset reads as
-    # standard on current Desktop.                                       Desktop >=1.52386.0
+    # desktopHome replaces ENDED_TAB_KEYS. They stay PERMITTED, because older Desktop versions
+    # still read them and documents that carry them stay valid. desktopHome: standard|off;
+    # unset reads as standard on current Desktop.                        Desktop >=1.52386.0
     "desktopHome", "chatTabEnabled", "chatAdvancedFileAnalysisEnabled",
 }) | frozenset({
     # Group 1, security and compliance. Omitted == the vendor default.
@@ -236,13 +235,12 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     # Group 5, from the vendor's configuration reference. Which of these the gateway serves comes
     # from a boot test (scripts/lane-bootgate.sh), never from strings in the binary.
     #   isClaudeCodeForDesktopEnabled / coworkTabEnabled  surface toggles (vendor defaults true).
-    #     With Code off and chatTabEnabled not true the app RE-ENABLES Cowork with a warning
-    #     rather than leave an empty app. desktopHome off + Code off leaves nothing (vendor
-    #     reference).
+    #     coworkTabEnabled is one of ENDED_TAB_KEYS. desktopHome off + Code off leaves nothing
+    #     (vendor reference).
     #   disableDeepLinkRegistration   stops web pages opening the app via claude://.
     #   disableBypassPermissionsMode  the DESKTOP form: removes bypass from Code sessions AND
     #     Cowork tasks. The CLI form (permissions.disableBypassPermissionsMode:
-    #     disable) covers Code sessions only. The gateway serves it from 2.1.303.
+    #     disable) covers Code sessions only. The gateway serves it from 2.1.281.
     #                                                                    Desktop >=1.46388.1
     #   blockReadsOutsideWorkingDirectories  Code sessions; the block takes effect only in
     #     sessions running Claude Code >=2.1.257 (vendor code.md).
@@ -254,15 +252,15 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #   microsoftAuthBroker           registry enum auto|disabled|required;
     #     `required` only from 1.49585.0 -- earlier versions read it as `disabled`
     #     and fall back to browser sign-in, the OPPOSITE posture (vendor connectors-m365.md).
-    #     The gateway takes `required` from 2.1.303; 2.1.272 refuses to boot with it.
+    #     The gateway takes `required` from 2.1.281; 2.1.272 refuses to boot with it.
     #   claudeAiImport                {enabled, automatic3pImport, exportEnabled, bannerBehavior};
     #     a NEW inbound data path (claude.ai history onto the device), so decide before you
     #     publish it.
     #   relaunchEnforcementHours / configRecheckIntervalMinutes  how soon a change reaches a
     #     device: 0-336 h (0 = at once) and 2-30 min. Read from the NEWEST served response,
     #     no restart needed for a change to these two.                  Desktop >=1.46388.1
-    #   chat/cowork/codeSessionRetentionDays 1-3650 + sessionRetentionHold  local session
-    #     retention and legal hold.
+    #   chat/cowork/codeSessionRetentionDays 1-3650  how long idle sessions stay on the device.
+    #     sessionRetentionHold kept them longer. fleet_warnings says why it no longer does.
     #   inferenceStreamIdleTimeoutSec 300-1800; only helps if the gateway or its upstream writes
     #     SSE keep-alive pings during silence, which is untested here.
     "isClaudeCodeForDesktopEnabled", "coworkTabEnabled", "disableDeepLinkRegistration",
@@ -281,7 +279,7 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
 # Established by booting the real binary with a LIVE Postgres (without one the test cannot catch
 # these -- the binary validates the managed block after connecting to its store):
 # scripts/lane-bootgate.sh. Repeat it on EVERY binary bump, because releases accept more keys:
-# 2.1.272 and 2.1.303 each took nine that the release before refused.
+# of the ones tested, 2.1.272 and 2.1.303 each took nine that the one before refused.
 # Every permitted key is classified (tests pin that PROPERTY, never a count). The guard in
 # _validate_policy therefore fires only for a key ADDED to PERMITTED_POLICY_KEYS without a boot
 # test.
@@ -299,17 +297,20 @@ GATEWAY_DESKTOP_ACCEPTED = _GROUP6_KEYS | frozenset({
     "isDesktopExtensionSignatureRequired", "mcpPersistentAlwaysAllowEnabled",
     "modelPrefer1mContext", "otlpDesktopLogLevel", "otlpTracesEnabled", "skillCreationEnabled",
     "toolSearchEnabled", "updateViaUpdatesHost",
-    # From 2.1.272; 2.1.252 refuses each as `unknown desktop key`. project_desktop puts any of
-    # them that fleet.policy sets into the next render, so an older replica fails the canary.
+    # 2.1.252 refuses each as `unknown desktop key`, and 2.1.272 takes them (the vendor's docs
+    # say 2.1.260 for the two userPlugin keys). project_desktop puts any of them that
+    # fleet.policy sets into the next render, so an older replica fails the canary.
     "disableConfigDeprecationWarnings", "inferenceModelPricing", "inferenceModelPricingEnabled",
     "inferenceModelPricingMultiplier", "mcpToolTimeoutSec", "organizationInstructions",
     "sshHostAllowlist", "userPluginMarketplacesEnabled", "userPluginUploadsEnabled",
-    # From 2.1.272: skipWebFetchPreflight and relaunchEnforcementHours. The other five also boot
-    # on 2.1.252.
+    # 2.1.252 refuses skipWebFetchPreflight and relaunchEnforcementHours (which needs 2.1.260,
+    # says the vendor), and 2.1.272 takes them. The other five also boot on 2.1.252.
     "claudeAiImport", "coworkTabEnabled", "disableDeepLinkRegistration",
     "isClaudeCodeForDesktopEnabled", "microsoftAuthBroker", "relaunchEnforcementHours",
     "skipWebFetchPreflight",
-    # From 2.1.303; 2.1.272 refuses each one at boot.
+    # 2.1.272 refuses each one at boot, and 2.1.303 takes them. The vendor's docs say 2.1.293
+    # for sshTransport and 2.1.281 for the others that they list, which leave out the three
+    # retention periods and the hold.
     "blockReadsOutsideWorkingDirectories", "chatSessionRetentionDays",
     "codeSessionRetentionDays", "configRecheckIntervalMinutes", "coworkSessionRetentionDays",
     "disableBypassPermissionsMode", "sessionRetentionHold", "sshClientPath", "sshTransport",
@@ -984,9 +985,11 @@ def inert_policy_keys(policy: dict) -> set[str]:
 
 
 GATEWAY_TOKEN_TEMPLATE = "Bearer {{gateway_token}}"   # the ONLY permitted headers value
-CONNECTORS = {"microsoft365": {"clientId", "tenantId"}, "websearch": {"provider"}}
+# No `websearch`: a hosted provider needs its key from a helper script on the device, which a
+# catalog can't carry. The MCP catalog takes the one form that works, a custom provider.
+CONNECTORS = {"microsoft365": {"clientId", "tenantId"}}
 ENTRY_KEYS = {"url", "server", "label", "oauth", "headers", "toolPolicy",
-              "clientId", "tenantId", "scope", "azureCloud", "provider"}
+              "clientId", "tenantId", "scope", "azureCloud"}
 # Before Desktop 2.31226.0, `prefer1m` binds to the FIRST entry only: the vendor's registry said it
 # makes the 1M variant the default picker selection "when this entry is the default model (the
 # first entry)". From 2.31226.0 it shows one picker entry for each model that sets it.
@@ -1223,6 +1226,10 @@ def validate_fleet(fleet) -> None:
         _fail(f"{path} looks like a credential; documents never contain secrets")
 
 
+# Desktop versions after 4.4212 ignore these since 2026-12-17, and desktopHome replaces them.
+ENDED_TAB_KEYS = ("coworkTabEnabled", "chatTabEnabled", "chatAdvancedFileAnalysisEnabled")
+
+
 def unsigned_extensions(desktop: dict) -> bool:
     """Whether Desktop loads extensions without a signature. Both of its defaults are false, so
     without a signature setting it matters only when extensions are turned on."""
@@ -1231,14 +1238,44 @@ def unsigned_extensions(desktop: dict) -> bool:
         key in desktop or desktop.get("isDesktopExtensionEnabled") is True)
 
 
+def ended_key_warnings(where: str, keys: dict, served: dict) -> list[str]:
+    """Warnings for the Desktop settings in `keys` that no longer do what they say. `served` is
+    everything the same people get. With desktopHome in it, no version that knows desktopHome
+    reads the tab keys, so they are harmless."""
+    warnings = []
+    ended = [k for k in ENDED_TAB_KEYS if k in keys]
+    if ended and "desktopHome" not in served:
+        warnings.append(
+            f"{', '.join(f'{where}.{k}' for k in ended)}: Desktop versions after 4.4212 ignore "
+            "this since 2026-12-17 and show chats and tasks to everybody. Set desktopHome on "
+            "Fleet lane, where \"off\" leaves only Code")
+    if keys.get("sessionRetentionHold") is True:
+        warnings.append(
+            f"{where}.sessionRetentionHold: Desktop versions after 4.4212 ignore this since "
+            "2026-12-17, and the retention periods then delete the idle sessions that it kept. To "
+            "keep them, set chatSessionRetentionDays, coworkSessionRetentionDays and "
+            "codeSessionRetentionDays to 3650, wait until every device has the new periods, and "
+            "then remove this key")
+    if ("chatSessionRetentionDays" in keys and "coworkSessionRetentionDays" not in served
+            and served.get("desktopHome") != "off"):
+        warnings.append(
+            f"{where}.chatSessionRetentionDays doesn't cover new conversations that are tasks, so "
+            "Desktop never deletes them. Set coworkSessionRetentionDays too")
+    return warnings
+
+
 def fleet_warnings(fleet: dict) -> list[str]:
-    """Allowed choices in fleet.policy that are less strict than the starter defaults, where the
-    text check has no warning. It never raises: any other type is validate_fleet's to refuse."""
+    """What an admin should know about fleet.policy, where the text check has no warning: a choice
+    that is less strict than the starter defaults, and a key that newer Desktop versions ignore.
+    It never raises: any other type is validate_fleet's to refuse."""
     policy = fleet.get("policy") if isinstance(fleet, dict) else None
-    if isinstance(policy, dict) and unsigned_extensions(policy):
-        return ["fleet.policy.isDesktopExtensionSignatureRequired is not true, so Desktop also "
-                "loads extensions without a signature"]
-    return []
+    if not isinstance(policy, dict):
+        return []
+    warnings = ended_key_warnings("fleet.policy", policy, policy)
+    if unsigned_extensions(policy):
+        warnings.append("fleet.policy.isDesktopExtensionSignatureRequired is not true, so Desktop "
+                        "also loads extensions without a signature")
+    return warnings
 
 
 _SHOWN_KEYS = (PERMITTED_POLICY_KEYS | set(POLICY_KEY_ALIASES) | ENTRY_KEYS | MODEL_KEYS
@@ -1415,7 +1452,7 @@ def resolve(fleet: dict, groups: list[str]) -> dict:
         if e.get("server"):
             cowork.append({"name": n, **{k: e[k] for k in
                                          ("server", "clientId", "tenantId", "scope",
-                                          "azureCloud", "provider", "toolPolicy") if k in e}})
+                                          "azureCloud", "toolPolicy") if k in e}})
         elif e.get("url"):
             item = {"name": n, "transport": "http", "url": e["url"]}
             if e.get("oauth") == "dcr":

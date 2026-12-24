@@ -12,7 +12,7 @@ import json
 import re
 
 from app.control_plane.fleet import (_POLICY_VALUE_CHECKS, GATEWAY_DESKTOP_REFUSED,
-                                     project_desktop, unsigned_extensions)
+                                     ended_key_warnings, project_desktop, unsigned_extensions)
 from app.control_plane.model import _SECRET_KEY, _secret_paths
 from app.control_plane.policy.fragments import PolicyError, strip_maintainer_comments
 from app.control_plane.policy.keys import (
@@ -310,4 +310,5 @@ def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
         if unsigned_extensions(served) and not unsigned_extensions(fleet_policy):
             warnings.append("served desktop.isDesktopExtensionSignatureRequired is not true, so "
                             "Desktop also loads extensions without a signature")
+        warnings += ended_key_warnings("lanes.gateway.desktop.set", rows, served)
     return warnings

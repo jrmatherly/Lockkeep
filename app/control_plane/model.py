@@ -292,15 +292,23 @@ def render_checked(document: dict) -> str:
 
 def document_warnings(document: dict, rendered: str) -> list[str]:
     """What an admin should see before they publish this version. It never refuses one."""
-    from app.control_plane.fleet import fleet_warnings
+    from app.control_plane.fleet import ended_key_warnings, fleet_warnings
     from app.control_plane.policy.validate import policy_warnings
     warnings = validate_gateway_config.warn_text(rendered)
     fleet = document_fleet(document) or {}
     if document_has_policy(document):
         warnings += policy_warnings(document["policy"], fleet.get("policy"))
-    elif fleet.get("policy"):
-        warnings.append("fleet.policy: this version has no policy section, so the gateway doesn't "
-                        "serve the Fleet lane settings")
+    else:
+        if fleet.get("policy"):
+            warnings.append("fleet.policy: this version has no policy section, so the gateway "
+                            "doesn't serve the Fleet lane settings")
+        policies = _at(document, "gateway", "managed", "policies")
+        blocks = [_at(p, "desktop") for p in policies] if isinstance(policies, list) else []
+        for i, block in enumerate(blocks):
+            if isinstance(block, dict):
+                # The gateway fills in what a policy leaves out from the last one, the catch-all.
+                served = {**(blocks[-1] if isinstance(blocks[-1], dict) else {}), **block}
+                warnings += ended_key_warnings(f"managed.policies[{i}].desktop", block, served)
     return warnings + fleet_warnings(fleet)
 
 

@@ -916,8 +916,7 @@ async def fleet_catalog(request: Request, version: int | None = None):
     if form.get("kind") == "server":
         entry["server"] = str(form.get("server", ""))
         for k, fk in (("clientId", "client_id"), ("tenantId", "tenant_id"),
-                      ("scope", "scope"), ("azureCloud", "azure_cloud"),
-                      ("provider", "provider")):
+                      ("scope", "scope"), ("azureCloud", "azure_cloud")):
             entry[k] = str(form.get(fk, "")).strip()
     else:
         entry["url"] = str(form.get("url", "")).strip()
@@ -938,7 +937,7 @@ async def fleet_catalog(request: Request, version: int | None = None):
 
     def op(doc):
         check_complete(form, ("name", "label", "kind", "url", "oauth", "server", "client_id",
-                              "tenant_id", "scope", "azure_cloud", "provider", "tool_policy"))
+                              "tenant_id", "scope", "azure_cloud", "tool_policy"))
         return upsert_catalog_entry(doc, name, entry)
     return await _fleet_save(request, version, "catalog", op,
                              f"catalog upsert {name}", {"name": name})
