@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, GATEWAY_DESKTOP_REFUSED,
+from app.control_plane.fleet import (CONNECTORS, GATEWAY_DESKTOP_ACCEPTED, GATEWAY_DESKTOP_REFUSED,
                                      PERMITTED_POLICY_KEYS, POLICY_KEY_ALIASES,
                                      _POLICY_VALUE_CHECKS, fleet_warnings, import_fleet,
                                      inert_policy_keys, lane_reach, project_desktop,
@@ -405,6 +405,15 @@ def test_resolve_combines_the_grants_of_every_group():
     assert "Notion" not in addin     # dcr + no headers: add-in skips
     assert resolve(f, ["00000000-0000-0000-0000-000000000000"]) == {
         "granted": [], "cowork": [], "addin": []}
+
+
+@pytest.mark.parametrize("server, required", sorted(CONNECTORS.items()))
+def test_resolve_keeps_every_field_that_a_connector_requires(server, required):
+    f = fleet_fixture()
+    entry = {"server": server, **{k: f"value-of-{k}" for k in required}}
+    f["mcp"]["catalog"]["built-in"] = {"label": "Built in", **entry}
+    f["mcp"]["grants"]["authors"] = ["built-in"]
+    assert resolve(f, ["authors"])["cowork"] == [{"name": "built-in", **entry}]
 
 
 def test_resolve_matches_what_the_office_service_serves():

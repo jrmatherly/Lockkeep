@@ -1415,7 +1415,7 @@ def resolve(fleet: dict, groups: list[str]) -> dict:
         if e.get("server"):
             cowork.append({"name": n, **{k: e[k] for k in
                                          ("server", "clientId", "tenantId", "scope",
-                                          "azureCloud", "toolPolicy") if k in e}})
+                                          "azureCloud", "provider", "toolPolicy") if k in e}})
         elif e.get("url"):
             item = {"name": n, "transport": "http", "url": e["url"]}
             if e.get("oauth") == "dcr":
