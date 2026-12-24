@@ -319,19 +319,6 @@ def test_untrusted_text_is_escaped_in_config_pages(truncate_db):
         assert "<script>x" not in flash
 
 
-def test_config_page_reports_a_startup_db_failure():
-    with signed_in() as c:
-        saved, saved_err = c.app.state.store, getattr(c.app.state, "store_error", None)
-        c.app.state.store = None
-        c.app.state.store_error = "PoolTimeout: couldn't get a connection"
-        try:
-            r = c.get("/config")
-        finally:
-            c.app.state.store, c.app.state.store_error = saved, saved_err
-        assert r.status_code == 200 and "database was unreachable" in r.text
-        assert "not configured" not in r.text
-
-
 def test_readyz_is_200_when_the_store_is_up_or_the_control_plane_is_off():
     with client() as c:
         r = c.get("/readyz")
@@ -1301,9 +1288,12 @@ def test_an_admin_in_many_groups_can_sign_in(monkeypatch):
         assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
 
 
-@pytest.mark.parametrize("claims, hours", [({}, 8), ({"exp": time.time() + 24 * 3600}, 24)])
+@pytest.mark.parametrize("claims, hours", [
+    ({}, 8), ({"exp": time.time() + 24 * 3600}, 24),
+    ({"exp": "4102444800"}, 8), ({"exp": None}, 8), ({"exp": [1]}, 8),
+])
 def test_a_session_ends_with_the_gateways_token(monkeypatch, claims, hours):
-    """A token that doesn't say when it ends counts as 8 hours."""
+    """A token without a number in `exp` counts as 8 hours."""
     now = time.time()
     with client() as c:
         r = sign_in(c, monkeypatch, {**admin_claims(), **claims})

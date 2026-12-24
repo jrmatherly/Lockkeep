@@ -6,6 +6,7 @@ import time
 import types
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -112,6 +113,60 @@ def test_an_accepted_version_changes_the_groups_at_once(truncate_db):
         assert is_admin(c, "next") and not is_admin(c, "Authors")
     with TestClient(main.app) as c:                    # a restart reads the same list
         assert is_admin(c, "next") and not is_admin(c, "Authors")
+
+
+@requires_db
+def test_a_poll_corrects_the_groups_after_a_lost_answer(truncate_db, monkeypatch, caplog):
+    """The database commits the promotion, and the connection breaks before it says so."""
+    def poll() -> int:
+        return c.get("/internal/config/active", params={"pod": "p"}, headers=AUTH).status_code
+
+    with TestClient(main.app) as c:
+        store = c.app.state.store
+        commit = store.report_candidate
+
+        async def lose_the_answer(*args):
+            await commit(*args)
+            raise psycopg.OperationalError("connection lost")
+
+        report(c, candidate(document(["old-group"])), ok=True)
+        version_id = candidate(document(["new-group"]))
+        send = {"url": f"/internal/config/{version_id}/report", "headers": AUTH,
+                "json": {"pod": "p", "ok": True}}
+        with monkeypatch.context() as m:
+            m.setattr(store, "report_candidate", lose_the_answer)
+            assert c.post(**send).status_code == 503
+        assert c.post(**send).status_code == 409
+        assert is_admin(c, "old-group")
+
+        caplog.set_level(logging.INFO, logger="uvicorn.error")
+        caplog.clear()
+        assert poll() == poll() == 200
+        assert is_admin(c, "new-group") and not is_admin(c, "old-group")
+        assert caplog.text.count("console admin gate") == 1      # only the change
+        assert "new-group" not in caplog.text
+
+
+@requires_db
+def test_a_poll_without_an_active_version_leaves_no_admin(truncate_db):
+    with TestClient(main.app) as c:
+        auth.set_admin_groups(["authors"])
+        r = c.get("/internal/config/active", headers=AUTH)
+        assert r.status_code == 404
+        assert not is_admin(c, "authors")
+
+
+def test_the_not_authorized_page_says_whose_problem_it_is():
+    with TestClient(main.app) as c:
+        member_of(c, "other")
+        auth.set_admin_groups(["authors"])
+        page = c.get("/not-authorized").text
+        assert "is not a member" in page and "no admin groups yet" not in page
+        auth.set_admin_groups([])
+        c.app.state.store_error = "PoolTimeout: secret-host"
+        page = c.get("/not-authorized").text
+        assert "no admin groups yet" in page and "is not a member" not in page
+        assert "PoolTimeout" not in page and "secret-host" not in page
 
 
 @requires_db

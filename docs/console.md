@@ -82,7 +82,8 @@ endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
 3. Sign in with your identity provider. The console page continues by itself.
 
 A session lasts as long as the gateway's token, which `session.ttl_hours` in `gateway.yaml` sets. If your
-identity provider removes someone from an admin group, an open session keeps its access until then. Keep the console on a private network.
+identity provider removes someone from an admin group, an open session keeps its access until then. Keep the
+console on a private network.
 
 ## The pages
 

@@ -3,9 +3,14 @@
 {% block content %}
 <div class="empty-state">
   <h1>Not authorized</h1>
+  {% if groups_known %}
   <p>Your account ({{ admin.email or admin.sub }}) signed in successfully, but is not a member of
     your organization's gateway admins group. Ask your identity provider administrator to add you
     (directly &mdash; many providers leave nested groups out of the sign-in token), then
     <a href="/signout">sign out</a> and sign in again.</p>
+  {% else %}
+  <p>Your account ({{ admin.email or admin.sub }}) signed in successfully, but the console has
+    no admin groups yet, so nobody can use it. The console's log says why.</p>
+  {% endif %}
 </div>
 {% endblock %}

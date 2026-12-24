@@ -120,6 +120,9 @@ async def active_config(
             )
         await store.record_pod(pod, current_sha or None, int(current_id) if current_id else None)
     v = await store.get_active()
+    # Also here: a report whose answer the database lost has changed the active version, and
+    # nothing else would say so. No await before this line, or an older list could win.
+    use_admin_groups_of(v and v["document"])
     if v is None:
         raise HTTPException(status_code=404, detail="no active version")
     return _payload(v)

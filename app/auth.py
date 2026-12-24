@@ -15,9 +15,10 @@ there require_admin is the only gate (the token is still gateway-issued and the
 cookie signed; somebody who leaves an admin group stays an admin until the token ends).
 
 The admin groups are `admin.admin_groups` of the active config version, so the console
-and the gateway use one list. They are kept in memory and set again when the store opens
-and when a version becomes active. Without a database the console has no list, no
-/config page can change anything, and the gateway decides.
+and the gateway use one list. They are kept in memory and set again when the store opens,
+when a version becomes active, and when a supervisor asks for the active version. Without
+a database the console has no list, no /config page can change anything, and the gateway
+decides.
 
 `groups` is the gateway's own claim. The gateway reads the groups from the
 identity provider as its `oidc` section says (groups_claim, groups_jsonpath,
@@ -44,7 +45,7 @@ from app.config import settings
 # None: no database, so the gateway decides. Empty until the app starts, so nobody is an admin.
 _admin_groups: list[str] | None = []
 
-# For a gateway token that doesn't say when it ends.
+# For a gateway token without a number in `exp`.
 DEFAULT_SESSION_SECONDS = 8 * 60 * 60
 
 # Session dict key name, not a credential -- Bandit's B105 heuristic flags
@@ -83,9 +84,12 @@ def set_admin_groups(groups: list[str] | None) -> None:
     _admin_groups = groups
 
 
-def use_admin_groups_of(document: dict | None) -> None:
-    """Take the groups of the active version. None: no version is active, so nobody is an admin."""
+def use_admin_groups_of(document: dict | None, at_start: bool = False) -> None:
+    """Take the groups of the active version. None: no version is active, so nobody is an admin.
+    The log gets a line at the start and when the list changes, not for every poll."""
     groups = admin_groups_of(document or {})
+    if groups == _admin_groups and not at_start:
+        return
     set_admin_groups(groups)
     log = logging.getLogger("uvicorn.error")
     if groups:
@@ -172,7 +176,9 @@ def get_signed_in_admin(request: Request) -> SignedInAdmin | None:
 
 def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
     claims = decode_jwt_payload_unverified(token)
-    exp = claims.get("exp", time.time() + DEFAULT_SESSION_SECONDS)
+    exp = claims.get("exp")
+    if not isinstance(exp, (int, float)):
+        exp = time.time() + DEFAULT_SESSION_SECONDS
     # Only the token, not its claims beside it: a second copy fills the cookie twice as fast.
     session = {SESSION_KEY_TOKEN: token, SESSION_KEY_EXPIRES_AT: exp}
     if _cookie_bytes(session) > COOKIE_MAX_BYTES:

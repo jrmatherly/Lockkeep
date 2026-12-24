@@ -55,7 +55,7 @@ async def _open_store(app: FastAPI) -> bool:
         except BaseException:
             await store.close()
             raise
-        use_admin_groups_of(active and active["document"])
+        use_admin_groups_of(active and active["document"], at_start=True)
         app.state.store = store
         app.state.store_error = None
         return True
@@ -147,7 +147,7 @@ async def readyz():
     # (what the supervisors need), not here -- see the lifespan comment.
     if settings.control_plane_database_url and app.state.store is None:
         # Unauthenticated: the exception CLASS only. The message can echo the DSN (psycopg's
-        # conninfo parser quotes the offending text) -- that stays on /config and in the log.
+        # conninfo parser quotes the offending text) -- that stays in the log.
         kind = (app.state.store_error or "unknown").split(":", 1)[0]
         return JSONResponse(status_code=503, content={"ready": False, "reason": kind})
     return {"ready": True}
@@ -226,7 +226,8 @@ async def not_authorized(request: Request):
     admin = get_signed_in_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
-    return templates.TemplateResponse(request, "not_authorized.html", {"admin": admin})
+    return templates.TemplateResponse(request, "not_authorized.html", {
+        "admin": admin, "groups_known": bool(admin_groups())})
 
 
 @app.get("/", response_class=HTMLResponse)

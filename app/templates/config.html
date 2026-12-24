@@ -14,11 +14,7 @@
 <div class="alert alert--success">{{ success }}</div>
 {% endif %}
 
-{% if not configured and store_error %}
-<div class="alert alert--error">
-  The control plane database was unreachable when this console started, so versions, publishing, and the supervisor API are disabled. The console tries again every 15 seconds: <span class="mono">{{ store_error }}</span>
-</div>
-{% elif not configured %}
+{% if not configured %}
 <div class="alert alert--info">
   The control plane is not configured on this deployment (no <span class="mono">CONTROL_PLANE_DATABASE_URL</span>). Versions, publishing, and the supervisor API are unavailable until you set it, together with <span class="mono">CONTROL_PLANE_TOKEN</span>.
 </div>
