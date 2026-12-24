@@ -16,8 +16,9 @@ an entry with a `${NAME}` reference.
 **The console's check is the only one on the configuration pages**, because they work on the console's own
 database. Anybody in one of these groups can change what every device gets.
 
-While no version is active, as on a new database, the console has no list and sends everybody to **Not
-authorized**. A console that runs without a database lets everybody who signs in open its pages. The gateway
+A console with a new database leads every page to its setup, which starts with a setup code. Its log or
+`SETUP_TOKEN` has the code. While no version is active after that, the console has no list and sends
+everybody to **Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The gateway
 then decides what they see, and there are no configuration pages to change anything.
 
 Many providers list only direct membership in the token. If a member of a nested group lands on **Not

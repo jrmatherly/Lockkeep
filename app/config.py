@@ -33,7 +33,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="", case_sensitive=False)
+    # hide_input: pydantic's message would otherwise show the values of the other settings.
+    model_config = SettingsConfigDict(env_prefix="", case_sensitive=False,
+                                      hide_input_in_errors=True)
 
     # --- Server ---
     # Must bind all interfaces inside the container -- the pod's network
@@ -85,6 +87,9 @@ class Settings(BaseSettings):
     # Empty = the console keeps no key and writes nothing to disk.
     secrets_dir: str = ""
 
+    # The code that opens the first setup. Empty = the console makes a random one and logs it.
+    setup_token: str = ""
+
     @model_validator(mode="after")
     def _control_plane_pair(self):
         if bool(self.control_plane_database_url) != bool(self.control_plane_token):
@@ -104,6 +109,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "CONTROL_PLANE_EXPORT_TOKEN must differ from CONTROL_PLANE_TOKEN"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _setup_token(self):
+        if self.setup_token and len(self.setup_token.strip()) < 16:
+            raise ValueError("SETUP_TOKEN needs at least 16 characters")
         return self
 
 

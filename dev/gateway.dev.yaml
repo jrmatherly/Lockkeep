@@ -1,4 +1,5 @@
-# Local-only fallback for the gateway container. NOT a production config.
+# A config that fits the local stack. NOT a production config. The stack doesn't load it: the setup
+# makes the first version. dev/README.md and scripts/desktop-parity/census.py use it.
 listen:
   host: 0.0.0.0
   port: 8080

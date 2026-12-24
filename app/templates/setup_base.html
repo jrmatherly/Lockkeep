@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Set up{% endblock %} - Claude Gateway Admin</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/cloudscape.css?v={{ static_v }}">
+  <script src="/static/js/console.js?v={{ static_v }}" defer></script>
+</head>
+<body>
+  <header class="top-nav"><span class="top-nav__brand">&#9670; Claude Gateway Admin</span></header>
+  <main class="content setup">
+    {% if step is defined %}
+    <nav aria-label="Setup steps">
+      <ol class="setup-steps">
+        {% for key, name in step_names.items() %}
+        <li><a class="chip{% if key == step %} chip--governing{% endif %}" href="/setup/{{ key }}"{% if key == step %} aria-current="step"{% endif %}>{{ name }}{% if key in done %}&nbsp;<span role="img" aria-label="done">&#10003;</span>{% endif %}</a></li>
+        {% endfor %}
+        <li><a class="chip{% if step == 'finish' %} chip--governing{% endif %}" href="/setup/finish"{% if step == 'finish' %} aria-current="step"{% endif %}>Finish</a></li>
+      </ol>
+    </nav>
+    {% endif %}
+    {% if error %}<div class="alert alert--error" role="alert">{{ error }}</div>{% endif %}
+    {% if warning %}<div class="alert alert--warning" role="status"><strong>Your answer is saved, but check this.</strong> {{ warning }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

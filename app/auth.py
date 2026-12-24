@@ -36,6 +36,7 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from starlette.middleware.sessions import SessionMiddleware
@@ -53,6 +54,10 @@ DEFAULT_SESSION_SECONDS = 8 * 60 * 60
 # whether it holds a value or just a lookup key.
 SESSION_KEY_TOKEN = "gateway_token"  # nosec B105
 SESSION_KEY_EXPIRES_AT = "gateway_token_expires_at"
+SESSION_KEY_UNLOCK = "setup_unlocked"
+
+_PORTS = {"http": 80, "https": 443}
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 # A browser drops a longer cookie (name, value and attributes) without an error.
@@ -181,6 +186,9 @@ def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
         exp = time.time() + DEFAULT_SESSION_SECONDS
     # Only the token, not its claims beside it: a second copy fills the cookie twice as fast.
     session = {SESSION_KEY_TOKEN: token, SESSION_KEY_EXPIRES_AT: exp}
+    # The last step of the setup is a sign-in, and the setup goes on after it.
+    if unlock := request.session.get(SESSION_KEY_UNLOCK):
+        session[SESSION_KEY_UNLOCK] = unlock
     if _cookie_bytes(session) > COOKIE_MAX_BYTES:
         raise TokenTooLarge
     request.session.clear()
@@ -190,6 +198,49 @@ def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
 
 def clear_session(request: Request) -> None:
     request.session.clear()
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """The scheme, the host and the port, or None when it isn't a web address."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in _PORTS or not host:
+        return None
+    return parts.scheme, host, _PORTS[parts.scheme] if port is None else port
+
+
+def same_origin(request: Request) -> bool:
+    """Whether the form came from a page of this console. The browser sends `Origin` and a proxy
+    leaves it alone. A proxy often rewrites `Host`, so only its port counts, and only for this
+    computer, where each port is another program."""
+    origin = _origin(request.headers.get("origin", ""))
+    if origin is None:
+        return False
+    host = _origin(f"{origin[0]}://{request.headers.get('host', '')}")
+    if origin[1] in _LOOPBACK and host and host[2] == origin[2]:
+        return True
+    return origin == _origin(settings.public_url)
+
+
+def may_paste_key(request: Request) -> bool:
+    """Whether the console takes a key from this form. Never one that crossed a network in plain
+    HTTP."""
+    if not settings.secrets_dir or not same_origin(request):
+        return False
+    scheme, host, _ = _origin(request.headers["origin"])
+    return scheme == "https" or host in _LOOPBACK
+
+
+def may_ask_for_key(request: Request) -> bool:
+    """Whether a page shows the fields for keys. A GET has no `Origin`, so this can be wrong
+    behind a proxy that rewrites `Host`. console.js then hides them, and `may_paste_key`
+    refuses the form."""
+    host = _origin(f"http://{request.headers.get('host', '')}")
+    return bool(settings.secrets_dir) and (
+        settings.public_url.startswith("https://") or bool(host and host[1] in _LOOPBACK))
 
 
 def require_admin(request: Request) -> SignedInAdmin | None:

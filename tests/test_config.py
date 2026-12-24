@@ -58,3 +58,17 @@ def test_the_gateway_address_has_no_default(monkeypatch):
     monkeypatch.delenv("GATEWAY_BASE_URL", raising=False)
     with pytest.raises(ValidationError, match="gateway_base_url"):
         Settings()
+
+
+@pytest.mark.parametrize("code", ["short-code-0001", "   ", "x" + " " * 20])
+def test_a_short_setup_code_is_refused_without_showing_it(monkeypatch, code):
+    monkeypatch.setenv("SETUP_TOKEN", code)
+    with pytest.raises(ValidationError, match="SETUP_TOKEN needs at least 16 characters") as e:
+        Settings()
+    assert "input_value" not in str(e.value) and "short-code" not in str(e.value)
+
+
+def test_a_setup_code_of_16_characters_is_accepted(monkeypatch):
+    assert Settings().setup_token == ""
+    monkeypatch.setenv("SETUP_TOKEN", "x" * 16)
+    assert Settings().setup_token == "x" * 16

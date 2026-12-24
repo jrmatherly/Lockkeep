@@ -19,34 +19,51 @@ value for this stack only.
 ```bash
 uv sync --all-groups
 docker compose -f dev/docker-compose.yml up --build -d
-.venv/bin/python dev/check_signin.py
 ```
 
-The script waits for the stack, signs in to the console and opens three pages. It prints a line for each
-step, and exits with 0 only if every step passes.
+Nothing is published yet, so the gateway has no config and waits for the first version.
 
-Nothing is published yet, so the gateway starts from `dev/gateway.dev.yaml`.
+## Set it up
 
-**A new database has no active version, so the console knows no admin group and sends everybody to Not
-authorized.** The script stops there, with `FAILED land on the console: /not-authorized`. The steps below that
-use the console's pages, and the export, need a database with an active version that names your group.
+Open `http://localhost:8090`. The database is new, so every page leads to the setup. The setup code is
+`dev-setup-code-0000`, from `SETUP_TOKEN` in `docker-compose.yml`. Answer the questions like this:
+
+| Step | Answer |
+|---|---|
+| Organization | Any names. The gateway's address is `http://localhost:8091` |
+| Sign-in | **Another provider**, with the issuer `http://localhost:5556/dex`, the client ID `example-client-id`, the scopes `openid profile email offline_access groups`, and the client secret `dev-client-secret` |
+| People | The admin group is `authors`. Leave the second list blank |
+| Model providers | **Anthropic**, with the address `https://models.example.com` and any key of 8 characters or more |
+| Extras | Keep them as they are |
+
+After **Sign-in**, the page says that the console couldn't connect to the provider. That is right for this
+stack: `localhost` is another place for the console's container. The gateway shares Dex's network, so it can
+connect.
+
+A pasted key goes to the volume `secrets`, which the gateway reads at `/secrets`.
+
+**The setup can't publish its answers yet.** The sections below need a published version, so they don't work
+on a new database for now.
 
 ## Sign in
 
 Open `http://localhost:8090`, select **Sign in through the gateway**, and then **Open verification page**.
 Compare the code and select **This matches my device — continue**. Dex doesn't ask for a password: it signs
-everybody in as the same test person, in the group `authors`. `gateway.dev.yaml` names it under
-`admin_groups`. The console uses that list once a version with it is active.
+everybody in as the same test person, in the group `authors`. A script does the same, and opens three pages:
+
+```bash
+.venv/bin/python dev/check_signin.py
+```
+
+It prints a line for each step, and exits with 0 only if every step passes.
 
 ## Publish a version
 
-1. On **Gateway config**, paste the content of `dev/gateway.dev.yaml` and select **Save draft**. This is
-   version 1.
-2. On **Managed policy**, select **Start with recommended settings**. This is version 2.
-3. On **Gateway config**, select **Publish** next to version 2.
+1. On **Managed policy**, change a setting and save it. This is version 2, because the setup made version 1.
+2. On **Gateway config**, select **Publish** next to version 2.
 
-Within 20 seconds, the gateway tries version 2 and starts again. Reload the page: version 2 is `active`, and
-you are still signed in. The log says the same:
+Within 20 seconds, the gateway tries version 2 and starts again. Reload the page: version 2 is `active`,
+and you are still signed in. The log says the same:
 
 ```bash
 docker compose -f dev/docker-compose.yml logs gateway | grep canarying    # supervisor: canarying candidate v2
@@ -71,15 +88,15 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8091/user/bootstrap      # Clau
 ## Watch a bad version fail
 
 The console can't know every setting, so the gateway has the last word. This prints the config with a setting
-that doesn't exist, and without the `managed` block, which version 2 now has its own settings for:
+that doesn't exist, and without the `managed` block, which **Managed policy** has its own settings for:
 
 ```bash
 sed 's/ttl_hours: 8/ttl_hours: 8\n  not_a_setting: 1/; /^managed:/,$d' dev/gateway.dev.yaml
 ```
 
-On **Gateway config**, paste the output, select **Save draft**, and then **Publish** next to version 3. Reload
-the page after 20 seconds. Version 3 is `failed`, its page shows the gateway's own error, and version 2 stays
-active. The log shows `supervisor: readiness failed; restoring previous config`.
+On **Gateway config**, paste the output, select **Save draft**, and then **Publish** next to the new version.
+Reload the page after 20 seconds. The version is `failed`, its page shows the gateway's own error, and the
+version before it stays active. The log shows `supervisor: readiness failed; restoring previous config`.
 
 The console refuses other mistakes when you save. The same check runs from the command line:
 
@@ -125,7 +142,7 @@ docker run --rm --network dev_default --read-only --tmpfs /tmp --user 65534:6553
 	-v "$PWD/scripts/export-job.sh:/export-job.sh:ro" -v dev-export:/repo \
 	-e CONSOLE_URL=http://console:8080 -e REPO_URL=/repo \
 	-e EXPORT_TOKEN=dev-export-token-dev-export-token-00000 \
-	--entrypoint sh $IMG /export-job.sh       # export: 1 new version(s) pushed
+	--entrypoint sh $IMG /export-job.sh       # export: 2 new version(s) pushed
 docker run --rm --user 65534:65534 -v dev-export:/repo --entrypoint git $IMG -C /repo show --stat v2
 docker volume rm dev-export
 ```
@@ -134,24 +151,24 @@ The script runs as user 65534 because `ssh` needs a user that exists in the imag
 
 ## Use your own sign-in provider
 
-1. Register an OAuth client with your identity provider. Use `http://localhost:8091/oauth/callback` as its
-   redirect address.
-2. In `dev/gateway.dev.yaml`, set `issuer` and `client_id`, and set `client_secret` to
-   `${OIDC_CLIENT_SECRET}`. Set your own group under `admin_groups`, and the `scopes` that your provider
-   knows.
-3. In a file outside this repository, write `OIDC_CLIENT_SECRET=` and the client's secret on one line.
-4. Start again with an empty database, because a published version replaces `gateway.dev.yaml`:
+1. Start again with an empty database, because the setup runs only once:
 
-```bash
-ENV_FILE=~/lockkeep-dev.env      # your file
-docker compose -f dev/docker-compose.yml down -v
-docker compose --env-file "$ENV_FILE" -f dev/docker-compose.yml up --build -d
-.venv/bin/python dev/check_signin.py --browser      # prints a link and waits for you to sign in
-```
+   ```bash
+   docker compose -f dev/docker-compose.yml down -v
+   docker compose -f dev/docker-compose.yml up --build -d
+   ```
 
-To send a request to a model, also set `base_url` in `gateway.dev.yaml` and `GATEWAY_UPSTREAM_KEY` in your
-file, and add `--model claude-sonnet-5` to the script. Such requests cost money. `docker compose config` and
-`docker inspect` print the values from your file.
+2. Go through the setup, and choose your provider on **Sign-in**. The page shows the address to register,
+   `http://localhost:8091/oauth/callback`. Paste the client secret there, and enter your own group on
+   **People**. Then sign in:
+
+   ```bash
+   .venv/bin/python dev/check_signin.py --browser      # prints a link and waits for you to sign in
+   ```
+
+To send a request to a model, also enter your provider's address and key on **Model providers**, and add
+`--model claude-sonnet-5` to the script. Such requests cost money. The keys stay in the volume `secrets`
+until `down -v` removes it.
 
 ## Stop it
 

@@ -1,0 +1,768 @@
+"""The setup pages: who gets in, what is saved, and where a pasted key may appear."""
+import asyncio
+import html
+import json
+import logging
+import os
+import re
+import stat
+import types
+from urllib.parse import parse_qs, urlsplit
+
+import psycopg
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+from app import auth, main
+from app.auth import may_paste_key, same_origin
+from app.control_plane import setup_routes
+from app.control_plane.secret_files import SecretFiles
+from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
+                                              build_document, missing_secrets)
+from app.control_plane.store import Store
+from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
+from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
+                                       SIGN_INS)
+
+CODE = "example-setup-code-0001"
+LOCAL = "http://localhost:8080"
+KEY = "CorrectHunterBatteryStaple"
+MARK = "x" * 16                                 # as long as the mark of an unlock
+ACCOUNT = json.dumps({"type": "service_account", "private_key": f"{KEY}\n{KEY}"}, indent=1)
+SIGN_IN = SIGN_INS["entra"][0]
+ANTHROPIC = {"action": "add", "name": "main", **PROVIDERS["anthropic"][0]}
+STEP_FORMS = {"organization": ORGANIZATION, "sign_in": SIGN_IN, "people": PEOPLE,
+              "providers": ANTHROPIC, "extras": EXTRAS, "secrets": {}}
+
+
+def set_completed(value: str) -> None:
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute(f"UPDATE control_plane.setup SET answers = '{{}}', completed_at = {value}")
+
+
+@pytest.fixture
+def first_run(truncate_db, monkeypatch, tmp_path):
+    """A database whose setup is open, a folder for keys, and no network. Gives the folder."""
+    async def nothing(address):
+        return None
+    monkeypatch.setattr(setup_routes, "address_warning", nothing)
+    monkeypatch.setattr(setup_routes, "discovery_problem", nothing)
+    monkeypatch.setattr(main.settings, "setup_token", CODE)
+    monkeypatch.setattr(main.settings, "secrets_dir", str(tmp_path))
+    set_completed("NULL")
+    yield tmp_path
+    set_completed("now()")                       # the other files need a finished setup
+
+
+def client(base_url: str = LOCAL, origin: str | None = LOCAL) -> TestClient:
+    return TestClient(main.app, base_url=base_url, follow_redirects=False,
+                      headers={"Origin": origin} if origin else {})
+
+
+def unlock(c: TestClient, code: str = CODE):
+    return c.post("/setup/unlock", data={"code": code})
+
+
+def save(c: TestClient, step: str, **more):
+    return c.post(f"/setup/{step}", data={**STEP_FORMS[step], **more})
+
+
+def answers() -> dict:
+    with psycopg.connect(TEST_DB) as conn:
+        return conn.execute("SELECT answers FROM control_plane.setup").fetchone()[0]
+
+
+def refused(r) -> str:
+    """The text of the same page, with the reason on it."""
+    assert r.status_code == 422
+    return html.unescape(re.search(r'role="alert">(.*?)</div>', r.text, re.S)[1])
+
+
+def location(r) -> str:
+    assert r.status_code == 303, (r.status_code, r.text)
+    return r.headers["location"]
+
+
+def request(origin: str | None, host: str = "localhost:8080") -> Request:
+    headers = [(b"host", host.encode())]
+    if origin is not None:
+        headers.append((b"origin", origin.encode()))
+    return Request({"type": "http", "method": "POST", "path": "/setup", "headers": headers})
+
+
+# ---- where a request comes from ----
+
+@pytest.mark.parametrize("origin, host, public_url, same, paste", [
+    ("http://localhost:8080", "localhost:8080", "http://localhost:8080", True, True),
+    ("http://127.0.0.1:8080", "127.0.0.1:8080", "http://localhost:8080", True, True),
+    ("http://[::1]:8080", "[::1]:8080", "http://localhost:8080", True, True),
+    ("http://localhost", "localhost", "https://console.example.com", True, True),
+    ("http://localhost:9000", "localhost:8080", "http://localhost:8080", False, False),
+    ("http://localhost", "localhost:8080", "https://console.example.com", False, False),
+    ("https://console.example.com", "127.0.0.1:8080", "https://console.example.com/", True, True),
+    ("https://console.example.com", "x", "https://Console.example.com:443", True, True),
+    ("http://console.example.com", "127.0.0.1:8080", "http://console.example.com", True, False),
+    ("http://console.example.com", "127.0.0.1:8080", "http://localhost:8080", False, False),
+    ("http://console.example.com", "console.example.com", "https://console.example.com",
+     False, False),
+    ("https://other.example.com", "console.example.com", "https://console.example.com",
+     False, False),
+    ("http://localhost.example.com:8080", "localhost:8080", "http://localhost:8080", False, False),
+    (None, "localhost:8080", "http://localhost:8080", False, False),
+    ("null", "localhost:8080", "http://localhost:8080", False, False),
+    ("", "localhost:8080", "", False, False),
+    ("http://localhost:x", "localhost:x", "http://localhost:x", False, False),
+])
+def test_the_origin_of_a_form(monkeypatch, tmp_path, origin, host, public_url, same, paste):
+    monkeypatch.setattr(main.settings, "public_url", public_url)
+    monkeypatch.setattr(main.settings, "secrets_dir", str(tmp_path))
+    r = request(origin, host)
+    assert (same_origin(r), may_paste_key(r)) == (same, paste)
+    monkeypatch.setattr(main.settings, "secrets_dir", "")
+    assert not may_paste_key(r)
+
+
+# ---- the state and the redirect ----
+
+CLOSED_TO = ["/", "/signin", "/not-authorized", "/config", "/config/policy", "/spend/dashboard",
+             "/groups", "/models", "/docs", "/no-such-page", "/staticx", "/setupx"]
+
+
+@requires_db
+def test_a_first_run_leads_every_page_to_the_setup(first_run):
+    with client() as c:
+        for signed_in in (False, True):
+            if signed_in:
+                c.cookies.set("session", session_cookie({"sub": "u", "groups": ["any"]}))
+            for path in CLOSED_TO:
+                assert location(c.get(path)) == "/setup", path
+        assert location(c.post("/config/import", data={"yaml": "x"})) == "/setup"
+        assert location(c.get("/config", headers={"Host": "x/setup?"})) == "/setup"
+
+
+@requires_db
+def test_a_first_run_leaves_the_sign_in_and_the_supervisor_alone(first_run, monkeypatch):
+    async def refuse(self):
+        raise main.GatewayError(503, "api_error", "no gateway yet", None)
+    monkeypatch.setattr(main.GatewayClient, "start_device_authorization", refuse)
+    with client() as c:
+        assert "no gateway yet" in c.post("/signin/start").text
+        assert c.post("/signin/poll", json={}).json()["status"] == "error"
+        assert location(c.get("/signout")) == "/signin"
+        for path in ("/healthz", "/readyz", "/static/js/console.js"):
+            assert c.get(path).status_code == 200, path
+        assert c.get("/internal/config/active").status_code == 401
+        c.headers["Authorization"] = "Bearer test-supervisor-token"
+        assert c.get("/internal/config/active").status_code == 404
+
+
+@requires_db
+def test_a_finished_setup_is_gone(first_run):
+    with client() as c:
+        unlock(c)
+        assert c.get("/setup/people").status_code == 200
+        cookies = dict(c.cookies)
+
+    async def finish():
+        s = await Store.open(TEST_DB)
+        await s.complete_setup("oidc:u", "digest")
+        await s.close()
+    asyncio.run(finish())
+    with client() as c:
+        c.cookies.update(cookies)
+        for path in ("", *(f"/{step}" for step in STEPS), "/finish", "/unlock", "/x"):
+            assert c.get(f"/setup{path}").status_code == 404, path
+            assert c.post(f"/setup{path}").status_code in (404, 405), path
+        assert unlock(c).status_code == 404
+        assert location(c.get("/")) == "/signin"
+
+
+def test_without_a_database_there_is_no_setup(monkeypatch):
+    monkeypatch.setattr(main.settings, "control_plane_database_url", "")
+    with client() as c:
+        assert c.get("/setup").status_code == 404
+        assert location(c.get("/")) == "/signin"
+
+
+def test_there_is_no_setup_until_the_database_answers(monkeypatch, caplog):
+    """The code is logged when the store opens, which may be long after the start."""
+    up = False
+
+    async def open_(url):
+        if not up:
+            raise RuntimeError("connection refused")
+
+        async def get_active():
+            return None
+
+        async def get_setup():
+            return {"answers": {}, "completed_at": None}
+
+        async def close():
+            pass
+        return types.SimpleNamespace(get_active=get_active, get_setup=get_setup, close=close)
+
+    monkeypatch.setattr(main.settings, "control_plane_database_url", "postgresql://down")
+    monkeypatch.setattr(main.settings, "setup_token", "")
+    monkeypatch.setattr(main, "STORE_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(Store, "open", staticmethod(open_))
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    with client() as c:
+        assert c.get("/setup").status_code == 404
+        assert "setup code" not in caplog.text
+        up = True
+        for _ in range(500):
+            if c.get("/setup").status_code == 200:
+                break
+            asyncio.run(asyncio.sleep(0.01))
+        code = re.search(r"setup code: (\S+)", caplog.text)[1]
+        assert unlock(c, code).status_code == 303
+        assert caplog.text.count("setup code") == 1
+
+
+# ---- the unlock ----
+
+@requires_db
+def test_the_setup_code_opens_the_setup(first_run):
+    with client() as c:
+        page = c.get("/setup")
+        assert page.status_code == 200 and "setup code" in page.text.lower()
+        assert CODE not in page.text
+        for wrong in ("", "x", CODE[:-1], CODE.upper(), "é" * 16):
+            r = unlock(c, wrong)
+            assert "isn't the setup code" in refused(r)
+            assert "é" not in r.text
+        assert c.post("/setup/unlock", data={}).status_code == 422
+        assert c.get("/setup/people").headers["location"] == "/setup"
+        assert location(unlock(c, f" {CODE}\n")) == "/setup"
+        assert location(c.get("/setup")) == "/setup/organization"
+        assert "no-store" in c.get("/setup/organization").headers["cache-control"]
+
+
+@requires_db
+@pytest.mark.parametrize("step", [*STEPS, "finish"])
+def test_a_step_without_the_unlock_saves_nothing(first_run, monkeypatch, step):
+    async def fail(address):
+        raise AssertionError("the console asked the network for somebody without the code")
+    monkeypatch.setattr(setup_routes, "address_warning", fail)
+    monkeypatch.setattr(setup_routes, "discovery_problem", fail)
+    with client() as c:
+        assert location(c.get(f"/setup/{step}")) == "/setup"
+        if step in STEPS:
+            pasted = {"paste_client_secret": KEY, "paste_api_key": KEY}
+            assert location(save(c, step, **pasted)) == "/setup"
+    assert answers() == {} and list(first_run.iterdir()) == []
+
+
+@requires_db
+def test_a_new_code_ends_an_old_unlock(first_run, monkeypatch, caplog):
+    monkeypatch.setattr(main.settings, "setup_token", "")
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    with client() as c:
+        first = re.search(r"setup code: (\S+)", caplog.text)[1]
+        assert len(first) >= 16
+        unlock(c, first)
+        assert c.get("/setup/people").status_code == 200
+        cookies = dict(c.cookies)
+    with client() as c:
+        c.cookies.update(cookies)
+        assert location(c.get("/setup/people")) == "/setup"
+        assert first not in caplog.text.split("setup code: ")[-1]
+
+
+@requires_db
+def test_only_a_random_code_of_an_open_setup_is_logged(first_run, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    with client():
+        pass
+    assert CODE not in caplog.text and "setup code:" not in caplog.text
+    set_completed("now()")
+    monkeypatch.setattr(main.settings, "setup_token", "")
+    with client():
+        pass
+    assert "setup code" not in caplog.text
+
+
+@requires_db
+def test_the_unlock_survives_a_sign_in_and_ends_with_the_sign_out(first_run):
+    with client() as c:
+        unlock(c)
+        cookie = c.cookies["session"]
+        request = Request({"type": "http", "headers": [], "session": {"left": "over"}})
+        request.session[auth.SESSION_KEY_UNLOCK] = MARK
+        token = gateway_token({"sub": "u"})
+        auth.store_gateway_token(request, token)
+        assert request.session[auth.SESSION_KEY_UNLOCK] == MARK
+        assert "left" not in request.session
+
+        c.get("/signout")
+        assert c.cookies.get("session") != cookie
+        assert location(c.get("/setup/people")) == "/setup"
+
+
+def test_the_unlock_counts_in_the_size_of_the_cookie():
+    def store(size: int, **session):
+        r = Request({"type": "http", "headers": [], "session": session})
+        auth.store_gateway_token(r, gateway_token({"sub": "u", "groups": ["x" * size]}))
+
+    def fits(size: int, **session) -> bool:
+        try:
+            store(size, **session)
+        except auth.TokenTooLarge:
+            return False
+        return True
+    longest = max(size for size in range(1000, 3000) if fits(size))
+    assert not fits(longest, **{auth.SESSION_KEY_UNLOCK: MARK})
+
+
+# ---- other sites ----
+
+@requires_db
+def test_a_form_from_another_place_is_refused(first_run, monkeypatch):
+    monkeypatch.setattr(main.settings, "public_url", LOCAL)
+    posts = {r.path for r in setup_routes.router.routes if "POST" in r.methods}
+    assert posts >= {"/setup/unlock", "/setup/{step}"}
+    with client(origin=None) as c:
+        for origin in (None, "null", "https://other.example.com", "http://localhost:9000"):
+            headers = {"Origin": origin} if origin else {}
+            r = c.post("/setup/unlock", data={"code": CODE}, headers=headers)
+            assert r.status_code == 403 and "PUBLIC_URL" in r.text
+        c.post("/setup/unlock", data={"code": CODE}, headers={"Origin": LOCAL})
+        for origin in (None, "null", "https://other.example.com", "http://localhost:9000"):
+            headers = {"Origin": origin} if origin else {}
+            for path in posts:
+                r = c.post(path.replace("{step}", "people"), data=PEOPLE, headers=headers)
+                assert r.status_code == 403, (path, origin)
+    assert answers() == {}
+
+
+# ---- the steps ----
+
+@requires_db
+def test_the_answers_lead_from_step_to_step_and_survive_a_restart(first_run):
+    following = [*STEPS[1:], "finish"]
+    with client() as c:
+        unlock(c)
+        for step, after in zip(STEPS, following):
+            assert location(c.get("/setup")) == f"/setup/{step}"
+            page = c.get(f"/setup/{step}")
+            assert page.status_code == 200 and 'aria-current="step"' in page.text
+            # The providers are a list, so that page comes again.
+            assert location(save(c, step)) == f"/setup/{step if step == 'providers' else after}"
+        before = answers()
+    with client() as c:
+        unlock(c)
+        assert answers() == before
+        assert 'value="Example Org"' in c.get("/setup/organization").text
+        assert "example-client" in c.get("/setup/sign_in").text
+        assert "admins</textarea>" in c.get("/setup/people").text
+        assert missing_secrets(before) == ["oidc_client_secret", "provider_main_key"]
+        assert location(c.get("/setup")) == "/setup/secrets"
+        save(c, "sign_in", paste_client_secret=KEY)
+        save(c, "providers", paste_api_key=KEY)
+        assert location(c.get("/setup")) == "/setup/finish"
+        page = c.get("/setup/finish").text
+        for text in ("Example Org", "example-client", "admins", "main"):
+            assert text in page
+        for step in STEPS:
+            assert f'href="/setup/{step}"' in page
+        build_document(answers())
+
+
+@requires_db
+def test_an_unknown_step_is_not_there(first_run):
+    with client() as c:
+        unlock(c)
+        assert c.get("/setup/publish").status_code == c.post("/setup/nothing").status_code == 404
+
+
+@requires_db
+@pytest.mark.parametrize("step, field, value, message", [
+    ("organization", "short_name", "no spaces!", '"Short name" must be'),
+    ("sign_in", "issuer", "not-an-address", "The provider's address (issuer)\" must"),
+    ("people", "admin_groups", "", '"Who may change settings" is required'),
+    ("extras", "telemetry_url", "http://x.example.com", '"Usage numbers" must'),
+    ("providers", "name", "Two Words", '"Name" must be'),
+])
+def test_a_refused_form_keeps_what_was_typed(first_run, step, field, value, message):
+    typed = {**STEP_FORMS[step], field: value}
+    with client() as c:
+        unlock(c)
+        r = c.post(f"/setup/{step}", data={**typed, "paste_client_secret": KEY})
+        assert message in refused(r) and KEY not in r.text
+        assert "Paste the key again" in r.text
+        for name, text in typed.items():
+            if text and name not in ("action", "desktop"):
+                assert text in r.text, name
+    assert answers() == {} and list(first_run.iterdir()) == []
+
+
+@requires_db
+@pytest.mark.parametrize("step, field", [
+    ("organization", "support_contact"), ("sign_in", "client_id"), ("people", "allowed_groups"),
+    ("providers", "base_url"), ("extras", "telemetry_url")])
+def test_a_form_without_a_field_is_refused(first_run, step, field):
+    form = {k: v for k, v in STEP_FORMS[step].items() if k != field}
+    with client() as c:
+        unlock(c)
+        r = c.post(f"/setup/{step}", data=form)
+        assert r.status_code == 422 and f"the form has no {field}" in r.text
+        files = {field: ("a.txt", b"x")}
+        assert c.post(f"/setup/{step}", data=form, files=files).status_code == 422
+    assert answers() == {}
+
+
+@requires_db
+def test_what_somebody_typed_is_escaped(first_run):
+    with client() as c:
+        unlock(c)
+        name = '"><script>alert(1)</script>'
+        r = save(c, "organization", display_name=name, short_name="no!")
+        assert r.status_code == 422 and "<script>alert" not in r.text
+        save(c, "organization", display_name=name)
+        assert "<script>alert" not in c.get("/setup/organization").text
+        assert "<script>alert" not in c.get("/setup/finish").text
+
+
+@requires_db
+@pytest.mark.parametrize("step, check, field, address, after", [
+    ("organization", "address_warning", "gateway_url", "https://gateway.example.com", "sign_in"),
+    ("sign_in", "discovery_problem", "issuer", "https://id.example.com", "people")])
+def test_a_network_check_warns_on_the_next_page(
+        first_run, monkeypatch, step, check, field, address, after):
+    asked = []
+
+    async def warn(url):
+        asked.append(url)
+        assert answers()[step][field] == address        # saved first
+        return "Check <this>."
+    monkeypatch.setattr(setup_routes, check, warn)
+    with client() as c:
+        unlock(c)
+        r = c.post(f"/setup/{step}", data={**STEP_FORMS[step], field: "bad address"})
+        assert r.status_code == 422 and asked == []
+        there = location(save(c, step))
+        assert asked == [address]
+        assert urlsplit(there).path == f"/setup/{after}"
+        assert parse_qs(urlsplit(there).query) == {"warning": ["Check <this>."]}
+        assert "Check &lt;this&gt;." in c.get(there).text
+
+
+@requires_db
+@pytest.mark.parametrize("preset", SIGN_IN_PRESETS)
+def test_every_sign_in_provider_has_its_page(first_run, preset):
+    row = next(form for form, _ in SIGN_INS.values() if form["preset"] == preset)
+    with client() as c:
+        unlock(c)
+        assert "gateway's address" in c.get(f"/setup/sign_in?preset={preset}").text
+        save(c, "organization")
+        assert f"?preset={preset}" in c.get("/setup/sign_in").text
+        page = c.get(f"/setup/sign_in?preset={preset}").text
+        redirect = page.index("https://gateway.example.com/oauth/callback")
+        assert redirect < page.index('name="client_id"')
+        # Exactly the fields that the check asks for.
+        names = set(re.findall(r'<(?:input|textarea)[^>]* name="([a-z_]+)"', page))
+        assert {n for n in names if not n.startswith("paste_")} >= set(row) - {"issuer"}
+        assert ("paste_service_account_json" in names) == (preset == "google")
+        assert "paste_client_secret" in names
+        form = {n: row.get(n, "") for n in names if not n.startswith("paste_")
+                and n != "userinfo_fallback"}
+        assert location(c.post("/setup/sign_in", data=form)) == "/setup/people"
+        assert "example-client" in c.get("/setup/sign_in").text
+
+
+@requires_db
+@pytest.mark.parametrize("kind", PROVIDER_FIELDS)
+def test_every_model_provider_has_its_page(first_run, kind):
+    row = PROVIDERS[kind][0]
+    with client() as c:
+        unlock(c)
+        page = c.get(f"/setup/providers?provider={kind}").text
+        names = set(re.findall(r'<(?:input|textarea|select)[^>]* name="([a-z_]+)"', page))
+        assert {n for n in names if not n.startswith("paste_")} == {"action", "name", *row}
+        settings = {s for auth_ in PROVIDER_FIELDS[kind]["auth"].values()
+                    for s, end in auth_.items() if isinstance(end, str)}
+        assert {n for n in names if n.startswith("paste_")} == {f"paste_{s}" for s in settings}
+        r = c.post("/setup/providers", data={"action": "add", "name": "", **row})
+        assert location(r) == "/setup/providers"
+        assert answers()["providers"][0]["name"] == kind
+        # A second one of the same kind gets a free name, so it doesn't replace the first.
+        assert f'value="{kind}_2"' in c.get(f"/setup/providers?provider={kind}").text
+        edit = c.get(f"/setup/providers?edit={kind}").text
+        assert f'value="{kind}"' in edit
+        for text in row.values():
+            assert text in edit
+
+
+@requires_db
+def test_the_list_of_providers_and_models(first_run):
+    def order(key):
+        return [row["name" if key == "providers" else "id"] for row in answers().get(key, [])]
+    with client() as c:
+        unlock(c)
+        assert 'value="add_model"' not in c.get("/setup/providers").text
+        assert 'href="/setup/extras">Continue' not in c.get("/setup/providers").text
+        for name in ("one", "two"):
+            save(c, "providers", name=name, paste_api_key=KEY)
+        assert location(c.post("/setup/providers", data={"action": "up", "name": "two"}))
+        assert order("providers") == ["two", "one"]
+        model = {"action": "add_model", "id": "claude-example", "label": "Example",
+                 "model_one": "", "model_two": "deployment-2"}
+        page = c.get("/setup/providers").text
+        assert 'name="model_one"' in page and 'name="model_two"' in page
+        r = c.post("/setup/providers", data={**model, "label": ""})
+        assert r.status_code == 422 and 'value="deployment-2"' in r.text
+        c.post("/setup/providers", data=model)
+        assert order("models") == ["claude-example"]
+        assert "deployment-2" in c.get("/setup/providers").text
+        c.post("/setup/providers", data={"action": "remove_model", "id": "claude-example"})
+        assert order("models") == []
+        c.post("/setup/providers", data={"action": "remove", "name": "two"})
+        assert order("providers") == ["one"] and list(answers()["secrets"]) == ["provider_one_key"]
+        assert c.post("/setup/providers", data={"name": "one"}).status_code == 422
+
+
+@requires_db
+def test_damaged_answers_give_pages_and_no_error(first_run):
+    damaged = [[], "x", {"organization": 1, "sign_in": ["x"], "people": {"admin_groups": {}},
+                         "providers": [7, {}, {"name": 1, "provider": "x", "auth": []}],
+                         "models": [{"id": 1, "upstream_model": "x"}], "extras": None,
+                         "secrets": ["x"]}]
+    with client() as c:
+        unlock(c)
+        for stored in damaged:
+            with psycopg.connect(TEST_DB, autocommit=True) as conn:
+                conn.execute("UPDATE control_plane.setup SET answers = %s", (json.dumps(stored),))
+            for step in (*STEPS, "finish"):
+                assert c.get(f"/setup/{step}").status_code == 200, step
+            assert location(c.get("/setup")) == "/setup/organization"
+            for step in ("organization", "sign_in", "people", "extras"):
+                assert save(c, step, **({"paste_client_secret": KEY} if step == "sign_in"
+                                        else {})).status_code == 303
+            assert list(answers()["secrets"]) == ["oidc_client_secret"]
+
+
+# ---- pasted keys ----
+
+def paste_everything(c: TestClient) -> None:
+    """Google and three providers, so that each kind of key field is used."""
+    save(c, "organization")
+    r = c.post("/setup/sign_in", data={**SIGN_INS["google"][0], "paste_client_secret": KEY,
+                                       "paste_service_account_json": ACCOUNT})
+    assert r.status_code == 303, r.text
+    c.post("/setup/people", data=GOOGLE_PEOPLE)
+    save(c, "extras")
+    for name, row, pasted in (
+            ("a", "anthropic", {"paste_api_key": KEY}),
+            ("b", "bedrock keys", {"paste_aws_access_key_id": f"{KEY}1",
+                                   "paste_aws_secret_access_key": f"{KEY}2"}),
+            ("c", "vertex file", {"paste_service_account_json": ACCOUNT})):
+        r = c.post("/setup/providers",
+                   data={"action": "add", "name": name, **PROVIDERS[row][0], **pasted})
+        assert r.status_code == 303, r.text
+
+
+@requires_db
+def test_a_pasted_key_is_only_in_its_file(first_run, caplog):
+    caplog.set_level(logging.DEBUG)
+    with client() as c:
+        unlock(c)
+        paste_everything(c)
+        saved = answers()["secrets"]
+        assert set(saved) == {"oidc_client_secret", "google_service_account", "provider_a_key",
+                              "provider_b_key_id", "provider_b_secret_key", "provider_c_key"}
+        assert missing_secrets(answers()) == []
+        files = {f.name for f in first_run.iterdir()}
+        assert files == set(saved.values())
+        assert (first_run / saved["provider_b_secret_key"]).read_text() == f"{KEY}2"
+        assert json.loads((first_run / saved["google_service_account"]).read_text())
+        created = SecretFiles(first_run).list()[0].created
+        pages = [c.get(f"/setup/{p}").text for p in (
+            *STEPS, "finish", "providers?edit=a", "providers?edit=b", "providers?edit=c")]
+        assert pages[1].count(f"saved on {created:%Y-%m-%d}") == 2
+        assert "saved on" in pages[-1]
+        for text in (*pages, json.dumps(answers()), caplog.text, str(dict(c.cookies))):
+            assert KEY not in text
+        with psycopg.connect(TEST_DB) as conn:
+            for table in ("setup", "audit_events", "config_versions"):
+                assert KEY not in str(conn.execute(
+                    f"SELECT * FROM control_plane.{table}").fetchall())
+
+        # Blank keeps the file, and a new key gets a new one.
+        assert location(c.post("/setup/sign_in", data={
+            **SIGN_INS["google"][0], "client_id": "other-client", "paste_client_secret": " ",
+            "paste_service_account_json": ""})) == "/setup/people"
+        assert answers()["secrets"] == saved
+        c.post("/setup/sign_in", data={**SIGN_INS["google"][0], "paste_client_secret": f"{KEY}3"})
+        after = answers()["secrets"]
+        assert after["oidc_client_secret"] != saved["oidc_client_secret"]
+        assert after["google_service_account"] == saved["google_service_account"]
+
+
+@requires_db
+def test_a_key_goes_to_the_new_address_that_it_was_pasted_with(first_run):
+    """The check drops a key whose server changed, so the page must save the new one after it."""
+    with client() as c:
+        unlock(c)
+        save(c, "sign_in", paste_client_secret=KEY)
+        old = answers()["secrets"]["oidc_client_secret"]
+        save(c, "sign_in", issuer="https://other.example.com", paste_client_secret=f"{KEY}2")
+        new = answers()["secrets"]["oidc_client_secret"]
+        assert new != old and (first_run / new).read_text() == f"{KEY}2"
+        save(c, "sign_in", issuer="https://id.example.com")
+        assert answers()["secrets"] == {}
+
+
+@requires_db
+def test_another_sign_in_provider_starts_with_a_blank_form(first_run):
+    with client() as c:
+        unlock(c)
+        save(c, "sign_in", paste_client_secret=KEY)
+        same = c.get("/setup/sign_in?preset=entra").text
+        assert "example-client" in same and "saved on" in same
+        other = c.get("/setup/sign_in?preset=google").text
+        assert "example-client" not in other and "saved on" not in other
+
+
+@requires_db
+@pytest.mark.parametrize("origin, public_url, status", [
+    ("http://console.example.com", LOCAL, 403),
+    ("http://console.example.com", "http://console.example.com", 422),
+])
+def test_a_key_over_plain_http_is_refused_before_a_file_is_written(
+        first_run, monkeypatch, origin, public_url, status):
+    """A proxy that rewrites Host makes the request look local."""
+    with client("http://127.0.0.1:8080", "http://127.0.0.1:8080") as c:
+        unlock(c)
+        monkeypatch.setattr(main.settings, "public_url", public_url)
+        r = c.post("/setup/sign_in", data={**SIGN_IN, "paste_client_secret": KEY},
+                   headers={"Origin": origin})
+        assert r.status_code == status and KEY not in r.text
+        if status == 422:                        # without a key, the answers are welcome
+            assert "plain HTTP" in refused(r) and "again" not in refused(r)
+            assert c.post("/setup/sign_in", data=SIGN_IN,
+                          headers={"Origin": origin}).status_code == 303
+    assert list(first_run.iterdir()) == []
+
+
+@requires_db
+@pytest.mark.parametrize("base_url, public_url, folder, shown", [
+    (LOCAL, LOCAL, True, True), ("http://127.0.0.1:8080", LOCAL, True, True),
+    ("http://console.example.com", "http://console.example.com", True, False),
+    ("http://console.example.com", "https://console.example.com", True, True),
+    (LOCAL, LOCAL, False, False)])
+def test_when_the_page_asks_for_a_key(first_run, monkeypatch, base_url, public_url, folder, shown):
+    monkeypatch.setattr(main.settings, "public_url", public_url)
+    if not folder:
+        monkeypatch.setattr(main.settings, "secrets_dir", "")
+    with client(base_url, public_url if "console" in base_url else base_url) as c:
+        unlock(c)
+        page = c.get("/setup/sign_in?preset=entra").text
+        assert ('name="paste_client_secret"' in page) == shown
+        assert ("data-insecure-only hidden" in page) == shown       # the script decides again
+        if shown:
+            field = re.search(r'<input[^>]*name="paste_client_secret"[^>]*>', page)[0]
+            assert 'autocomplete="off"' in field and "value=" not in field
+        else:
+            assert ("SECRETS_DIR" in page) == (not folder)
+            assert ("plain HTTP" in page) == folder
+
+
+@requires_db
+@pytest.mark.parametrize("step, more, message", [
+    ("sign_in", {"paste_client_secret": "Correct"}, "at least 8 characters"),
+    ("providers", {**PROVIDERS["vertex file"][0], "paste_service_account_json": KEY},
+     "JSON object"),
+    ("providers", {**PROVIDERS["vertex file"][0], "paste_service_account_json": f'["{KEY}"]'},
+     "JSON object"),
+    ("providers", {**PROVIDERS["vertex file"][0], "paste_service_account_json": "[" * 90_000},
+     "JSON object"),
+    ("providers", {**PROVIDERS["bedrock"][0], "paste_aws_access_key_id": KEY}, "doesn't use"),
+    ("providers", {"paste_other": KEY}, "doesn't use"),
+    ("people", {"paste_client_secret": KEY}, "doesn't use"),
+])
+def test_a_key_that_can_not_work_is_refused(first_run, step, more, message):
+    form = {**STEP_FORMS[step], **more}
+    if step == "providers" and "provider" in more:
+        form = {"action": "add", "name": "main", **more}
+    with client() as c:
+        unlock(c)
+        r = c.post(f"/setup/{step}", data=form)
+        assert message in refused(r) and "Correct" not in r.text
+    assert answers() == {} and list(first_run.iterdir()) == []
+
+
+@requires_db
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to any folder")
+def test_a_key_that_can_not_be_written_saves_nothing(first_run, monkeypatch, caplog):
+    form = {"action": "add", "name": "main", **PROVIDERS["bedrock keys"][0],
+            "paste_aws_access_key_id": KEY, "paste_aws_secret_access_key": KEY}
+    with client() as c:
+        unlock(c)
+        first_run.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        r = c.post("/setup/providers", data=form)
+        first_run.chmod(stat.S_IRWXU)
+        assert r.status_code == 422 and "nothing was saved" in r.text and KEY not in r.text
+        assert "PermissionError" in caplog.text and KEY not in caplog.text
+
+        write, calls = SecretFiles.write, []
+
+        def second_fails(self, name, value):
+            calls.append(name)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            return write(self, name, value)
+        monkeypatch.setattr(SecretFiles, "write", second_fails)
+        assert c.post("/setup/providers", data=form).status_code == 422
+        assert len(calls) == 2
+    assert answers() == {} and list(first_run.iterdir()) == []
+
+
+@requires_db
+def test_without_a_folder_the_page_lists_the_variables(first_run, monkeypatch):
+    monkeypatch.setattr(main.settings, "secrets_dir", "")
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        c.post("/setup/sign_in", data=SIGN_INS["google"][0])
+        c.post("/setup/people", data=GOOGLE_PEOPLE)
+        save(c, "providers")
+        save(c, "extras")
+        assert location(c.get("/setup")) == "/setup/finish"      # nothing here can see a variable
+        page = c.get("/setup/secrets").text
+        assert "data-insecure-only hidden" not in page
+        template = re.search(r'<pre[^>]*id="key-template"[^>]*>(.*?)</pre>', page, re.S)[1]
+        names = {"OIDC_CLIENT_SECRET", "GOOGLE_SERVICE_ACCOUNT", "PROVIDER_MAIN_KEY"}
+        assert set(yaml.safe_load(html.unescape(template))["stringData"]) == names
+        document = json.dumps(build_document(answers()))
+        assert all(f"${{{name}}}" in document for name in names)
+        r = save(c, "sign_in", paste_client_secret=KEY)
+        assert r.status_code == 422 and "SECRETS_DIR" in r.text
+
+
+@requires_db
+def test_the_secrets_step_leads_to_the_field_of_a_missing_key(first_run):
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        save(c, "sign_in")
+        save(c, "providers")
+        page = c.get("/setup/secrets").text
+        for there in ("sign_in", "providers?edit=main#provider-form"):
+            assert f'href="/setup/{there}" aria-label="Paste' in page
+        # Only for a browser whose connection isn't safe, which the script finds out.
+        assert re.search(r"data-insecure-only hidden>\s*<p>Set each name.*key-template", page,
+                         re.S)
+        save(c, "sign_in", paste_client_secret=KEY)
+        save(c, "providers", paste_api_key=KEY)
+        assert "Nothing is missing" in c.get("/setup/secrets").text
+
+
+def test_every_choice_has_a_name_on_the_page():
+    assert set(setup_routes.PRESETS) == set(SIGN_IN_PRESETS)
+    assert set(setup_routes.PROVIDERS) == set(PROVIDER_FIELDS)
+    assert set(setup_routes.STEP_NAMES) == set(STEPS)
+    choices = {(p, a) for p, spec in PROVIDER_FIELDS.items() for a in spec["auth"]}
+    assert set(setup_routes.AUTH_CHOICES) == choices

@@ -62,6 +62,19 @@ def _test_admin_is_admin(monkeypatch):
 CP_TEST_LOCK = 0x63705F74657374
 
 
+def finish_setup(conn) -> None:
+    """Otherwise every page of a new database leads to the setup. The migrations come first,
+    because a new database has no tables yet."""
+    from app.control_plane.store import Store
+
+    async def migrate():
+        await (await Store.open(TEST_DB)).close()
+
+    asyncio.run(migrate())
+    conn.execute("UPDATE control_plane.setup SET answers = '{}', completed_at = now(), "
+                 "completed_by = NULL, reopened_with = NULL, proven_sign_in = NULL")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _exclusive_test_db():
     """The DB suite is SINGLE-RUNNER against cp_test. Refuse to start a second one.
@@ -86,6 +99,7 @@ def _exclusive_test_db():
                     "against one database; wait for it, or point "
                     "CONTROL_PLANE_TEST_DATABASE_URL at your own", 1)
     try:
+        finish_setup(conn)
         yield
     finally:
         conn.close()
@@ -104,16 +118,8 @@ def truncate_db():
         pytest.skip("no test database")
     import psycopg
 
-    from app.control_plane.store import Store
-
-    async def migrate():
-        await (await Store.open(TEST_DB)).close()
-
-    # First, because a new database has no tables yet, and its setup would start unfinished.
-    asyncio.run(migrate())
     with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        finish_setup(conn)
         conn.execute("TRUNCATE control_plane.config_versions, control_plane.audit_events, "
                      "control_plane.pod_status RESTART IDENTITY")
-        conn.execute("UPDATE control_plane.setup SET answers = '{}', completed_at = now(), "
-                     "completed_by = NULL, reopened_with = NULL, proven_sign_in = NULL")
     yield

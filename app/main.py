@@ -40,6 +40,8 @@ from app.config import settings
 from app.control_plane.internal_api import _db_error
 from app.control_plane.internal_api import router as internal_router
 from app.control_plane.routes import router as config_router
+from app.control_plane.setup_routes import open_setup, setup_state
+from app.control_plane.setup_routes import router as setup_router
 from app.control_plane.store import Store
 from app.gateway_client import GatewayClient, GatewayError
 
@@ -52,10 +54,12 @@ async def _open_store(app: FastAPI) -> bool:
         store = await Store.open(settings.control_plane_database_url)
         try:
             active = await store.get_active()
+            setup = await store.get_setup()
         except BaseException:
             await store.close()
             raise
         use_admin_groups_of(active and active["document"], at_start=True)
+        open_setup(app, setup)
         app.state.store = store
         app.state.store_error = None
         return True
@@ -88,6 +92,7 @@ async def lifespan(app: FastAPI):
     app.state.store = None
     app.state.store_error = None
     app.state.store_retry = None
+    app.state.setup_state = "closed"
     set_admin_groups([] if settings.control_plane_database_url else None)
     if settings.control_plane_database_url and not await _open_store(app):
         app.state.store_retry = asyncio.create_task(_retry_store(app))
@@ -122,6 +127,21 @@ app.include_router(internal_router)
 # that nothing handles, and Postgres quotes the failing row, which holds the document.
 app.add_exception_handler(psycopg.Error, _db_error)
 app.include_router(config_router)
+app.include_router(setup_router)
+
+# What works during a first run. The supervisor needs /internal, and the setup ends with a sign-in.
+FREE_PATHS = ("/signin/start", "/signin/poll", "/signout", "/healthz", "/readyz")
+FREE_FOLDERS = ("/setup/", "/static/", "/internal/")
+
+
+@app.middleware("http")
+async def setup_comes_first(request: Request, call_next):
+    path = request.scope["path"]                 # request.url also depends on the Host header
+    if (setup_state(request) == "first_run" and path not in FREE_PATHS
+            and not f"{path}/".startswith(FREE_FOLDERS)):
+        return RedirectResponse("/setup", status_code=303)
+    return await call_next(request)
+
 
 # In-memory holding area for in-flight device authorizations, keyed by device_code.
 # A single-instance admin console with a handful of concurrent admins doesn't need
@@ -226,6 +246,8 @@ async def not_authorized(request: Request):
     admin = get_signed_in_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
+    if admin.is_admin:
+        return RedirectResponse("/", status_code=303)
     return templates.TemplateResponse(request, "not_authorized.html", {
         "admin": admin, "groups_known": bool(admin_groups())})
 

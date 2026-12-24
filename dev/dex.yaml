@@ -13,7 +13,7 @@ connectors:
     name: Example
 staticClients:
   - id: example-client-id
-    secret: dev   # GATEWAY_OIDC_CLIENT_SECRET in docker-compose.yml
+    secret: dev-client-secret   # GATEWAY_OIDC_CLIENT_SECRET in docker-compose.yml
     name: gateway
     redirectURIs:
       - http://localhost:8091/oauth/callback

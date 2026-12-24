@@ -189,6 +189,9 @@ def test_nobody_gets_in_until_the_database_answers(monkeypatch):
             raise RuntimeError("connection lost")
         return {"document": document(["authors"])}
 
+    async def get_setup():
+        return {"completed_at": "2026-01-01"}
+
     async def close():
         calls["closed"] += 1
 
@@ -196,7 +199,8 @@ def test_nobody_gets_in_until_the_database_answers(monkeypatch):
         calls["open"] += 1
         if not up:
             raise RuntimeError("connection refused")
-        return types.SimpleNamespace(get_active=get_active, close=close)
+        return types.SimpleNamespace(get_active=get_active, get_setup=get_setup,
+                                     close=close)
 
     monkeypatch.setattr(main.settings, "control_plane_database_url", "postgresql://down")
     monkeypatch.setattr(main, "STORE_RETRY_SECONDS", 0.01)
@@ -214,3 +218,11 @@ def test_nobody_gets_in_until_the_database_answers(monkeypatch):
         assert calls["read"] == 2 and calls["closed"] == 1     # the first pool isn't leaked
         r = c.get("/", follow_redirects=False)
         assert r.headers["location"] == "/spend/dashboard"
+
+
+def test_an_admin_does_not_stay_on_the_not_authorized_page():
+    with TestClient(main.app) as c:
+        member_of(c, "authors")
+        auth.set_admin_groups(["authors"])
+        r = c.get("/not-authorized", follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (303, "/")

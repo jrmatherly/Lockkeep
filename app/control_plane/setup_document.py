@@ -447,17 +447,25 @@ def _secret_path(name: str, answers: dict) -> str:
     return saved.path if saved else _variable(name)
 
 
-def missing_secrets(answers: dict) -> list[str]:
-    """The secrets that the answers need and that have no saved file."""
-    names = ["oidc_client_secret"]
+def needed_secrets(answers: dict) -> dict[str, tuple[str, str | None]]:
+    """The secrets that the answers need. Each has the setting that it is for, and the name of its
+    provider, or None when it belongs to the sign-in."""
+    needed: dict[str, tuple[str, str | None]] = {"oidc_client_secret": ("client_secret", None)}
     if _get(_get(answers, "sign_in"), "preset") == "google":
-        names.append("google_service_account")
+        needed["google_service_account"] = ("service_account_json", None)
     for row in _rows(answers, "providers"):
         try:
-            names += _provider_secrets(_provider(_as_form(row))).values()
+            provider = _provider(_as_form(row))
         except StepError:                        # first_unfinished sends the person back to it
             continue
-    return [name for name in names if not _saved(name, answers)]
+        for setting, name in _provider_secrets(provider).items():
+            needed[name] = (setting, provider["name"])
+    return needed
+
+
+def missing_secrets(answers: dict) -> list[str]:
+    """The secrets that the answers need and that have no saved file."""
+    return [name for name in needed_secrets(answers) if not _saved(name, answers)]
 
 
 def first_unfinished(answers: dict, can_paste_keys: bool) -> str | None:

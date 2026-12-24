@@ -353,11 +353,15 @@ def test_store_open_is_retried_in_the_background(monkeypatch):
     async def get_active():
         return None
 
+    async def get_setup():
+        return {"completed_at": "2026-01-01"}
+
     async def flaky_open(url):
         calls["n"] += 1
         if calls["n"] < 3:
             raise RuntimeError(f"attempt {calls['n']} refused")
-        return types.SimpleNamespace(close=close, get_active=get_active, opened=True)
+        return types.SimpleNamespace(close=close, get_active=get_active, get_setup=get_setup,
+                                     opened=True)
 
     monkeypatch.setattr(m.settings, "control_plane_database_url", "postgresql://flaky")
     monkeypatch.setattr(m, "STORE_RETRY_SECONDS", 0.01)

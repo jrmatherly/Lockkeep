@@ -23,6 +23,7 @@ messages, test data and pull requests.
 | `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
 | `app/control_plane/model.py` | Import, render and check of a whole document |
 | `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
+| `app/control_plane/setup_routes.py` | The pages of the first setup. The setup code opens them, because nobody is an admin yet |
 | `app/control_plane/secret_files.py` | Pasted keys in `SECRETS_DIR`. A document holds only `${file:/secrets/…}` |
 | `app/control_plane/setup_document.py` | The answers of the first setup, and the document that they become |
 | `app/control_plane/setup_checks.py` | The checks of the first setup that need the network |
