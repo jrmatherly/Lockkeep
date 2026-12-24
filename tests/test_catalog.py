@@ -145,7 +145,15 @@ def test_catalog_view_is_one_entry_per_bare_row():
     view = c.catalog_view(c.add_model(doc(), "claude-opus-6", "Opus 6"))
     assert [e["id"] for e in view] == [
         i for i in ids(doc()) if not i.endswith("[1m]")] + ["claude-opus-6"]
-    assert view[-1] == {"id": "claude-opus-6", "label": "Opus 6"}
+    assert view[-1] == {"id": "claude-opus-6", "label": "Opus 6",
+                        "upstream_model": {"anthropic": "claude-opus-6"}}
+
+
+@pytest.mark.parametrize("stored", ["claude-opus-6", None, ["x"]])
+def test_catalog_view_shows_no_ids_for_a_malformed_map(stored):
+    d = c.add_model(doc(), "claude-opus-6", "Opus 6")
+    d["gateway"]["models"][-1]["upstream_model"] = stored
+    assert c.catalog_view(d)[-1]["upstream_model"] == {}
 
 
 def test_catalog_view_on_a_document_with_no_models_section():
@@ -191,6 +199,104 @@ def test_catalog_view_stays_renderable_on_a_malformed_document():
     the banner) rather than 500 on a document the editor cannot repair."""
     assert c.catalog_view({"gateway": {"models": ["not-a-row"]}}) == []
     assert c.catalog_view({"gateway": None}) == []
+
+
+# ---- a model on several providers -------------------------------------------------------------
+
+def two_providers() -> dict:
+    d = doc()
+    d["gateway"]["upstreams"] = [
+        {"provider": "anthropic", "name": "direct", "auth": {"api_key": "${DIRECT_KEY}"}},
+        {"provider": "bedrock", "name": "cloud", "region": "us-east-1", "auth": {}}]
+    for row in d["gateway"]["models"]:
+        row["upstream_model"] = {"direct": row["id"].removesuffix("[1m]")}
+    assert v.validate_text(render_gateway_yaml(d)) == []
+    return d
+
+
+def ids_by_row(d: dict) -> dict:
+    return {m["id"]: m["upstream_model"] for m in d["gateway"]["models"]}
+
+
+@pytest.mark.parametrize("upstreams,names", [
+    ([{"provider": "anthropic", "name": "my cloud: eu.1"}, {"provider": "bedrock"}],
+     ["my cloud: eu.1", "bedrock"]),
+    (None, []), ([], []), (["x"], []), ({"provider": "anthropic"}, []), ([{}], []),
+    ([{"provider": "anthropic"}, "x"], []), ([{"provider": "anthropic", "name": 5}], []),
+])
+def test_upstream_names(upstreams, names):
+    assert c.upstream_names({"gateway": {"upstreams": upstreams}}) == names
+
+
+@pytest.mark.parametrize("document", [{}, {"gateway": None}, {"gateway": "text"}, {"gateway": {}}])
+def test_upstream_names_without_a_usable_section(document):
+    assert c.upstream_names(document) == []
+
+
+def test_add_writes_the_ids_it_is_given():
+    given = {"direct": "claude-opus-6", "cloud": "my-deployment"}
+    d = c.add_model(two_providers(), "claude-opus-6", "Opus 6", given)
+    assert d["gateway"]["models"][-1]["upstream_model"] == given
+    assert v.validate_text(render_gateway_yaml(d)) == []
+
+
+@pytest.mark.parametrize("blank", [None, {}, {"direct": "", "cloud": "  "}])
+def test_add_without_ids_uses_the_models_own_on_the_first_provider(blank):
+    d = c.add_model(two_providers(), "claude-opus-6", "Opus 6", blank)
+    assert d["gateway"]["models"][-1]["upstream_model"] == {"direct": "claude-opus-6"}
+
+
+def test_map_replaces_the_whole_map_of_a_row_and_its_twin():
+    d = two_providers()
+    before = copy.deepcopy(d)
+    new = c.map_model(d, "claude-opus-5", {"direct": " ", "cloud": " anthropic.claude-x-v1:0 "})
+    assert d == before
+    want = ids_by_row(before)
+    want["claude-opus-5"] = want["claude-opus-5[1m]"] = {"cloud": "anthropic.claude-x-v1:0"}
+    assert ids_by_row(new) == want
+    assert v.validate_text(render_gateway_yaml(new)) == []
+
+
+@pytest.mark.parametrize("provider_id", [
+    "arn:aws:bedrock:us-east-1:111111111111:provisioned-model/abc", "anthropic.claude-x-v1:0",
+    "My Deployment"])
+def test_a_providers_id_is_any_text(provider_id):
+    for d in (c.map_model(two_providers(), "claude-haiku-4-5", {"cloud": provider_id}),
+              c.add_model(two_providers(), "claude-opus-6", "Opus 6", {"cloud": provider_id})):
+        assert {"cloud": provider_id} in ids_by_row(d).values()
+        assert v.validate_text(render_gateway_yaml(d)) == []
+
+
+@pytest.mark.parametrize("ids_given,reason", [
+    ({"elsewhere": "secret-looking"}, "not the name of a provider"),
+    ({"elsewhere": ""}, "not the name of a provider"),
+    ({"direct": "secret-looking[1m]"}, "without [1m]"),
+    ({"direct": "secret-looking[1m]-x"}, "without [1m]"),
+])
+def test_add_and_map_refuse_a_bad_map_without_quoting_it(ids_given, reason):
+    for call in (lambda: c.map_model(two_providers(), "claude-opus-5", ids_given),
+                 lambda: c.add_model(two_providers(), "claude-opus-6", "Opus 6", ids_given)):
+        with pytest.raises(ConfigError) as e:
+            call()
+        assert "upstream_model" in str(e.value) and reason in str(e.value)
+        assert "secret-looking" not in str(e.value) and "elsewhere" not in str(e.value)
+
+
+@pytest.mark.parametrize("blank", [{}, {"direct": "", "cloud": " "}])
+def test_map_refuses_every_field_blank(blank):
+    with pytest.raises(ConfigError, match="at least one provider must serve the model"):
+        c.map_model(two_providers(), "claude-opus-5", blank)
+
+
+def test_map_refuses_an_unknown_model():
+    with pytest.raises(ConfigError, match="not in the catalog"):
+        c.map_model(two_providers(), "claude-nope-9", {"direct": "x"})
+
+
+def test_catalog_problem_names_the_section_that_cannot_be_edited():
+    assert c.catalog_problem(two_providers()) == ""
+    assert "gateway.models" in c.catalog_problem({"gateway": {"models": ["x"]}})
+    assert "gateway.upstreams" in c.catalog_problem({"gateway": {"upstreams": "x"}})
 
 
 def test_add_and_relabel_preserve_a_policy_and_mcp_section():

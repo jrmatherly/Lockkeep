@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     # use it. List every value of the gateway's admin.admin_groups, comma-separated, exactly
     # as your identity provider writes it in the claim: a name for most, an object ID (GUID)
     # for Entra. Not validated here: a typo fails closed at sign-in.
+    # The gateway writes `groups` in its own token, whichever claim the identity provider used,
+    # so nothing here follows oidc.groups_claim. A token without `groups` matches no group.
     # NOTE: with Entra's "groups assigned to the application" setting the claim carries DIRECT
     # memberships only. No default on purpose.
     admin_group: str

@@ -48,6 +48,7 @@ from app.control_plane.model import (
     document_fleet,
     document_has_policy,
     document_mcp,
+    document_site,
     count_warnings,
     document_warnings,
     check_rendered,
@@ -60,16 +61,20 @@ from app.control_plane.model import (
 )
 from app.control_plane.catalog import (
     add_model,
+    catalog_problem,
     catalog_view,
+    map_model,
     promote_model,
     relabel_model,
     remove_model,
+    upstream_names,
 )
 from app.control_plane.mcp import effective_grant, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments
 from app.control_plane.policy.sections import (
     SECTIONS, apply_section, check_complete, section_form)
+from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yaml, validate_site
 from app.control_plane.starter import starter_sections
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
@@ -168,8 +173,7 @@ async def config_import(request: Request, text: str = Form(..., alias="yaml"),
         # The pasted YAML holds only the gateway section. The others come from the version that
         # the editor pages show, or an import would drop them without a word.
         base, active = await _page_base(store, None)
-        kept = {k: base["document"][k] for k in ("policy", "mcp", "fleet")
-                if k in base["document"]} if base else {}
+        kept = {k: v for k, v in base["document"].items() if k != "gateway"} if base else {}
         replaced = []
         if "policy" in kept and "managed" in doc["gateway"]:
             if active:
@@ -317,14 +321,7 @@ async def policy_save(request: Request, section: str, version: int | None = None
     title = SECTIONS[section].title if section in SECTIONS else "Policy"
     try:
         policy = apply_section(base["document"]["policy"], section, form)
-        doc = {"gateway": base["document"]["gateway"], "policy": policy}
-        mcp = document_mcp(base["document"])
-        if mcp is not None:
-            doc["mcp"] = mcp
-        # Every section rides along, or this save would drop it.
-        fleet = document_fleet(base["document"])
-        if fleet is not None:
-            doc["fleet"] = fleet
+        doc = {**base["document"], "policy": policy}
         validate_document(doc)
         rendered = render_checked(doc)
     except (PolicyError, ConfigError) as e:
@@ -409,7 +406,9 @@ async def config_version(request: Request, version_id: int):
         fragment_diff, managed_diff = f"(policy diff unavailable: {type(e).__name__})", None
     return _page(request, "config_version.html", admin, v=v, active=active, diff=diff,
                  warnings=document_warnings(v["document"], v["rendered"]),
-                 fragment_diff=fragment_diff, managed_diff=managed_diff)
+                 fragment_diff=fragment_diff, managed_diff=managed_diff,
+                 site_differs=active is not None
+                 and active["document"].get("site") != v["document"].get("site"))
 
 
 @router.post("/config/versions/{version_id}/publish")
@@ -501,6 +500,27 @@ async def config_export(request: Request, version_id: int):
         tar_bytes(tree), media_type="application/x-tar",
         headers={"Content-Disposition": f'attachment; filename="client-policies-v{v["id"]}.tar"'},
     )
+
+
+@router.get("/config/versions/{version_id}/site.yaml")
+async def config_site_yaml(request: Request, version_id: int):
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+    store = _store(request)
+    if store is None:
+        return _redirect(error=NOT_CONFIGURED)
+    v = await store.get_version(version_id)
+    if v is None:
+        return _redirect(error=f"Version {version_id} does not exist")
+    if "site" not in v["document"]:
+        return _redirect(error=f"Version {version_id} has no site section")
+    try:
+        validate_site(v["document"]["site"])
+    except ConfigError as e:
+        return _redirect(error=f"Version {version_id}: {e}")
+    return Response(site_yaml(v["document"]), media_type="application/yaml",
+                    headers={"Content-Disposition": 'attachment; filename="site.yaml"'})
 
 
 def _granted_to(mcp) -> dict[str, list[str]]:
@@ -616,11 +636,23 @@ async def models_catalog_page(request: Request, version: int | None = None,
         error = _db_banner(e)
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
+    if base and not error and (problem := catalog_problem(base["document"])):
+        error = f"Model catalog: {problem}"
     return _page(
         request, "config_models.html", admin, nav="models_catalog", base=base, active=active,
         rows=catalog_view(base["document"]) if base else [],
+        upstreams=upstream_names(base["document"]) if base else [],
         error=error or None, success=success or None,
     )
+
+
+def _provider_ids(form) -> dict[str, str]:
+    """Two parallel lists, because a provider's name can hold any character."""
+    check_complete(form, ("upstream", "upstream_id"))
+    names, ids = form.getlist("upstream"), form.getlist("upstream_id")
+    if len(names) != len(ids) or not all(isinstance(x, str) for x in names + ids):
+        raise ConfigError("the form must have one upstream_id for each upstream")
+    return dict(zip(names, ids))
 
 
 async def _catalog_save(request: Request, action: str, version: int | None):
@@ -648,8 +680,13 @@ async def _catalog_save(request: Request, action: str, version: int | None):
     # that actually landed, not the raw form value.
     model_id = model_id.strip()
     try:
+        # Without a usable provider the page has no provider fields, so say that and not "reload".
+        if action in ("add", "map") and (problem := catalog_problem(base["document"])):
+            raise ConfigError(problem)
         if action == "add":
-            doc = add_model(base["document"], model_id, label)
+            doc = add_model(base["document"], model_id, label, _provider_ids(form))
+        elif action == "map":
+            doc = map_model(base["document"], model_id, _provider_ids(form))
         elif action == "relabel":
             doc = relabel_model(base["document"], model_id, label)
         elif action == "promote":
@@ -658,7 +695,7 @@ async def _catalog_save(request: Request, action: str, version: int | None):
             doc = remove_model(base["document"], model_id)
         validate_document(doc)
         rendered = render_checked(doc)
-    except ConfigError as e:
+    except (ConfigError, PolicyError) as e:
         return _redirect_to("/config/models", error=f"Model catalog: {e}",
                             version=base["id"])
     new = await store.create_version(doc, rendered, sha256_of(rendered), _actor(admin),
@@ -679,6 +716,11 @@ async def models_add(request: Request, version: int | None = None):
 @router.post("/config/models/relabel")
 async def models_relabel(request: Request, version: int | None = None):
     return await _catalog_save(request, "relabel", version)
+
+
+@router.post("/config/models/map")
+async def models_map(request: Request, version: int | None = None):
+    return await _catalog_save(request, "map", version)
 
 
 @router.post("/config/models/promote")
@@ -758,10 +800,9 @@ async def served_page(request: Request):
                  notes=notes or None, cli_legend=cli_legend, desktop_legend=desktop_legend)
 
 
-# ---- /config/fleet: what the Office service serves, and the Desktop policy -------------
-
-async def _fleet_base(request: Request, version: int | None):
-    """(admin, store, base) or a redirect -- the preamble every fleet route shares."""
+async def _section_save(request: Request, version: int | None, path: str, title: str,
+                        action: str, op, note: str, detail: dict):
+    """One draft per edit, chained with ?version= exactly as the other typed editors are."""
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -771,11 +812,22 @@ async def _fleet_base(request: Request, version: int | None):
     try:
         base = await _base_version(store, version)
     except (psycopg.Error, PoolTimeout) as e:
-        return _redirect_to("/config/fleet", error=_db_banner(e))
+        return _redirect_to(path, error=_db_banner(e))
     if base is None:
-        return _redirect_to("/config/fleet", error="No base version to edit")
-    return admin, store, base
+        return _redirect_to(path, error="No base version to edit")
+    try:
+        doc = op(base["document"])
+        validate_document(doc)
+        rendered = render_checked(doc)
+    except (ConfigError, PolicyError) as e:
+        return _redirect_to(path, error=f"{title}: {e}", version=base["id"])
+    new = await store.create_version(doc, rendered, sha256_of(rendered), _actor(admin), note)
+    await store.audit(_actor(admin), action, new["id"], {"base_version": base["id"], **detail})
+    return _redirect_to(path, success=f"Version {new['id']} saved as a draft ({note})",
+                        version=new["id"])
 
+
+# ---- /config/fleet: what the Office service serves, and the Desktop policy -------------
 
 @router.get("/config/fleet", response_class=HTMLResponse)
 async def fleet_page(request: Request, version: int | None = None, error: str = "",
@@ -825,24 +877,8 @@ async def fleet_page(request: Request, version: int | None = None, error: str = 
 
 async def _fleet_save(request: Request, version: int | None, section: str, op, note: str,
                       detail: dict):
-    """One draft per edit, chained with ?version= exactly as the other typed editors are."""
-    got = await _fleet_base(request, version)
-    if isinstance(got, RedirectResponse):
-        return got
-    admin, store, base = got
-    try:
-        doc = op(base["document"])
-        validate_document(doc)
-        rendered = render_checked(doc)
-    except (ConfigError, PolicyError) as e:
-        return _redirect_to("/config/fleet", error=f"Fleet lane: {e}", version=base["id"])
-    new = await store.create_version(doc, rendered, sha256_of(rendered), _actor(admin),
-                                     f"fleet: {note}")
-    await store.audit(_actor(admin), "fleet_edit", new["id"],
-                      {"section": section, "base_version": base["id"], **detail})
-    return _redirect_to("/config/fleet",
-                        success=f"Version {new['id']} saved as a draft (fleet: {note})",
-                        version=new["id"])
+    return await _section_save(request, version, "/config/fleet", "Fleet lane", "fleet_edit",
+                               op, f"fleet: {note}", {"section": section, **detail})
 
 
 @router.post("/config/fleet/import")
@@ -950,3 +986,46 @@ async def fleet_models(request: Request, version: int | None = None,
     # A non-list never reaches the audit: set_models -> validate_fleet refuses it first.
     return await _fleet_save(request, version, "models", lambda d: set_models(d, rows),
                              "models", {"count": len(rows) if isinstance(rows, list) else 0})
+
+
+# ---- /config/site: the organization's own details ------------------------------------------
+
+@router.get("/config/site", response_class=HTMLResponse)
+async def site_page(request: Request, version: int | None = None,
+                    error: str = "", success: str = ""):
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+    store = _store(request)
+    if store is None:
+        return _redirect(error=NOT_CONFIGURED)      # /config explains; self-redirect loops
+    base, active = None, None
+    try:
+        base, active = await _page_base(store, version)
+    except (psycopg.Error, PoolTimeout) as e:
+        error = _db_banner(e)
+    if version is not None and base is None and not error:
+        error = f"Version {version} does not exist"
+    site = document_site(base["document"]) if base else None
+    if base and "site" in base["document"] and not error:
+        try:
+            validate_site(base["document"]["site"])
+        except ConfigError as e:
+            error = f"Site: {e}"
+    organization = (site or {}).get("organization")
+    return _page(
+        request, "config_site.html", admin, nav="site", base=base, active=active, site=site,
+        organization=organization if isinstance(organization, dict) else {},
+        error=error or None, success=success or None,
+    )
+
+
+@router.post("/config/site/organization")
+async def site_organization(request: Request, version: int | None = None):
+    form = await request.form()
+
+    def op(doc):
+        check_complete(form, ORGANIZATION_KEYS)
+        return set_organization(doc, {k: str(form[k]) for k in ORGANIZATION_KEYS})
+    return await _section_save(request, version, "/config/site", "Site", "site_edit", op,
+                               "site: organization", {"section": "organization"})

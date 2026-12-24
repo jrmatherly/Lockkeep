@@ -1,5 +1,5 @@
 """A message may land in a redirect URL, and a key or a value may be a pasted secret. So no
-message or warning of the policy, mcp and fleet checks shows text from the document."""
+message or warning of the policy, mcp, fleet and site checks shows text from the document."""
 
 import copy
 import json
@@ -15,6 +15,7 @@ from app.control_plane.policy.fragments import PolicyError, import_fragments
 from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.policy.sections import apply_section
 from app.control_plane.policy.validate import policy_warnings, validate_policy
+from app.control_plane.site import validate_site
 from tests.test_fleet import doc_with_fleet, fleet_fixture, price_row
 from tests.test_mcp import ALLOWED, GOOD_CONNECTOR, MCP
 from tests.test_policy_fragments import read_tree
@@ -63,6 +64,9 @@ SECTIONS = {
     "mcp, any group": (lambda: copy.deepcopy(MCP), lambda d: validate_mcp(d, None)),
     "fleet": (_fleet, validate_fleet),
     "fleet with broker sign-in": (_entra_fleet, validate_fleet),
+    "site": (lambda: {"organization": {
+        "display_name": "Example", "short_name": "Example", "dns_prefix": "com.example",
+        "support_contact": "help@example.com"}}, validate_site),
     "policy warnings": (_loose_policy, lambda d: policy_warnings(d, {})),
     "policy warnings by fleet": (lambda: fleet_policy_fixture(),
                                  lambda d: policy_warnings(_loose_policy(), d)),

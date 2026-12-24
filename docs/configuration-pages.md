@@ -14,6 +14,7 @@ of the document they edit, and so in who gets the change.
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
 | The gateway itself | `gateway.yaml` | Gateway config, Model catalog |
+| Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
 point at it. It isn't published yet.
@@ -26,19 +27,43 @@ point at it. It isn't published yet.
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
 | `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
+| `site` | The organization's own details | Site |
 
 The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
 one policy for each MCP grant, then one for everyone. A document without a `policy` section keeps the
 `managed` block that you imported.
 
+## Site
+
+This page holds the organization's details that no other section has a place for. The gateway never gets them,
+and no client reads them yet.
+
+| Field | Rule |
+|---|---|
+| Display name | Required. One line of printable characters, at most 64 |
+| Short name | Required. Letters, digits and hyphens, at most 32, and not a hyphen first |
+| DNS prefix | Required. Your domain in reverse, such as `com.example`. Lowercase, at most 100 characters |
+| Support contact | Optional. One line of printable characters, at most 200 |
+
+**Choose the short name and the DNS prefix once.** Device packages will use them to recognize an earlier
+install.
+
+**Download site.yaml** gives a file with these details, the gateway's address (`listen.public_url`) and the
+deployment ID. The deployment ID is `deploymentOrganizationUuid` on Fleet lane. The file leaves out an address
+or an ID that the version doesn't have.
+
+A version's page says when its site details differ from the active version's.
+
 ## Gateway config
 
 This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
 settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
+For the `oidc` settings of each identity provider, see
+[Set up your identity provider](console.md#set-up-your-identity-provider).
 
-An import replaces the whole `gateway` section. The new draft keeps the `policy`, `mcp` and `fleet` sections
-of the active version, or of the newest version when none is active. The message after the import names that
-version.
+An import replaces the whole `gateway` section. The new draft keeps every other section of
+the active version, or of the newest version when none is active. The message after the import names that
+version and the sections.
 
 If that version has a `policy` section, paste the YAML without its `managed` block:
 
@@ -57,12 +82,62 @@ literal secret, and a reference in text that reaches users or devices.
 One row is one model. The first row is Claude Desktop's default. **Make default** moves a row to the top, but
 a model that a user already picked stays picked, unless `alwaysStartWithDefaultModel` is on.
 
+Each row has a field for each provider (an entry under `upstreams`), and **Save IDs** stores the fields of
+that row together. Use a field when a provider has its own ID for the model, as Bedrock, Foundry and Vertex
+often do. An ID can be any text without `[1m]`, and at least one field must have an ID. If all provider
+fields are blank when you add a model, the first provider serves it under the model's own ID.
+
+The gateway tries the providers in their order in `gateway.yaml` and moves on when one fails:
+
+- It tries a Claude model that it knows on every provider that has a usual ID for it. A blank field means
+  that usual ID, not "don't use this provider". Only a provider's own `models` or `groups` list rules the
+  provider out.
+- A model ID that it doesn't know goes only to the providers that have an ID.
+
+To limit a provider to some models, import a `models` list for that provider on Gateway config.
+
 A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
 an edit changes them together with their model.
 
 If you remove `claude-sonnet-5` while `auto_include_builtin_models` is `false`, the version gets a warning.
 Claude Desktop's Auto mode uses that model for its safety check until 2027-02-16. Otherwise the gateway
 serves its built-in models too.
+
+### An example with two providers
+
+This part of a `gateway.yaml` has two providers and two models:
+
+```yaml
+upstreams:
+  - name: direct
+    provider: anthropic
+    auth:
+      api_key: ${ANTHROPIC_API_KEY}
+  - name: cloud
+    provider: bedrock
+    region: us-east-1
+    auth: {}
+models:
+  - id: claude-sonnet-5
+    label: Sonnet 5
+    upstream_model:
+      direct: claude-sonnet-5
+  - id: reserved-sonnet
+    label: Sonnet 5 (reserved)
+    upstream_model:
+      cloud: arn:aws:bedrock:us-east-1:111111111111:provisioned-model/abcdef
+```
+
+- Each key under `upstream_model` is the `name` of a provider. Without a `name`, a provider is named after
+  its `provider`. Two providers of the same kind need different names.
+- `claude-sonnet-5` is a Claude model that the gateway knows. A request for it goes to `direct` first and
+  then to `cloud`. The row has no ID for `cloud`, so `cloud` gets Bedrock's usual ID for the model.
+- `reserved-sonnet` is an ID that the gateway doesn't know. A request for it goes only to `cloud`, under the
+  ID in the row. `direct` never gets it.
+
+The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or `404` answer, or a timeout.
+It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
+exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
 
 Claude Code's default models are a separate setting, under **Model pins** on Managed policy.
 
@@ -146,4 +221,4 @@ the version.
 - **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
   on the newest draft when nothing is published. After a save it stays on the new draft.
 - **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A
-  change to `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.
+  change to `site`, `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.

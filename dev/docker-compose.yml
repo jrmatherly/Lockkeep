@@ -1,7 +1,8 @@
 # Local stack: Postgres (shared by the console's control_plane schema, the gateway
-# binary's own tables, and the pytest suite's cp_test database), the console, and
-# the gateway image under its supervisor. Ports: console 8090 (8080 is
-# often taken on the host), gateway 8091, Postgres 5434. See dev/README.md.
+# binary's own tables, and the pytest suite's cp_test database), the console, the
+# gateway image under its supervisor, and Dex to sign in with. Ports: console 8090 (8080 is
+# often taken on the host), gateway 8091, Dex 5556, Postgres 5434. See dev/README.md.
+# The ports answer on this machine only, because Dex signs anybody in as an admin.
 #   docker compose -f dev/docker-compose.yml up --build -d
 #   export CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test
 services:
@@ -11,7 +12,7 @@ services:
       POSTGRES_PASSWORD: dev
       POSTGRES_DB: claude_gateway
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - ./initdb:/docker-entrypoint-initdb.d:ro
     tmpfs:
@@ -25,14 +26,14 @@ services:
     build: ..
     environment:
       SESSION_SECRET_KEY: dev-session-secret-dev-session-secret
-      ADMIN_GROUP: 00000000-0000-4000-8000-000000000005
+      ADMIN_GROUP: ${ADMIN_GROUP:-authors}
       GATEWAY_BASE_URL: http://gateway:8080
       PUBLIC_URL: http://localhost:8090
       CONTROL_PLANE_DATABASE_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
       CONTROL_PLANE_EXPORT_TOKEN: dev-export-token-dev-export-token-00000
     ports:
-      - "8090:8080"
+      - "127.0.0.1:8090:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,10 +41,13 @@ services:
   gateway:
     build: ../gateway
     read_only: true
+    network_mode: "service:dex"
     environment:
       CONTROL_PLANE_URL: http://console:8080
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
       POD_NAME: gateway-local
+      # For this stack only: the gateway refuses a sign-in provider on localhost without it.
+      CLAUDE_GATEWAY_ALLOW_LOOPBACK: "1"
       FALLBACK_CONFIG_PATH: /etc/claude/gateway.yaml
       LAST_GOOD_PATH: /tmp/last-good.yaml
       BOOT_RETRY_MAX_SECONDS: "10"
@@ -52,22 +56,42 @@ services:
       # (grep -o '\${[A-Z_]*}' over both, sorted -u). Dev values only.
       GATEWAY_POSTGRES_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
       GATEWAY_JWT_SECRET: dev-jwt-secret-at-least-32-bytes-long-000
-      GATEWAY_OIDC_CLIENT_SECRET: dev
+      GATEWAY_OIDC_CLIENT_SECRET: dev   # Dex's, in dev/dex.yaml
       GATEWAY_UPSTREAM_KEY: ${GATEWAY_UPSTREAM_KEY:-dev}
-      UPSTREAM_API_KEY: dev
+      UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-dev}
       GATEWAY_ADMIN_WRITE_KEY: dev-admin-write-key-32-bytes-minimum-000
-      OIDC_CLIENT_SECRET: dev
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-dev}
     volumes:
       - ./gateway.dev.yaml:/etc/claude/gateway.yaml:ro
       # a named volume, not tmpfs: docker restart empties a tmpfs, a k8s emptyDir survives a
       # container restart -- the volume is the closer analogue (still the only writable path
       # under read_only)
       - gateway-tmp:/tmp
-    ports:
-      - "8091:8080"
     depends_on:
       console:
         condition: service_started
+      dex:
+        condition: service_healthy
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: [dex, serve, /dex.yaml]
+    # The browser and the gateway must reach the issuer under the same address, so the gateway shares
+    # Dex's network and Dex is localhost:5556 for both. The gateway reads the issuer when it starts and
+    # may not try again, so Dex starts first. The network and the ports belong to Dex for that reason.
+    # A restart of Dex alone makes new signing keys and cuts the gateway off. Restart the gateway too.
+    networks:
+      default:
+        aliases: [gateway]
+    ports:
+      - "127.0.0.1:8091:8080"   # the gateway
+      - "127.0.0.1:5556:5556"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5556/dex/.well-known/openid-configuration"]
+      interval: 1s
+      retries: 20
+    volumes:
+      - ./dex.yaml:/dex.yaml:ro
 
 volumes:
   gateway-tmp: {}

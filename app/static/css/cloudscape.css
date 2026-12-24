@@ -695,6 +695,20 @@ details.raw-json pre {
   align-items: center;
   gap: var(--space-s);
 }
+/* The model catalog's rows hold forms. Nothing may shrink or wrap, so the table scrolls. */
+.catalog-table td {
+  white-space: nowrap;
+}
+.catalog-table input[type="text"] {
+  min-width: 200px;
+}
+.provider-ids {
+  align-items: flex-end;
+}
+.provider-ids .form-field {
+  flex: 1;
+  margin-bottom: 0;
+}
 .empty-state {
   text-align: center;
   padding: var(--space-xl);

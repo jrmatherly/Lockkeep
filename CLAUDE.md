@@ -22,7 +22,7 @@ messages, test data and pull requests.
 | `app/main.py`, `app/gateway_client.py` | Sign-in, the spend pages, and the calls to the gateway |
 | `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
 | `app/control_plane/model.py` | Import, render and check of a whole document |
-| `app/control_plane/{catalog,mcp,fleet}.py`, `policy/` | One section of the document each |
+| `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
 

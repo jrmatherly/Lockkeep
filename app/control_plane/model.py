@@ -1,7 +1,7 @@
 """The config document: the parsed gateway.yaml under a "gateway" key plus an
-optional "policy" sibling (the client-policies fragments)
-from which `managed:` is DERIVED at render time. Checked for shape and for
-literal secrets. The gateway section stays content-faithful to the imported
+optional "policy" sibling (the client-policies fragments), "mcp", "fleet" and
+"site". `managed:` is DERIVED from the first three at render time. Checked for
+shape and for literal secrets. The gateway section stays content-faithful to the imported
 source (same parsed content and key order; the re-rendered bytes
 differ). Plain dicts throughout -- the store keeps order-preserving JSON, Jinja
 reads keys, and the binary is the only schema authority (the canary).
@@ -71,10 +71,16 @@ def document_fleet(document: dict) -> dict | None:
     return fleet if isinstance(fleet, dict) else None
 
 
+def document_site(document: dict) -> dict | None:
+    """The optional `site` section."""
+    site = document.get("site")
+    return site if isinstance(site, dict) else None
+
+
 def validate_document(document: dict) -> None:
     """The whole document: gateway shape + secret guard as before; when a policy section
     exists, exactly one source for `managed` and a valid policy; and when an `mcp` section
-    exists, a valid catalog + grants.
+    exists, a valid catalog + grants. `fleet` and `site` are checked when they exist.
 
     The mcp check is deliberately NOT behind the policy early-return: a document carrying
     `mcp` without `policy` is refusable, not ignorable."""
@@ -126,17 +132,17 @@ def validate_document(document: dict) -> None:
             raise ConfigError("fleet.policy.autoModeClassifierModel is not in the model catalog, "
                               "so Desktop would count it as unset")
 
+    if "site" in document:
+        from app.control_plane.site import validate_site
+        validate_site(document["site"])
+
 
 def attach_policy(document: dict, policy: dict, mcp: dict | None = None,
                   fleet: dict | None = None) -> dict:
-    """`policy`, `mcp` and `fleet` are the sections to CARRY FORWARD, and all must come from
-    the version that holds them -- normally the ACTIVE one -- never from `document`.
-
-    Never read mcp off `document`: it is freshly imported, `import_gateway_yaml` returns
-    `{"gateway": ...}` with no mcp key, and a re-import would drop every MCP grant while
-    reporting success."""
+    """A copy of `document` with this policy instead of `gateway.managed`. `mcp` and `fleet`
+    replace those sections when they are given. Every other section stays."""
     gateway = {k: v for k, v in document["gateway"].items() if k != "managed"}
-    new = {"gateway": gateway, "policy": policy}
+    new = {**document, "gateway": gateway, "policy": policy}
     if mcp is not None:
         new["mcp"] = mcp
     if fleet is not None:

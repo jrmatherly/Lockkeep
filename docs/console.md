@@ -20,6 +20,58 @@ database. Anybody in that group can change what every device gets.
 Many providers list only direct membership in the token. If a member of a nested group lands on **Not
 authorized**, add that person to the group directly, or have the provider send nested groups too.
 
+## Where the groups come from
+
+The gateway reads your groups from the identity provider when you sign in. It writes them under `groups` in
+its own token, whichever claim the provider used. The console reads only the gateway's token.
+
+So you say where the provider keeps the groups in one place, the `oidc` section of `gateway.yaml`. The
+settings are `groups_claim`, `groups_jsonpath`, `google_groups` and `userinfo_fallback`. The console has no
+setting to match.
+
+If the provider sends no groups, the gateway's token has none, and nobody is an admin. The console then shows
+**Not authorized** to everyone.
+
+## Set up your identity provider
+
+Register a confidential OpenID Connect web application with your provider. Give it one redirect address, the
+gateway's address followed by `/oauth/callback`. Then put the `issuer`, the `client_id` and a `${NAME}`
+reference for the `client_secret` in the `oidc` section of `gateway.yaml`.
+
+Nobody can sign in before the first start, so mount that file and name it in
+[`FALLBACK_CONFIG_PATH`](../gateway/README.md#environment). Later, import a changed file on **Gateway
+config**.
+
+The table lists what else `oidc` needs for each provider. "The default" means that you leave `scopes` out.
+The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
+
+| Provider | `scopes` | Groups | Also needed | Checked |
+|---|---|---|---|---|
+| Microsoft Entra ID | The default | Add a groups claim to the app registration. It holds object IDs. For names, define App Roles and set `groups_claim: roles` | `issuer` is `https://login.microsoftonline.com/<tenant-id>/v2.0` | Documentation |
+| Okta, org authorization server | `[openid, profile, email, offline_access, groups]` | Allow your groups in the app's groups claim filter | `userinfo_fallback: true` and `scope_on_refresh: true`. Okta returns an ID token on a refresh only if asked again | Documentation |
+| Okta, custom authorization server | The default | Have the server return `email` and `groups` in the ID token | `scope_on_refresh: true`, for the same reason | Documentation |
+| Google Workspace | `[openid, profile, email]` | Set `google_groups`, with `service_account_json_path` and `admin_email`. A group is then its email address | `issuer` is `https://accounts.google.com`. Set `extra_auth_params: { access_type: offline, prompt: consent }`, because Google ignores `offline_access` | Documentation |
+| Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Set `userinfo_fallback: true` if the client uses lightweight access tokens | Documentation |
+| Dex | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Dex lists the groups under `groups` | Nothing | Tested |
+| Pocket ID | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Pocket ID lists the group names under `groups` | `issuer` is Pocket ID's `APP_URL`. A person can untick `groups` during sign-in, and is then no admin | Documentation |
+
+**Tested** means that a sign-in through the console passed with this provider. Dex is the provider of the
+[local stack](../dev/README.md), and `dev/check_signin.py` signs in with it. **Documentation** means that the
+row repeats what these pages say, and isn't tested with this console:
+
+- Anthropic's [Identity provider setup](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup)
+  and its [list of `oidc` settings](https://code.claude.com/docs/en/claude-apps-gateway-config#oidc), for
+  every row.
+- Keycloak's [Role mappings in the token](https://www.keycloak.org/docs/latest/server_admin/#_oidc_token_role_mappings)
+  and its [OpenID Connect endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
+- Dex's [Custom scopes, claims and clients](https://dexidp.io/docs/configuration/custom-scopes-claims-clients/).
+- Pocket ID's [Scopes and claims](https://pocket-id.org/docs/guides/scopes-and-claims) and
+  [OIDC endpoints](https://pocket-id.org/docs/reference/oidc).
+
+Any other provider works if it serves `/.well-known/openid-configuration`, supports the authorization-code
+flow, and returns `email` and your groups in the ID token. If it returns them only from its userinfo
+endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
+
 ## Sign in
 
 1. Open the console and select **Sign in through the gateway**.

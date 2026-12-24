@@ -28,6 +28,12 @@ www.w3.org
 accounts.google.com
 # Microsoft: the Entra sign-in host, the same for every tenant
 login.microsoftonline.com
+# Keycloak: the project's documentation
+www.keycloak.org
+# Dex: the project's documentation
+dexidp.io
+# Pocket ID: the project's documentation
+pocket-id.org
 
 # Public MCP servers, one shared host per vendor
 # Notion
