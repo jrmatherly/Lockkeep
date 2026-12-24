@@ -1,7 +1,7 @@
 """The config document: the parsed gateway.yaml under a "gateway" key plus an
-optional "policy" sibling (the client-policies fragments)
-from which `managed:` is DERIVED at render time. Checked for shape and for
-literal secrets. The gateway section stays content-faithful to the imported
+optional "policy" sibling (the client-policies fragments), "mcp", "fleet" and
+"site". `managed:` is DERIVED from the first three at render time. Checked for
+shape and for literal secrets. The gateway section stays content-faithful to the imported
 source (same parsed content and key order; the re-rendered bytes
 differ). Plain dicts throughout -- the store keeps order-preserving JSON, Jinja
 reads keys, and the binary is the only schema authority (the canary).
@@ -80,7 +80,7 @@ def document_site(document: dict) -> dict | None:
 def validate_document(document: dict) -> None:
     """The whole document: gateway shape + secret guard as before; when a policy section
     exists, exactly one source for `managed` and a valid policy; and when an `mcp` section
-    exists, a valid catalog + grants.
+    exists, a valid catalog + grants. `fleet` and `site` are checked when they exist.
 
     The mcp check is deliberately NOT behind the policy early-return: a document carrying
     `mcp` without `policy` is refusable, not ignorable."""
@@ -139,9 +139,8 @@ def validate_document(document: dict) -> None:
 
 def attach_policy(document: dict, policy: dict, mcp: dict | None = None,
                   fleet: dict | None = None) -> dict:
-    """A copy of `document` with this policy, and with `mcp` and `fleet` when they are given. Every
-    other section stays. A freshly imported `document` has only `gateway`, so a caller passes the
-    sections to keep."""
+    """A copy of `document` with this policy instead of `gateway.managed`. `mcp` and `fleet`
+    replace those sections when they are given. Every other section stays."""
     gateway = {k: v for k, v in document["gateway"].items() if k != "managed"}
     new = {**document, "gateway": gateway, "policy": policy}
     if mcp is not None:

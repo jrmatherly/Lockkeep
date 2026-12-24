@@ -513,8 +513,12 @@ async def config_site_yaml(request: Request, version_id: int):
     v = await store.get_version(version_id)
     if v is None:
         return _redirect(error=f"Version {version_id} does not exist")
-    if document_site(v["document"]) is None:
+    if "site" not in v["document"]:
         return _redirect(error=f"Version {version_id} has no site section")
+    try:
+        validate_site(v["document"]["site"])
+    except ConfigError as e:
+        return _redirect(error=f"Version {version_id}: {e}")
     return Response(site_yaml(v["document"]), media_type="application/yaml",
                     headers={"Content-Disposition": 'attachment; filename="site.yaml"'})
 
@@ -676,6 +680,9 @@ async def _catalog_save(request: Request, action: str, version: int | None):
     # that actually landed, not the raw form value.
     model_id = model_id.strip()
     try:
+        # Without a usable provider the page has no provider fields, so say that and not "reload".
+        if action in ("add", "map") and (problem := catalog_problem(base["document"])):
+            raise ConfigError(problem)
         if action == "add":
             doc = add_model(base["document"], model_id, label, _provider_ids(form))
         elif action == "map":

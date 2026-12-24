@@ -562,7 +562,7 @@ def test_a_bad_provider_form_saves_nothing_and_quotes_nothing(truncate_db, actio
                    data={"model_id": model, "label": "Opus", **fields}, follow_redirects=False)
         location = unquote(r.headers["location"])
         assert location.startswith("/config/models?error=Model catalog: ") and reason in location
-        assert "typed-" not in location
+        assert "typed-" not in location and location.endswith("&version=1")
         assert "alert--error" in c.get(r.headers["location"]).text
     assert len(_store_run(lambda s: s.list_versions())) == 1
 
@@ -611,6 +611,33 @@ def test_each_field_on_the_page_belongs_to_the_provider_it_names(truncate_db):
     assert all(f[0] == f[3] for f in rows) and len({f[3] for f in rows}) == 18
     first = page[page.index('aria-label="IDs of claude-opus-5"'):]
     assert [f[4] for f in field.findall(first)[:3]] == ["id-1", "", "id-3"]
+    forms = re.findall(r'action="/config/models/map([^"]*)"[^>]*aria-label="IDs of ([^"]+)">\s*'
+                       r'<input type="hidden" name="model_id" value="([^"]+)">', page)
+    assert len(forms) == 5 and all(q == "?version=2" and a == b for q, a, b in forms)
+
+
+@requires_db
+def test_saving_the_ids_repairs_a_stored_map_that_is_not_a_mapping(truncate_db):
+    import yaml as _yaml
+    gateway = _yaml.safe_load(FIXTURE.read_text())
+    row = gateway["models"][0]
+    row["upstream_model"] = "text"
+    _store_run(lambda s: s.create_version(
+        {"gateway": gateway}, FIXTURE.read_text(), "0" * 64, "oidc:tester", "malformed"))
+    with signed_in() as c:
+        r = c.post("/config/models/map?version=1", data={
+            "model_id": row["id"], "upstream": "anthropic", "upstream_id": "x"},
+            follow_redirects=False)
+    assert "success=" in r.headers["location"], unquote(r.headers["location"])
+    assert _newest_map(row["id"]) == {"anthropic": "x"}
+
+
+def test_a_token_without_groups_is_not_an_admin():
+    claims = {k: v for k, v in admin_claims().items() if k != "groups"}
+    with TestClient(app) as c:
+        c.cookies.set("session", session_cookie(claims))
+        r = c.get("/config", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/signin"
 
 
 def test_map_needs_a_sign_in():
@@ -631,11 +658,15 @@ def test_a_malformed_stored_catalog_is_a_page_not_a_500(truncate_db, section, va
     with signed_in() as c:
         page = c.get("/config/models?version=1")
         assert page.status_code == 200
-        # A map that isn't a mapping shows as blank fields, and a save repairs it.
+        # A map that isn't a mapping shows as blank fields.
         assert ("alert--error" in page.text) == (not isinstance(value, list) or value == ["text"])
         r = c.post("/config/models/map?version=1", data={
             "model_id": "m", "upstream": "anthropic", "upstream_id": "x"}, follow_redirects=False)
         assert r.status_code == 303
+        if section == "upstreams":      # the page has no provider fields, and a reload adds none
+            r = c.post("/config/models/add?version=1", data={"model_id": "n", "label": "N"},
+                       follow_redirects=False)
+            assert "no usable provider" in unquote(r.headers["location"])
 
 
 @requires_db

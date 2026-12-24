@@ -89,8 +89,9 @@ fields are blank when you add a model, the first provider serves it under the mo
 
 The gateway tries the providers in their order in `gateway.yaml` and moves on when one fails:
 
-- It tries a Claude model that it knows on every provider. A blank field means the provider's usual ID, not
-  "don't use this provider".
+- It tries a Claude model that it knows on every provider that has a usual ID for it. A blank field means
+  that usual ID, not "don't use this provider". Only a provider's own `models` or `groups` list rules the
+  provider out.
 - A model ID that it doesn't know goes only to the providers that have an ID.
 
 To limit a provider to some models, import a `models` list for that provider on Gateway config.

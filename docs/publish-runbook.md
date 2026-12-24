@@ -26,8 +26,8 @@ new version first. The others take it only if that replica becomes ready.
 ## Roll back
 
 **Roll back to this** copies an old version and publishes the copy in the same way. It copies the whole
-document, so it also brings back that version's policy, MCP servers and Desktop settings. Open the version and
-read its diff first.
+document, so it also brings back that version's policy, MCP servers, Desktop settings and site details. Open
+the version and read its diff first.
 
 The console checks the old version with its current rules. If it refuses, save a corrected draft instead.
 

@@ -206,6 +206,7 @@ def test_the_page_shows_the_base_version(truncate_db):
     for key in ORGANIZATION_KEYS:
         assert f'name="{key}" value=""' in blank
         assert f'name="{key}" value="{ORG[key]}"' in page
+    assert 'href="/config/site">Site</a>' in page
     assert f'action="/config/site/organization?version={draft}"' in page
     assert f'href="/config/versions/{draft}/site.yaml"' in page
     assert "site.yaml</a>" not in blank
@@ -268,6 +269,8 @@ def test_a_malformed_stored_section_is_a_banner_and_can_be_repaired(truncate_db,
         r = c.get("/config/site")
         assert r.status_code == 200 and "alert--error" in r.text
         assert c.get(f"/config/versions/{vid}").status_code == 200
+        r = c.get(f"/config/versions/{vid}/site.yaml", follow_redirects=False)
+        assert r.status_code == 303 and "must be a mapping" in unquote(r.headers["location"])
         c.post(f"/config/site/organization?version={vid}", data=ORG)
     assert newest()["document"]["site"] == SITE
 
@@ -288,11 +291,16 @@ def test_a_version_page_says_when_the_site_differs(truncate_db):
     seed(plain_doc(site=SITE))
     same = seed(plain_doc(site=SITE), active=False)
     other = seed(plain_doc(), active=False)
+    both = plain_doc()
+    both["gateway"]["listen"]["public_url"] = "https://moved.example.com"
+    both = seed(both, active=False)
     with signed_in() as c:
         page = c.get(f"/config/versions/{same}").text
         assert "Identical to the active version" in page and "site details differ" not in page
         page = c.get(f"/config/versions/{other}").text
         assert "Identical to the active version" not in page and "site details differ" in page
+        page = c.get(f"/config/versions/{both}").text
+        assert "https://moved.example.com" in page and "site details differ" in page
 
 
 @requires_db

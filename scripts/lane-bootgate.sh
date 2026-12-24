@@ -8,6 +8,8 @@
 # Needs the dev compose stack up (dev_default network + the postgres service).
 set -u
 IMG=$1; CFG=$2; OUT=$(mktemp)
+# The gateway refuses an empty config, and macOS sed copies a folder as one.
+[[ -f $CFG && -s $CFG ]] || { rm -f "$OUT"; echo "VERDICT: HARNESS FAILED -- no config in $CFG"; exit 2; }
 # Here and not in $TMPDIR, because some Docker VMs share only the home folder.
 mkdir -p .out; COPY=$(mktemp "$PWD/.out/bootgate.XXXXXX")
 # In this container localhost:5556 isn't the stack's Dex, so the copy that boots gets an issuer that

@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Gateway config</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> the gateway pods, and through what they serve, every client that signs in through the gateway (Claude Code CLI, Claude Desktop) &mdash; <span class="mono">upstreams</span>, <span class="mono">oidc</span>, <span class="mono">admin</span>, <span class="mono">access_control</span>, <span class="mono">session</span>, <span class="mono">telemetry</span> have no typed editor and are edited here by import. The other five Configuration pages each edit one section of this same document; their headers say which devices each reaches.</p>
+  <p class="page-header__description"><strong>Reaches:</strong> the gateway pods, and through what they serve, every client that signs in through the gateway (Claude Code CLI, Claude Desktop) &mdash; <span class="mono">upstreams</span>, <span class="mono">oidc</span>, <span class="mono">admin</span>, <span class="mono">access_control</span>, <span class="mono">session</span>, <span class="mono">telemetry</span> have no typed editor and are edited here by import. The other Configuration pages, except Served config, each edit one part of this same document; their headers say who each one reaches.</p>
   <p class="page-header__description">Versioned <span class="mono">gateway.yaml</span>. Publishing hands a version to one gateway replica as a canary; only a replica that comes back ready promotes it, and the other replicas follow on their next poll. A publish that changes the text of <span class="mono">gateway.yaml</span> restarts each replica once &mdash; in-flight requests on that replica are dropped for a few seconds.</p>
 </div>
 

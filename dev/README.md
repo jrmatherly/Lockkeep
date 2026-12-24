@@ -97,12 +97,11 @@ don't stop a publish.
 
 ## Try an outage
 
-**The console stops.** The gateway restarts from its last good config. Dex shares the gateway's network, so
-restart both. The log can show one failed try, because the gateway starts a moment before Dex.
+**The console stops.** The gateway restarts from its last good config:
 
 ```bash
 docker compose -f dev/docker-compose.yml stop console
-docker compose -f dev/docker-compose.yml restart gateway dex
+docker compose -f dev/docker-compose.yml restart gateway
 sleep 15
 docker compose -f dev/docker-compose.yml logs --tail 40 gateway | grep last-good
 curl localhost:8091/readyz      # ready

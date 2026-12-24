@@ -25,7 +25,7 @@ def _rows(document: dict) -> list:
     """The catalog list, or a ConfigError naming what is wrong with it.
 
     A document is untrusted input here for the same reason it is in
-    validate_gateway_config.py: `_catalog_save` catches ConfigError and nothing else, so a
+    validate_gateway_config.py: `_catalog_save` catches only ConfigError and PolicyError, so a
     wrongly-shaped section reaching an AttributeError would surface to the admin as a bare 500
     with no message. The validator refuses a non-mapping row on every save, but a stored version
     may be older than that rule, so this module must not assume it."""
@@ -50,7 +50,7 @@ def _by_id(document: dict) -> dict[str, dict]:
 
 def catalog_view(document: dict) -> list[dict]:
     """One entry per bare row; a twin is never its own line. Tolerant on READ: the page must
-    still render (with a banner from the save path) rather than 500 on a malformed stored
+    still render (with the banner from `catalog_problem`) rather than 500 on a malformed stored
     document."""
     try:
         rows = _by_id(document)

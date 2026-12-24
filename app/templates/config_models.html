@@ -66,7 +66,7 @@
   </div>
   <div class="container__body">
     {% if upstreams|length > 1 %}
-    <div class="alert alert--info">The gateway tries the providers from left to right and moves on when one fails. It tries a Claude model that it knows on every provider. A blank field there means the provider's usual ID, not &ldquo;don't use this provider&rdquo;. A model ID that it doesn't know goes only to the providers you fill in. To limit a provider to some models, give it a <span class="mono">models</span> list on <a href="/config">Gateway config</a>.</div>
+    <div class="alert alert--info">The gateway tries the providers from left to right and moves on when one fails. It tries a Claude model that it knows on every provider that has a usual ID for it. A blank field there means that usual ID, not &ldquo;don't use this provider&rdquo;. A model ID that it doesn't know goes only to the providers you fill in. To limit a provider to some models, give it a <span class="mono">models</span> list on <a href="/config">Gateway config</a>.</div>
     {% endif %}
     <div class="alert alert--info">The first row is Claude Desktop's default model, in the picker and in new Code tab sessions. <strong>Make default</strong> moves a model to the top. A model someone already picked still wins for them, unless <span class="mono">alwaysStartWithDefaultModel</span> is on (<a href="/config/fleet">Fleet lane</a>).</div>
     <div class="alert alert--info"><strong>This version may also store <span class="mono">[1m]</span> copies of some rows.</strong><br>This page hides them.<br>Every edit moves a copy with its row.<br>To drop them, import the YAML without them on <a href="/config">Gateway config</a>.</div>

@@ -36,7 +36,11 @@ If the provider sends no groups, the gateway's token has none, and nobody is an 
 
 Register a confidential OpenID Connect web application with your provider. Give it one redirect address, the
 gateway's address followed by `/oauth/callback`. Then put the `issuer`, the `client_id` and a `${NAME}`
-reference for the `client_secret` in the `oidc` section, and import the file on **Gateway config**.
+reference for the `client_secret` in the `oidc` section of `gateway.yaml`.
+
+Nobody can sign in before the first start, so mount that file and name it in
+[`FALLBACK_CONFIG_PATH`](../gateway/README.md#environment). Later, import a changed file on **Gateway
+config**.
 
 The table lists what else `oidc` needs for each provider. "The default" means that you leave `scopes` out.
 The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
@@ -44,8 +48,8 @@ The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 | Provider | `scopes` | Groups | Also needed | Checked |
 |---|---|---|---|---|
 | Microsoft Entra ID | The default | Add a groups claim to the app registration. It holds object IDs. For names, define App Roles and set `groups_claim: roles` | `issuer` is `https://login.microsoftonline.com/<tenant-id>/v2.0` | Documentation |
-| Okta, org authorization server | `[openid, profile, email, offline_access, groups]` | Allow your groups in the app's groups claim filter | `userinfo_fallback: true` | Documentation |
-| Okta, custom authorization server | The default | Have the server return `email` and `groups` in the ID token | Nothing | Documentation |
+| Okta, org authorization server | `[openid, profile, email, offline_access, groups]` | Allow your groups in the app's groups claim filter | `userinfo_fallback: true` and `scope_on_refresh: true`. Okta returns an ID token on a refresh only if asked again | Documentation |
+| Okta, custom authorization server | The default | Have the server return `email` and `groups` in the ID token | `scope_on_refresh: true`, for the same reason | Documentation |
 | Google Workspace | `[openid, profile, email]` | Set `google_groups`, with `service_account_json_path` and `admin_email`. A group is then its email address | `issuer` is `https://accounts.google.com`. Set `extra_auth_params: { access_type: offline, prompt: consent }`, because Google ignores `offline_access` | Documentation |
 | Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Set `userinfo_fallback: true` if the client uses lightweight access tokens | Documentation |
 | Dex | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Dex lists the groups under `groups` | Nothing | Tested |
@@ -65,7 +69,8 @@ row repeats what these pages say, and isn't tested with this console:
   [OIDC endpoints](https://pocket-id.org/docs/reference/oidc).
 
 Any other provider works if it serves `/.well-known/openid-configuration`, supports the authorization-code
-flow, and returns `email` in the ID token or from its userinfo endpoint. Anthropic's page has the details.
+flow, and returns `email` and your groups in the ID token. If it returns them only from its userinfo
+endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
 
 ## Sign in
 

@@ -929,7 +929,10 @@ _POLICY_VALUE_CHECKS = {
                           "isDesktopExtensionSignatureRequired", "otlpTracesEnabled",
                           "toolSearchEnabled")},
     "coworkEgressAllowedHosts": (_hosts, _HOST_FORM + '"*" allows every host'),
-    "deploymentOrganizationUuid": (_text, "must be a non-empty string, or remove the key"),
+    # site.yaml copies it out of the console, where nothing fills in a reference.
+    "deploymentOrganizationUuid": (lambda v: _text(v) and "${" not in v,
+                                   "must be a non-empty string without a ${NAME} reference, "
+                                   "or remove the key"),
     "otlpEndpoint": (_https_url, "must be an https:// URL, and not loopback"),
     "otlpProtocol": (lambda v: v in ("http/protobuf", "http/json", "grpc"),
                      'must be "http/protobuf", "http/json" or "grpc"'),

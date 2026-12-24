@@ -41,6 +41,7 @@ services:
   gateway:
     build: ../gateway
     read_only: true
+    network_mode: "service:dex"
     environment:
       CONTROL_PLANE_URL: http://console:8080
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
@@ -66,21 +67,29 @@ services:
       # container restart -- the volume is the closer analogue (still the only writable path
       # under read_only)
       - gateway-tmp:/tmp
-    ports:
-      - "127.0.0.1:8091:8080"
-      - "127.0.0.1:5556:5556"   # Dex, which shares this container's network
     depends_on:
       console:
         condition: service_started
+      dex:
+        condition: service_healthy
 
   dex:
     image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
     command: [dex, serve, /dex.yaml]
-    # The browser and the gateway must reach the issuer under the same address, so Dex shares the
-    # gateway's network and is localhost:5556 for both. Dex must restart whenever the gateway
-    # container does, or it stays in the old network. `docker restart` of the gateway alone cuts it off.
-    # A restart of Dex alone makes new signing keys, so sign-in fails until the gateway reads them again.
-    network_mode: "service:gateway"
+    # The browser and the gateway must reach the issuer under the same address, so the gateway shares
+    # Dex's network and Dex is localhost:5556 for both. The gateway reads the issuer when it starts and
+    # may not try again, so Dex starts first. The network and the ports belong to Dex for that reason.
+    # A restart of Dex alone makes new signing keys and cuts the gateway off. Restart the gateway too.
+    networks:
+      default:
+        aliases: [gateway]
+    ports:
+      - "127.0.0.1:8091:8080"   # the gateway
+      - "127.0.0.1:5556:5556"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5556/dex/.well-known/openid-configuration"]
+      interval: 1s
+      retries: 20
     volumes:
       - ./dex.yaml:/dex.yaml:ro
 
