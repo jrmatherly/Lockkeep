@@ -314,10 +314,13 @@ After a restart of the computer, it starts by itself together with Docker.
 ## What doesn't work yet
 
 - **The setup can't be opened again.** After it ends, a change to the sign-in or to the admin group is a normal
-  change of the configuration. If a mistake there locks out every admin, no page lets you back in. The way
-  back is a new, empty database and the setup again, as [Recovery](../gateway/README.md#recovery) describes. You
-  lose the spend limits, the recorded spend and the old versions, and you need your keys again. You keep your other
-  settings only if you have an export of them. Before you publish such a change, read
+  change of the configuration. If a mistake there locks out every admin, no page lets you back in.
+  If you have a [backup](#back-it-up) from before the mistake, bring it back into a new, empty install. You lose only
+  what changed after the backup. Without a backup, the way back is a new, empty database and the setup again, as
+  [Recovery](../gateway/README.md#recovery) describes. Then you lose the spend limits, the recorded spend and the
+  old versions, and you need your keys again. You keep your other settings only if you have an export of them. In
+  both cases, `docker compose down -v` and then `./install.sh` make the empty install. **The first command deletes
+  all data and keys here,** so check your backup before you run it. Before you publish such a change, read
   [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
 - **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
   `ANTHROPIC_API_KEY=...`, and create the file `compose.override.yaml`:
