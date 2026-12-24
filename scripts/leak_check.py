@@ -26,8 +26,8 @@ PLACEHOLDER = re.compile(
     r"|<(?!/)[^<>]*>|&lt;[^&]*&gt;|\\[wdS]")
 HOST_END = re.compile(r"""[\s/?#"'`\\,;&<>)\]}]""")
 IP = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}")
-# GitHub adds this line on a squash merge, with the address of the contributor's account.
-CO_AUTHOR = re.compile(rb"^(co-authored-by:.*<)[^<>\s/]+@[\w.-]+(>\s*)$", re.I | re.M)
+# GitHub adds this line on a squash merge, with the name and address of the contributor's account.
+CO_AUTHOR = re.compile(rb"^co-authored-by:(.*)<([^<>\s/]+@[\w.-]+)>\s*$", re.I | re.M)
 RESERVED = (".example", ".test", ".invalid", ".localhost",
             ".example.com", ".example.org", ".example.net")
 
@@ -139,22 +139,24 @@ def log():
     seen = set()
     for commit in git("rev-list", "--exclude=refs/stash", "--all").decode().split():
         where = f"{commit[:12]} "
-        message = git("show", "-s", "--no-show-signature", "--format=%an%n%cn%n%B", commit)
-        yield where, "commit", CO_AUTHOR.sub(rb"\1\2", message)
+        message = git("show", "-s", "--no-show-signature", "--format=%B", commit)
+        yield where, "commit", CO_AUTHOR.sub(b"", message)
         for change in changes("diff-tree", "--root", "-r", "-m", "--no-commit-id", commit):
             if change not in seen:
                 seen.add(change)
                 yield where, change[0], read_blob(change[1])
 
 
-def addresses():
-    # Apart from log(), because GitHub's merge commit of a pull request has the contributor's
-    # account address, which they can't change here.
+def people():
+    """The names and the addresses of each commit's author, committer and co-authors."""
+    # Apart from log(), because GitHub's merge commit of a pull request has the name and address of
+    # the contributor's account, which they can't change here.
     for commit in git("rev-list", "--exclude=refs/stash", "--all").decode().split():
-        shown = git("show", "-s", "--no-show-signature", "--format=%ae%n%ce%n%B", commit)
-        author, committer, message = shown.split(b"\n", 2)
-        yield f"{commit[:12]} ", "commit address", b"\n".join(
-            [author, committer, *(m[0] for m in CO_AUTHOR.finditer(message))])
+        shown = git("show", "-s", "--no-show-signature", "--format=%an%n%cn%n%ae%n%ce%n%B", commit)
+        *names, author, committer, message = shown.split(b"\n", 4)
+        co_authors = CO_AUTHOR.findall(message)
+        yield (f"{commit[:12]} ", b"\n".join(names + [name for name, _ in co_authors]),
+               b"\n".join([author, committer, *(address for _, address in co_authors)]))
 
 
 def read_rules(file: Path) -> list[str]:
@@ -205,8 +207,10 @@ def main() -> int:
     findings = [where + finding for where, path, data in items
                 for finding in scan(path, data, allow, private)]
     if args.log:
-        findings += [where + finding for where, path, data in addresses()
-                     for finding in scan(path, data, None, private)]
+        # A private rule can match a common first name. An address can be on any host.
+        findings += [where + finding for where, names, addresses in people()
+                     for finding in (scan("commit name", names, allow, [])
+                                     + scan("commit address", addresses, None, private))]
     print("\n".join(findings), end="\n" if findings else "")
     return 1 if findings else 0
 

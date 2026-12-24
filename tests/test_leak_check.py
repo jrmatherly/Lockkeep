@@ -213,19 +213,18 @@ def test_message_is_scanned(repo):
     assert check(repo, "--message", str(message)) == 1
 
 
-@pytest.mark.parametrize("text,message,author", [
-    ("contoso", "clean", "Dev"),
-    ("\0contoso", "clean", "Dev"),
-    ("clean", "for Contoso", "Dev"),
-    ("clean", "clean", "Contoso Dev"),
+@pytest.mark.parametrize("text,message", [
+    ("contoso", "clean"),
+    ("\0contoso", "clean"),
+    ("clean", "for Contoso"),
 ])
-def test_log_scans_messages_authors_and_lines_later_removed(repo, text, message, author):
+def test_log_scans_messages_and_lines_later_removed(repo, text, message):
     (repo / "a.md").write_text("start")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "start")
     assert check(repo, "--log") == 0
     (repo / "a.md").write_text(text)
-    git(repo, "commit", "-qam", message, "--allow-empty", author=author)
+    git(repo, "commit", "-qam", message, "--allow-empty")
     (repo / "a.md").write_text("fixed")
     git(repo, "commit", "-qam", "fixed")
     assert check(repo, "--log") == 1
@@ -239,12 +238,16 @@ def test_log_checks_an_address_against_the_private_rules_only(repo, who):
     assert check(repo, "--log") == 1
 
 
-@pytest.mark.parametrize("message,author", [
-    (f"clean\n\nSigned-off-by: Dev <dev@{CORP}>", "Dev"),
-    ("clean", f"dev@{CORP}"),
-])
-def test_log_checks_a_message_and_a_name_against_every_rule(repo, message, author):
-    git(repo, "commit", "-qm", message, "--allow-empty", author=author)
+def test_log_checks_a_message_against_every_rule(repo):
+    git(repo, "commit", "-qm", f"clean\n\nSigned-off-by: Dev <dev@{CORP}>", "--allow-empty")
+    assert check(repo, "--log") == 1
+
+
+@pytest.mark.parametrize("who", ["AUTHOR", "COMMITTER"])
+def test_log_checks_a_name_against_the_public_rules_only(repo, who):
+    git(repo, "commit", "-qm", "start", "--allow-empty", author="Contoso Dev", who=[who])
+    assert check(repo, "--log") == 0
+    git(repo, "commit", "-qm", "next", "--allow-empty", author=f"dev@{CORP}", who=[who])
     assert check(repo, "--log") == 1
 
 
@@ -254,6 +257,7 @@ GMAIL = "dev@" + "gmail.com"
 @pytest.mark.parametrize("trailer,code", [
     (f"Co-authored-by: Dev <{GMAIL}>", 0),            # GitHub adds this on a squash merge
     (f"co-authored-by: Dev <{GMAIL}>\r", 0),
+    (f"Co-authored-by: Contoso Dev <{GMAIL}>", 0),
     ("Co-authored-by: Dev <dev@contoso.example>", 1),
     (f"Co-authored-by: {GMAIL} <dev@example.com>", 1),
     (f"Co-authored-by: Dev <{GMAIL}> https://gw.{CORP}", 1),
@@ -261,7 +265,7 @@ GMAIL = "dev@" + "gmail.com"
     (f"Signed-off-by: Dev <{GMAIL}>", 1),
     (f"see Co-authored-by: Dev <{GMAIL}>", 1),
 ])
-def test_log_checks_a_co_author_s_address_against_the_private_rules_only(repo, trailer, code):
+def test_log_checks_a_co_author_like_an_author(repo, trailer, code):
     git(repo, "commit", "-qm", f"clean\n\n{trailer}\nSigned-off-by: Dev <dev@example.com>",
         "--allow-empty")
     assert check(repo, "--log") == code
