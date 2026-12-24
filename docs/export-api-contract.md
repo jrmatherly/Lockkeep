@@ -71,7 +71,6 @@ Returns the active version's `fleet` section for the Office service:
 | 401 | The token is wrong, or the console has none | Stop and report it |
 | 404 | No such version | Stop and report it |
 | 404 on `active/fleet` | `no active version` or `no fleet section` | Ask again later |
-| 404 `control plane not configured` | The console has no database setting | Stop and report it |
 | 409 | The version isn't published | Skip it |
 | 422 | The ID isn't a number | Fix the program |
 | 503 | The console can't reach its database | Try again later. It doesn't mean that there are no versions |

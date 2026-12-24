@@ -169,7 +169,7 @@ docker compose -f dev/docker-compose.yml down -v
 
 - It starts only if the config is valid, the database answers, and the sign-in provider's discovery
   document can be read. It doesn't call a model provider when it starts.
-- It creates its own tables in the database at every start. The console uses another schema,
+- It creates its own tables in the database when it starts. The console uses another schema,
   `control_plane`, so both can share one database.
 - The `sha256` in its `config.load` log line isn't the hash of the file. Compare versions by the hash that
   the console shows.

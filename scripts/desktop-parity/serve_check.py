@@ -2,8 +2,7 @@
 block + KEYS_JSON and reads /user/bootstrap with a minted dev session JWT.
 
 Usage (repo root, dev compose postgres up):
-  PYTHONPATH=. SESSION_SECRET_KEY=x ADMIN_GROUP=y .venv/bin/python \
-    scripts/desktop-parity/serve_check.py IMG KEYS_JSON
+  PYTHONPATH=. .venv/bin/python scripts/desktop-parity/serve_check.py IMG KEYS_JSON
 Exits 1 if the boot is refused, or any key is absent or served with another value.
 """
 import base64

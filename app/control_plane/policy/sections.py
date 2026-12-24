@@ -34,11 +34,12 @@ SECTIONS: dict[str, Section] = {
                           "floor of 2.1.323 or later",
                           None),
     "permissions": Section("Permissions", "typed",
-                           "ask / deny patterns, one per line -- the Claude Code CLI only. The "
-                           "Desktop Code tab does not fetch them: its deny "
+                           "ask / deny patterns, one per line, for the Claude Code CLI. A deny "
+                           "rule that is only a tool's name also turns the tool off in Desktop. "
+                           "The Desktop Code tab does not fetch them: its deny "
                            "rules come from managed settings on the device "
                            "(disabledBuiltinTools on /config/fleet also "
-                           "binds it). The Cowork tab never reads these (its gate is "
+                           "binds it). The Cowork tab reads no other rule here (its gate is "
                            "builtinToolPolicy on /config/fleet)", None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
                              "one per line: `url <pattern>` or `name <serverName>`", None),

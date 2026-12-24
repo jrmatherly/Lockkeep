@@ -407,6 +407,14 @@ def test_resolve_combines_the_grants_of_every_group():
         "granted": [], "cowork": [], "addin": []}
 
 
+def test_resolve_keeps_every_field_that_a_connector_requires():
+    f = fleet_fixture()
+    entry = {"server": "microsoft365", "clientId": "c", "tenantId": "t"}
+    f["mcp"]["catalog"]["built-in"] = {"label": "Built in", **entry}
+    f["mcp"]["grants"]["authors"] = ["built-in"]
+    assert resolve(f, ["authors"])["cowork"] == [{"name": "built-in", **entry}]
+
+
 def test_resolve_matches_what_the_office_service_serves():
     """resolve() is a SECOND copy of the service's algorithm, so the console can show what a device
     gets. resolved.json holds the service's own answers, so never regenerate it from resolve().
@@ -484,17 +492,20 @@ def test_credential_scan_fires_on_its_own_and_names_the_path(mutate, path):
      "fleet.inference.models[0] must be a bare id or {name, ...}"),
     (lambda f: f["inference"]["models"].__setitem__(0, {}),
      "fleet.inference.models[0] must be a bare id or {name, ...}"),
+    (lambda f: f["mcp"]["catalog"].update(ws={"server": "websearch", "provider": "brave"}),
+     "fleet.mcp.catalog (entry 4): Fleet lane takes no websearch connector, because it can't "
+     "work there. Import the fleet section again without it"),
     (lambda f: f["mcp"]["catalog"].__setitem__("GitHub", {"url": "https://x", "label": "x"}),
      "fleet.mcp.catalog (entry 4): entry names are lowercase [a-z0-9_-]"),
     (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("url", "https://localhost/mcp"),
      "fleet.mcp.catalog (entry 3).url must not be loopback"),
     (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("oauth", "true"),
      "fleet.mcp.catalog (entry 3).oauth must be true or \"dcr\""),
-    (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("server", "websearch"),
+    (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("server", "microsoft365"),
      "fleet.mcp.catalog (entry 3): exactly one of url (remote) or server (built-in connector)"),
     (lambda f: f["mcp"]["catalog"]["learn"].__setitem__("extra", 1),
      "fleet.mcp.catalog (entry 3): unknown key; allowed: azureCloud, clientId, headers, label, "
-     "oauth, provider, scope, server, tenantId, toolPolicy, url"),
+     "oauth, scope, server, tenantId, toolPolicy, url"),
     (lambda f: f["inference"].__setitem__("bogus", 1),
      "fleet.inference: unknown key; allowed: addin_gateway_url, gateway_audience, gateway_url, "
      "model_discovery, models, oidc_client_id, oidc_issuer, oidc_scopes"),
@@ -1672,6 +1683,9 @@ def test_a_connector_that_is_not_a_name_is_refused():
 SIGNATURE = "isDesktopExtensionSignatureRequired"
 
 
+ENDED = ["coworkTabEnabled", "chatTabEnabled", "chatAdvancedFileAnalysisEnabled"]
+
+
 def test_unsigned_extensions_are_shown_as_a_warning():
     f = fleet_fixture()
     assert fleet_warnings(f) == []
@@ -1684,8 +1698,50 @@ def test_unsigned_extensions_are_shown_as_a_warning():
     assert fleet_warnings(f) == []
 
 
+@pytest.mark.parametrize("key", ENDED)
+def test_a_tab_key_that_desktop_ignores_is_shown_as_a_warning(key):
+    f = fleet_fixture()
+    f["policy"][key] = False
+    validate_fleet(f)                       # older Desktop versions still read it
+    assert len(found := fleet_warnings(f)) == 1
+    assert f"fleet.policy.{key}" in found[0] and "desktopHome" in found[0]
+    f["policy"]["desktopHome"] = "off"      # with it, every version that knows it ignores the key
+    assert fleet_warnings(f) == []
+    del f["policy"]["desktopHome"]
+    f["policy"][key] = True                 # the tab shows, as the admin wants
+    assert fleet_warnings(f) == []
+
+
+def test_several_ended_tab_keys_give_one_warning():
+    f = fleet_fixture()
+    f["policy"].update(dict.fromkeys(ENDED, False))
+    assert len(found := fleet_warnings(f)) == 1 and all(key in found[0] for key in ENDED)
+
+
+def test_a_retention_hold_that_no_longer_holds_is_shown_as_a_warning():
+    f = fleet_fixture()
+    f["policy"]["sessionRetentionHold"] = True
+    validate_fleet(f)
+    assert len(found := fleet_warnings(f)) == 1
+    assert "sessionRetentionHold" in found[0] and "3650" in found[0]
+    f["policy"]["sessionRetentionHold"] = False     # nobody relies on it
+    assert fleet_warnings(f) == []
+
+
+def test_a_chat_retention_period_alone_is_shown_as_a_warning():
+    f = fleet_fixture()
+    f["policy"]["chatSessionRetentionDays"] = 90
+    assert len(found := fleet_warnings(f)) == 1 and "coworkSessionRetentionDays" in found[0]
+    f["policy"]["desktopHome"] = "standard"
+    assert len(fleet_warnings(f)) == 1
+    for fix in ({"coworkSessionRetentionDays": 90}, {"taskSessionRetentionDays": 90},
+                {"desktopHome": "off"}):
+        assert fleet_warnings({"policy": {**f["policy"], **fix}}) == []
+
+
 def test_fleet_warnings_never_raise():
     for junk in (None, 3, "x", [], [None], {}, {"policy": None}, {"policy": []}, {"policy": 3},
+                 {"policy": {"sessionRetentionHold": []}}, {"policy": {"chatTabEnabled": {}}},
                  {"policy": {SIGNATURE: []}}, {"policy": {SIGNATURE: {}, None: 1}}, (1,), {1}):
         assert isinstance(fleet_warnings(junk), list)
 

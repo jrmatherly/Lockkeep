@@ -3,8 +3,8 @@
 {% block content %}
 <div class="page-header">
   <h1>Served vs active</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> nothing &mdash; read-only. It shows what <strong>your own sign-in</strong> receives on the two gateway-served surfaces: the Claude Code CLI reads <span class="mono">/managed/settings</span>; Claude Desktop (Code and Cowork tabs) reads <span class="mono">/user/bootstrap</span>. The Desktop Code tab does <strong>not</strong> fetch <span class="mono">/managed/settings</span> &mdash; its Claude Code rules come from managed settings on the device, plus the bootstrap keys below. The M365 add-in reads neither &mdash; resolve it on <a href="/config/fleet">Fleet lane</a>.</p>
-  <p class="page-header__description">Three surfaces side by side: the <strong>active</strong> version's stored <span class="mono">managed:</span> render, then the two live reads. Under each live read, a legend names the page that set every key. Both reads carry your own bearer &mdash; the console holds no gateway credential &mdash; and nothing here is audited, because a read leaves no actor.</p>
+  <p class="page-header__description"><strong>Reaches:</strong> nothing &mdash; read-only. It shows what <strong>your own sign-in</strong> receives on the two gateway-served surfaces: the Claude Code CLI reads <span class="mono">/managed/settings</span>; Claude Desktop (Code and Cowork tabs) reads <span class="mono">/user/bootstrap</span>. The Desktop Code tab does <strong>not</strong> fetch <span class="mono">/managed/settings</span>, unless an imported policy holds its settings under <span class="mono">code</span> &mdash; its Claude Code rules come from managed settings on the device, plus the bootstrap keys below. The M365 add-in reads neither &mdash; resolve it on <a href="/config/fleet">Fleet lane</a>.</p>
+  <p class="page-header__description">Three surfaces side by side: the <strong>active</strong> version's stored <span class="mono">managed:</span> render, then the two live reads. Under each live read, a legend names the page that sets each key in the active version. It doesn't compare values: while a replica still runs an older version, a key named here can have an older value. Both reads carry your own bearer &mdash; the console holds no gateway credential &mdash; and nothing here is audited, because a read leaves no actor.</p>
 </div>
 {% for e in errors or [] %}<div class="alert alert--error">{{ e }}</div>{% endfor %}
 {% for n in notes or [] %}<div class="alert alert--info">{{ n }}</div>{% endfor %}
@@ -17,10 +17,11 @@
 </div>
 
 <div class="container">
-  <div class="container__header"><h2>GET /managed/settings</h2><span class="text-secondary">what the Claude Code CLI receives &mdash; all of it from Managed policy. The Desktop Code tab never fetches this</span></div>
+  <div class="container__header"><h2>GET /managed/settings</h2><span class="text-secondary">what the Claude Code CLI receives</span></div>
   <div class="container__body">
     <pre class="mono" style="overflow-x:auto;">{{ settings_body | tojson(indent=2) if settings_body else "Not available." }}</pre>
     {% if cli_legend %}
+    <p>The gateway itself adds <span class="mono">modelPricing</span> from <span class="mono">pricing</span>, and variables in <span class="mono">env</span> from <span class="mono">telemetry</span>, both on <a href="/config">Gateway config</a>.</p>
     <h3>Where each key is set</h3>
     <table class="data-table">
       <thead><tr><th>Key</th><th>Set on</th></tr></thead>

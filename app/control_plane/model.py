@@ -166,7 +166,9 @@ def render_served_block(document: dict) -> dict:
     return {"policies": [*grant_policies(document_mcp(document)), *base["policies"]]}
 
 
-SOURCE_GATEWAY = "the gateway itself (upstreams / telemetry / session) - Gateway config"
+SOURCE_GATEWAY = ("the gateway itself (upstreams / telemetry / session / pricing) - "
+                  "Gateway config")
+SOURCE_IMPORTED = "Gateway config (managed)"
 SOURCE_DRIFT = ("NOT in the active version - a page key the gateway is serving from elsewhere "
                 "(a pod on an older version, or drift)")
 
@@ -174,8 +176,8 @@ SOURCE_DRIFT = ("NOT in the active version - a page key the gateway is serving f
 def served_key_default(surface: str, key: str) -> str:
     """The label for a served key the active document does not carry. A desktop key the
     binary derives itself is SOURCE_GATEWAY; a key a page COULD have set (an accepted fleet
-    key, a lane-settable desktop key, or any /managed/settings key -- those all come from
-    Managed policy) is drift, and this page exists to show exactly that."""
+    key, a lane-settable desktop key, or any /managed/settings key that served_key_sources
+    doesn't name) is drift, and this page exists to show exactly that."""
     from app.control_plane.fleet import GATEWAY_DESKTOP_ACCEPTED
     from app.control_plane.policy.merge import LANE_SETTABLE
     if surface == "cli":
@@ -185,42 +187,100 @@ def served_key_default(surface: str, key: str) -> str:
     return SOURCE_GATEWAY
 
 
+def _at(node, *path):
+    """The value at `path`, or None. A stored document may hold any shape."""
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
+def _disables_desktop_tools(cli) -> bool:
+    """Whether the gateway derives `disabledBuiltinTools` from these settings. Measured on
+    2.1.355: it takes every bare name in `deny`, and no scoped rule or MCP name."""
+    deny = _at(cli, "permissions", "deny")
+    return isinstance(deny, list) and any(
+        isinstance(rule, str) and "(" not in rule and not rule.startswith("mcp__")
+        for rule in deny)
+
+
 def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
-    """Which page authored each key the gateway serves -- the /config/served legend.
+    """Where the active version sets each key the gateway serves -- the /config/served legend.
     `desktop` covers /user/bootstrap, `cli` covers /managed/settings. A served key absent
-    from the map is gateway-injected (SOURCE_GATEWAY): the inference*/otlp*/expiresAt keys
-    the binary derives from upstreams:/telemetry:/session:, which no page edits directly.
-    Precedence mirrors apply_lane: a lane desktop `set` overrides the fleet projection."""
-    from app.control_plane.fleet import GATEWAY_DESKTOP_ACCEPTED, POLICY_KEY_ALIASES
-    policy = document.get("policy") if document_has_policy(document) else None
-    if policy is None:
-        return {"cli": {}, "desktop": {}}
+    from the map gets served_key_default's label. It names sources and compares no values."""
+    gateway = _at(document, "gateway")
+    has_policy = document_has_policy(document)
+    cli, desktop = _policy_sources(document) if has_policy else _imported_sources(gateway)
+    if _at(gateway, "pricing"):
+        cli.setdefault("modelPricing", SOURCE_GATEWAY)      # an authored one replaces it whole
+    if _at(gateway, "telemetry", "forward_to") and _at(gateway, "listen", "public_url"):
+        cli["env"] = _both(cli.get("env"), SOURCE_GATEWAY)  # merged by variable
+    elif has_policy:
+        cli.setdefault("env", "Managed policy (no variables set)")     # the render writes {}
+    if _at(gateway, "models"):
+        desktop["inferenceModels"] = "Model catalog (gateway.models)"
+    return {"cli": cli, "desktop": desktop}
+
+
+def _both(first: str | None, second: str) -> str:
+    return f"{first} + {second}" if first else second
+
+
+def _imported_sources(gateway) -> tuple[dict[str, str], dict[str, str]]:
+    """The labels for a version without a policy section, from its imported `managed` block."""
+    cli: dict[str, str] = {}
     desktop: dict[str, str] = {}
-    for key in (document_fleet(document) or {}).get("policy") or {}:
+    policies = _at(gateway, "managed", "policies")
+    for block in policies if isinstance(policies, list) else []:
+        settings = next((block[k] for k in validate_gateway_config.SETTINGS_KEYS
+                         if isinstance(_at(block, k), dict)), {})
+        cli.update(dict.fromkeys(settings, SOURCE_IMPORTED))
+        if isinstance(for_desktop := _at(block, "desktop"), dict):
+            desktop.update(dict.fromkeys(for_desktop, SOURCE_IMPORTED))
+            if _disables_desktop_tools(settings):
+                desktop["disabledBuiltinTools"] = SOURCE_IMPORTED
+            # Only an import can hold `sandbox`: no policy page takes it.
+            if _at(settings, "sandbox", "network", "allowedDomains"):
+                desktop["coworkEgressAllowedHosts"] = SOURCE_IMPORTED
+    return cli, desktop
+
+
+def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """The labels for a version with a policy section. Precedence mirrors apply_lane: a lane
+    desktop `set` overrides the fleet projection."""
+    from app.control_plane.fleet import GATEWAY_DESKTOP_ACCEPTED, POLICY_KEY_ALIASES
+    policy = document["policy"]
+    cli: dict[str, str] = {}
+    desktop: dict[str, str] = {}
+    fleet_policy = _at(document, "fleet", "policy")
+    for key in fleet_policy or {}:
         canonical = POLICY_KEY_ALIASES.get(key, key)
         if canonical in GATEWAY_DESKTOP_ACCEPTED:
             desktop[canonical] = "Fleet lane (fleet.policy, badged Both lanes)"
     lane = policy.get("lanes", {}).get("gateway", {})
     for key in lane.get("desktop", {}).get("set", {}):
         desktop[key] = "Managed policy - Gateway lane (desktop set)"
+    # Without a fleet section the render has no desktop block. The gateway serves the union.
+    if fleet_policy is not None and _disables_desktop_tools(policy.get("security")):
+        desktop["disabledBuiltinTools"] = _both(
+            desktop.get("disabledBuiltinTools"),
+            "Managed policy - permissions.deny (bare tool names)")
     if (document_mcp(document) or {}).get("grants"):
         desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
-    if document["gateway"].get("models"):
-        desktop["inferenceModels"] = "Model catalog (gateway.models)"
-    cli: dict[str, str] = {}
     for fragment, label in (("base", "base fragment"), ("security", "20-security (raw)"),
                             ("mcp", "30-mcp (raw)"), ("otel", "40-otel (raw)")):
         for key in policy.get(fragment) or {}:
             cli[key] = f"Managed policy - {label}"
-    if policy.get("gateway_env"):
-        cli["env"] = "Managed policy - 10-gateway env (raw)"
+    if policy.get("gateway_env"):           # the render merges every `env`
+        cli["env"] = _both(cli.get("env"), "Managed policy - 10-gateway env (raw)")
+    if lane.get("cli", {}).get("set_env"):
+        cli["env"] = _both(cli.get("env"), "Managed policy - Gateway lane (cli set_env)")
     if policy.get("api_key_helper"):
         cli["apiKeyHelper"] = "Managed policy - apiKeyHelper per OS (raw)"
     if policy.get("claude_md") is not None:
         cli["claudeMd"] = "Managed policy - Org CLAUDE.md"
     for key in lane.get("cli", {}).get("set", {}):
         cli[key] = "Managed policy - Gateway lane (cli set)"
-    return {"cli": cli, "desktop": desktop}
+    return cli, desktop
 
 
 def render_gateway_yaml(document: dict) -> str:
@@ -251,15 +311,24 @@ def render_checked(document: dict) -> str:
 
 def document_warnings(document: dict, rendered: str) -> list[str]:
     """What an admin should see before they publish this version. It never refuses one."""
-    from app.control_plane.fleet import fleet_warnings
+    from app.control_plane.fleet import ended_key_warnings, fleet_warnings
     from app.control_plane.policy.validate import policy_warnings
     warnings = validate_gateway_config.warn_text(rendered)
     fleet = document_fleet(document) or {}
     if document_has_policy(document):
         warnings += policy_warnings(document["policy"], fleet.get("policy"))
-    elif fleet.get("policy"):
-        warnings.append("fleet.policy: this version has no policy section, so the gateway doesn't "
-                        "serve the Fleet lane settings")
+    else:
+        if fleet.get("policy"):
+            warnings.append("fleet.policy: this version has no policy section, so the gateway "
+                            "doesn't serve the Fleet lane settings")
+        policies = _at(document, "gateway", "managed", "policies")
+        # Only the last policy, the catch-all, may set these keys.
+        if isinstance(policies, list) and policies:
+            block = _at(policies[-1], "desktop")
+            if isinstance(block, dict):
+                warnings += ended_key_warnings(
+                    f"managed.policies[{len(policies) - 1}].desktop", block, block,
+                    home="in the same block and import it again")
     return warnings + fleet_warnings(fleet)
 
 

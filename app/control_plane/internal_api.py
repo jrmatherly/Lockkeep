@@ -1,8 +1,9 @@
 """Endpoints the gateway pods' supervisors call (pull, never push),
-plus the two read-only listing/export routes for the export consumers (contract:
+plus the three read-only routes for the export consumers (contract:
 docs/export-api-contract.md). Two bearers, both
 compared in constant time, neither accepting the other: CONTROL_PLANE_TOKEN for
-the supervisor routes, CONTROL_PLANE_EXPORT_TOKEN for /config/versions*.
+the supervisor routes, CONTROL_PLANE_EXPORT_TOKEN for /config/versions* and
+/config/active/fleet.
 Not a gateway credential and never an admin surface: nothing here mutates config content;
 its only writes are the canary claim (GET /config/candidate stamps
 canary_pod/state_at, reclaiming stale claims; a FRESH claim or steal also writes a

@@ -53,7 +53,7 @@ services:
       BOOT_RETRY_MAX_SECONDS: "10"
       POLL_SECONDS: "10"
       # One line per ${REF} in dev/gateway.dev.yaml + tests/fixtures/gateway.full.yaml
-      # (grep -o '\${[A-Z_]*}' over both, sorted -u). Dev values only.
+      # (grep -ohE '\$\{\w+' over both, sorted -u). Dev values only.
       GATEWAY_POSTGRES_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
       GATEWAY_JWT_SECRET: dev-jwt-secret-at-least-32-bytes-long-000
       GATEWAY_OIDC_CLIENT_SECRET: dev   # Dex's, in dev/dex.yaml

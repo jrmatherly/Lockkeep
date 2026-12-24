@@ -12,8 +12,8 @@ import json
 import re
 
 from app.control_plane.fleet import (_POLICY_VALUE_CHECKS, GATEWAY_DESKTOP_REFUSED,
-                                     project_desktop, unsigned_extensions)
-from app.control_plane.model import _SECRET_KEY, _secret_paths
+                                     ended_key_warnings, project_desktop, unsigned_extensions)
+from app.control_plane.model import _SECRET_KEY, _at, _secret_paths
 from app.control_plane.policy.fragments import PolicyError, strip_maintainer_comments
 from app.control_plane.policy.keys import (
     KNOWN_ENV,
@@ -285,15 +285,10 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
     _check_addresses("served env", served_env)
 
 
-def _at(node, *path):
-    for key in path:
-        node = node.get(key) if isinstance(node, dict) else None
-    return node
-
-
 def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
     """Allowed choices that are less strict than the starter defaults, where the served text
-    doesn't show them. It never raises: any other type is validate_policy's to refuse."""
+    doesn't show them, and Desktop keys on the Gateway lane that newer versions ignore. It never
+    raises: any other type is validate_policy's to refuse."""
     warnings = []
     if _at(policy, "base", "wslInheritsWindowsSettings") is not True:
         warnings.append("base.wslInheritsWindowsSettings is not true, so Claude Code in WSL "
@@ -310,4 +305,5 @@ def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
         if unsigned_extensions(served) and not unsigned_extensions(fleet_policy):
             warnings.append("served desktop.isDesktopExtensionSignatureRequired is not true, so "
                             "Desktop also loads extensions without a signature")
+        warnings += ended_key_warnings("lanes.gateway.desktop.set", rows, served)
     return warnings

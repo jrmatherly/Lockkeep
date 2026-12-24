@@ -2,8 +2,8 @@
 does not permit? Keys Desktop takes from MDM only are skipped: a bootstrap cannot set them.
 
 Usage (repo root, dev compose postgres up):
-  PYTHONPATH=. SESSION_SECRET_KEY=x ADMIN_GROUP=y .venv/bin/python \
-    scripts/desktop-parity/census.py IMG REGISTRY_TSV [--out DIR] > census.tsv
+  PYTHONPATH=. .venv/bin/python scripts/desktop-parity/census.py \
+    IMG REGISTRY_TSV [--out DIR] > census.tsv
 Reads schema-snippets.json beside REGISTRY_TSV. Boots the fixture desktop block + every candidate
 key, drops the keys the boot refuses and boots again until the rest LISTENS.
 Output: key, verdict, reason. Boot logs go to DIR.
@@ -64,7 +64,7 @@ def boot(img: str, desktop: dict, name: str, while_up=None):
         cfg.write_text(yaml.safe_dump(doc, sort_keys=False))
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         run = subprocess.run(
-            ["docker", "run", "-d", "--platform", "linux/amd64", "--name", name,
+            ["docker", "run", "-d", "--name", name,
              "--network", "dev_default", "-p", "127.0.0.1:18093:8080", *env,
              "-v", f"{cfg}:/etc/claude/c.yaml:ro", "--entrypoint", "/usr/local/bin/claude",
              img, "gateway", "--config", "/etc/claude/c.yaml"],

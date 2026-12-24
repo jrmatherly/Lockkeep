@@ -9,7 +9,7 @@ Run from the repo root, in this order:
 ```bash
 D=.out/desktop-parity-$(date +%F); IMG=gateway-supervisor:local
 docker build -t $IMG gateway
-export PYTHONPATH=. SESSION_SECRET_KEY=x ADMIN_GROUP=y
+export PYTHONPATH=.
 python3 -I scripts/desktop-parity/extract_registry.py /Applications/Claude.app/Contents/Resources/app.asar
 .venv/bin/python scripts/desktop-parity/census.py $IMG $D/registry.tsv > $D/census.tsv
 .venv/bin/python scripts/desktop-parity/serve_check.py $IMG keys.json
@@ -23,7 +23,7 @@ key from MDM only, so the census skips it), and the vendor's pending new name. T
 permitted keys to stderr.
 
 After adopting or dropping a key, regenerate `KEY_SECTION` in `app/control_plane/fleet_sections.py` with
-`extract_registry.py ASAR --sections`, run with `.venv/bin/python` and the exports above.
+`extract_registry.py ASAR --sections`, run with `.venv/bin/python` and the export above.
 
 Before adopting a key, also check three things the census can't:
 

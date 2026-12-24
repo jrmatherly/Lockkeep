@@ -149,8 +149,8 @@ you want to keep first.
 
 The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.
 
-- The **Permissions** rules reach Claude Code only. Claude Desktop's Code tab doesn't fetch them, and the
-  Cowork tab has no Claude Code settings.
+- The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
+  such as `WebFetch`, also turns that tool off in Claude Desktop.
 - While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
@@ -196,13 +196,21 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   same thing through the shell.
 - **`disabledBuiltinTools`**: rules such as `Read(**/.env)` work in the Code tab. In a Cowork task they may
   not stop a read, so test this on your version.
+- **`coworkTabEnabled`, `chatTabEnabled` and `chatAdvancedFileAnalysisEnabled`**: Desktop versions after 4.4212
+  ignore these since 17 December 2026, so `false` no longer hides chats or tasks. Use `desktopHome`, where `off`
+  leaves only Code.
+- **`sessionRetentionHold`**: Desktop versions after 4.4212 ignore this since the same date, and the retention
+  periods then delete the idle sessions that it kept. To keep them, set all three `...SessionRetentionDays`
+  keys to 3650, wait until every device has the new periods, and then remove the hold.
+- **`chatSessionRetentionDays`** doesn't cover new conversations that are tasks. Set
+  `coworkSessionRetentionDays` too, or Desktop never deletes them.
 - **`mcpToolTimeoutSec`** also limits every shell command in Cowork.
-- **`disableBypassPermissionsMode`** needs gateway 2.1.303 or later.
+- **`disableBypassPermissionsMode`** needs gateway 2.1.281 or later.
 
 ## Served config
 
-This page changes nothing. It compares the active version with what the gateway serves **you**, and names the
-page that set each key. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
+This page changes nothing. It shows the active version beside what the gateway serves **you**, and names the
+page that sets each key in the active version. It doesn't compare the values. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
 groups.
 
 ## Refusals and warnings

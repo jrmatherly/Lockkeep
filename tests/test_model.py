@@ -191,3 +191,59 @@ def test_a_json_object_may_not_hold_the_same_name_twice(text, line):
 def test_json_objects_may_share_names():
     text = '{"a": {"x": 1}, "b": {"x": 1}, "c": [{"x": {"x": "x"}}, {"x": 2}]}'
     assert strict_json.loads(text)["c"][1] == {"x": 2}
+
+
+def _imported_warnings(*policies):
+    from app.control_plane.model import document_warnings
+    doc = {"gateway": {"managed": {"policies": list(policies)}}}
+    return [w for w in document_warnings(doc, render_gateway_yaml(doc)) if "2026-12-17" in w]
+
+
+def test_an_imported_desktop_block_gets_the_warnings_for_ended_keys():
+    found = _imported_warnings({"match": {}, "desktop": {
+        "chatTabEnabled": False, "sessionRetentionHold": True}})
+    assert len(found) == 2 and all("managed.policies[0].desktop" in w for w in found)
+    # Fleet lane isn't served without a policy section, so the advice must not name it.
+    assert "in the same block" in found[0] and "Fleet lane" not in found[0]
+
+
+def test_the_warning_names_the_catch_all_policy_of_an_import():
+    found = _imported_warnings(
+        {"match": {"groups": ["g"]}, "desktop": {"managedMcpServers": []}},
+        {"match": {}, "desktop": {"chatTabEnabled": False}})
+    assert len(found) == 1 and "managed.policies[1].desktop.chatTabEnabled" in found[0]
+
+
+def test_an_import_with_desktop_home_gets_no_tab_warning():
+    assert _imported_warnings({"match": {}, "desktop": {
+        "chatTabEnabled": False, "desktopHome": "off"}}) == []
+
+
+@pytest.mark.parametrize("policies", [[], {"a": 1}, 5, "x"])
+def test_malformed_policies_give_no_error_in_the_warnings(policies):
+    from app.control_plane.model import document_warnings
+    doc = {"gateway": {"managed": {"policies": policies}}}
+    assert isinstance(document_warnings(doc, render_gateway_yaml(doc)), list)
+
+
+def test_a_lane_row_that_ended_reaches_the_version_page():
+    from app.control_plane.model import attach_policy, document_warnings
+    from tests.test_policy_merge import policy_with_lane
+    policy = policy_with_lane()
+    policy["lanes"]["gateway"]["desktop"]["set"] = {"chatTabEnabled": False}
+    doc = attach_policy(import_gateway_yaml(FIXTURE.read_text()), policy,
+                        fleet={"policy": {}, "mcp": {"catalog": {}, "grants": {}},
+                               "inference": {}})
+    assert [w for w in document_warnings(doc, render_gateway_yaml(doc))
+            if "lanes.gateway.desktop.set.chatTabEnabled" in w]
+
+
+def test_an_empty_desktop_home_doesnt_hide_the_warning():
+    found = _imported_warnings({"match": {}, "desktop": {
+        "chatTabEnabled": False, "desktopHome": None}})
+    assert len(found) == 1 and "chatTabEnabled" in found[0]
+
+
+def test_a_malformed_imported_block_gives_no_error_in_the_warnings():
+    for junk in (None, 3, "x", [], {"desktop": 3}, {"desktop": {"chatTabEnabled": {}}}):
+        assert isinstance(_imported_warnings(junk), list)
