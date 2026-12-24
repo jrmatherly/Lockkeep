@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import types
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
@@ -230,6 +231,10 @@ def test_the_setup_code_opens_the_setup(first_run):
         page = c.get("/setup")
         assert page.status_code == 200 and "setup code" in page.text.lower()
         assert CODE not in page.text
+        # utf-7 is how a form can hold half of a character pair.
+        odd = c.post("/setup/unlock", files={"code": (None, b"+2AA-" + b"x" * 16)}, headers={
+            "Content-Type": "multipart/form-data; charset=utf-7; boundary=b"}, content=None)
+        assert odd.status_code == 422
         for wrong in ("", "x", CODE[:-1], CODE.upper(), "é" * 16):
             r = unlock(c, wrong)
             assert "isn't the setup code" in refused(r)
@@ -238,6 +243,9 @@ def test_the_setup_code_opens_the_setup(first_run):
         assert c.get("/setup/people").headers["location"] == "/setup"
         assert location(unlock(c, f" {CODE}\n")) == "/setup"
         assert location(c.get("/setup")) == "/setup/organization"
+        odd = c.post("/setup/extras", files={"telemetry_url": (None, b"+2AA-")}, headers={
+            "Content-Type": "multipart/form-data; charset=utf-7; boundary=b"})
+        assert odd.status_code == 422
         assert "no-store" in c.get("/setup/organization").headers["cache-control"]
 
 
@@ -734,10 +742,17 @@ def test_without_a_folder_the_page_lists_the_variables(first_run, monkeypatch):
         page = c.get("/setup/secrets").text
         assert "data-insecure-only hidden" not in page
         template = re.search(r'<pre[^>]*id="key-template"[^>]*>(.*?)</pre>', page, re.S)[1]
-        names = {"OIDC_CLIENT_SECRET", "GOOGLE_SERVICE_ACCOUNT", "PROVIDER_MAIN_KEY"}
-        assert set(yaml.safe_load(html.unescape(template))["stringData"]) == names
+        names = {"OIDC_CLIENT_SECRET", "GOOGLE_SERVICE_ACCOUNT", "PROVIDER_MAIN_KEY",
+                 "GATEWAY_JWT_SECRET", "GATEWAY_POSTGRES_URL"}
+        values = yaml.safe_load(html.unescape(template))["stringData"]
+        assert set(values) == names
+        assert "postgresql://&lt;user&gt;:" in template and "<" not in template
+        # Too short for the gateway, so nobody runs with the example.
+        assert len(values["GATEWAY_JWT_SECRET"]) < 32 and "at least 32" in page
+        assert page.count("quickstart sets") == 2            # in the text and in the template
+        # Every variable of the document is there.
         document = json.dumps(build_document(answers()))
-        assert all(f"${{{name}}}" in document for name in names)
+        assert set(re.findall(r"\$\{([A-Z_]+)\}", document)) == names
         r = save(c, "sign_in", paste_client_secret=KEY)
         assert r.status_code == 422 and "SECRETS_DIR" in r.text
 
@@ -758,6 +773,162 @@ def test_the_secrets_step_leads_to_the_field_of_a_missing_key(first_run):
         save(c, "sign_in", paste_client_secret=KEY)
         save(c, "providers", paste_api_key=KEY)
         assert "Nothing is missing" in c.get("/setup/secrets").text
+
+
+# ---- the summary, the saved keys and the database ----
+
+@requires_db
+@pytest.mark.parametrize("gone", ["the file", "the folder", "the setting"])
+def test_a_key_whose_file_is_gone_is_missing(first_run, monkeypatch, caplog, gone):
+    """The database can outlive the folder, as when a container without a volume is replaced."""
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        save(c, "sign_in", paste_client_secret=KEY)
+        save(c, "people")
+        save(c, "providers", paste_api_key=KEY)
+        save(c, "extras")
+        assert location(c.get("/setup")) == "/setup/finish"
+        assert "All saved" in c.get("/setup/finish").text
+        if gone == "the file":
+            (first_run / answers()["secrets"]["oidc_client_secret"]).unlink()
+        elif gone == "the folder":
+            monkeypatch.setattr(main.settings, "secrets_dir", str(first_run / "none"))
+        else:
+            monkeypatch.setattr(main.settings, "secrets_dir", "")
+        there = "finish" if gone == "the setting" else "secrets"     # then variables do it
+        assert location(c.get("/setup")) == f"/setup/{there}"
+        for step in ("finish", "secrets"):
+            page = c.get(f"/setup/{step}").text
+            assert "OIDC_CLIENT_SECRET" in page
+            assert ("PROVIDER_MAIN_KEY" in page) == (gone != "the file")
+            assert "All saved" not in page and "Nothing is missing" not in page
+        assert "saved on" not in c.get("/setup/sign_in").text
+        assert ("can't be read" in caplog.text) == (gone == "the folder")
+        # A save of another step keeps only what is there.
+        save(c, "extras")
+        left = ["provider_main_key"] if gone == "the file" else []
+        assert list(answers()["secrets"]) == left
+
+
+@requires_db
+def test_two_saves_at_once_keep_both_answers(first_run, monkeypatch):
+    with client() as c:
+        unlock(c)
+        store = c.app.state.store
+        read = store.get_setup
+
+        async def slowly():
+            row = await read()
+            await asyncio.sleep(0.2)
+            return row
+        monkeypatch.setattr(store, "get_setup", slowly)
+        with ThreadPoolExecutor() as pool:
+            results = list(pool.map(lambda step: save(c, step), ("organization", "people",
+                                                                 "extras")))
+        assert [r.status_code for r in results] == [303] * 3
+    assert set(answers()) == {"organization", "people", "extras"}
+
+
+@requires_db
+def test_the_summary_shows_every_answer(first_run):
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        c.post("/setup/sign_in", data=SIGN_INS["other"][0])
+        for row in ("anthropic proxy", "vertex", "foundry"):
+            c.post("/setup/providers", data={"action": "add", "name": "", **PROVIDERS[row][0]})
+        page = c.get("/setup/finish").text
+        for text in ("openid email", "roles", "Also ask the userinfo endpoint",
+                     "https://models.example.com", "global", "example-prod", "example-foundry"):
+            assert text in page, text
+        c.post("/setup/sign_in", data=SIGN_INS["google"][0])
+        page = c.get("/setup/finish").text
+        assert "admin@example.com" in page and "Also ask the userinfo endpoint" not in page
+
+
+@requires_db
+def test_the_summary_offers_to_paste_only_where_that_works(first_run, monkeypatch):
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/finish").text
+        assert "data-secure-only>Paste it" in page
+        assert "data-insecure-only hidden>Set it on the gateway" in page
+        monkeypatch.setattr(main.settings, "secrets_dir", "")
+        page = c.get("/setup/finish").text
+        assert "Paste it" not in page and "data-insecure-only>Set it on the gateway" in page
+
+
+@requires_db
+@pytest.mark.parametrize("row, warned", [
+    ("foundry", True), ("bedrock", False), ("vertex", False), ("anthropic", False),
+    ("bedrock keys", True)])
+def test_the_summary_warns_about_a_provider_that_serves_no_model(first_run, row, warned):
+    form = {"action": "add", "name": "main", **PROVIDERS[row][0]}
+    if row == "bedrock keys":
+        form["region"] = "eu-central-1"
+    model = {"action": "add_model", "id": "claude-example", "label": "Example"}
+    with client() as c:
+        unlock(c)
+        c.post("/setup/providers", data=form)
+        page = c.get("/setup/finish")
+        assert ("No model for main" in page.text) == warned
+        # An ID for another provider doesn't help.
+        save(c, "providers", name="second")
+        c.post("/setup/providers", data={**model, "model_main": "", "model_second": "x"})
+        assert ("No model for main" in c.get("/setup/finish").text) == warned
+        c.post("/setup/providers", data={**model, "model_main": "y", "model_second": ""})
+        assert "No model for main" not in c.get("/setup/finish").text
+
+
+@requires_db
+def test_a_database_error_after_a_key_was_written(first_run, monkeypatch, caplog):
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        before = answers()
+
+        async def fail(new):
+            raise psycopg.OperationalError("connection <lost>")
+        monkeypatch.setattr(c.app.state.store, "save_setup_answers", fail)
+        r = save(c, "sign_in", paste_client_secret=KEY)
+        assert r.status_code == 503 and answers() == before
+        assert "OperationalError: connection &lt;lost&gt;" in r.text
+        assert 'href="/setup/sign_in"' in r.text and "no-store" in r.headers["cache-control"]
+        assert len(list(first_run.iterdir())) == 1
+        assert KEY not in r.text and KEY not in caplog.text
+
+
+@requires_db
+def test_a_database_error_gives_a_person_a_page(first_run, monkeypatch):
+    async def fail():
+        raise psycopg.errors.UndefinedTable("relation with a secret")
+    with client() as c:
+        unlock(c)
+        monkeypatch.setattr(c.app.state.store, "get_setup", fail)
+        monkeypatch.setattr(c.app.state.store, "get_active", fail)
+        for path in ("/setup", "/setup/people", "/setup/finish"):
+            r = c.get(path)
+            assert r.status_code == 500 and "<h1>" in r.text, path
+            assert "SQLSTATE 42P01" in r.text and "a secret" not in r.text
+            assert f'href="{path}"' in r.text
+        r = c.get("/internal/config/active", headers={
+            "Authorization": "Bearer test-supervisor-token"})
+        assert r.status_code == 500 and r.json() == {"detail": "control plane database error"}
+
+
+@requires_db
+def test_the_sign_in_page_says_what_belongs_to_the_provider(first_run):
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        pages = {p: c.get(f"/setup/sign_in?preset={p}").text for p in SIGN_IN_PRESETS}
+        local = {p for p, page in pages.items() if "CLAUDE_GATEWAY_ALLOW_LOOPBACK" in page}
+        assert local == {"keycloak", "pocket_id", "other"}
+        scope = "https://www.googleapis.com/auth/admin.directory.group.readonly"
+        assert {p for p, page in pages.items() if scope in page} == {"google"}
+        assert all("keep a secret" in page for page in pages.values())
+        assert "platform.claude.com" in c.get("/setup/providers?provider=anthropic").text
 
 
 def test_every_choice_has_a_name_on_the_page():

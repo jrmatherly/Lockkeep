@@ -6,6 +6,7 @@ keep only the name of that file. No page, log line or message shows a key."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
@@ -85,6 +86,8 @@ def open_setup(app: FastAPI, row: dict) -> None:
         return
     app.state.setup_code = settings.setup_token.strip() or secrets.token_urlsafe(16)
     app.state.setup_state = "first_run"
+    # Held from the read of the answers to the save, or one of two saves at once would be lost.
+    app.state.setup_lock = asyncio.Lock()
     if not settings.setup_token:
         log.warning("this console isn't set up yet. Open %s/setup and enter this setup code: %s",
                     settings.public_url.rstrip("/"), app.state.setup_code)
@@ -139,7 +142,9 @@ async def unlock(request: Request):
     code = str((await request.form()).get("code", "")).strip()
     # No limit on tries: a code has at least 16 characters, and a shared limit would let anybody
     # lock the operator out.
-    if not hmac.compare_digest(code.encode(), request.app.state.setup_code.encode()):
+    # "replace", because a form can hold half of a character pair, which has no bytes.
+    if not hmac.compare_digest(code.encode("utf-8", "replace"),
+                               request.app.state.setup_code.encode()):
         return _page(request, "setup_unlock.html", 422, error="This isn't the setup code.")
     request.session[SESSION_KEY_UNLOCK] = _code_mark(request)
     return RedirectResponse("/setup", status_code=303)
@@ -147,9 +152,27 @@ async def unlock(request: Request):
 
 # ---- the steps ----
 
+def _key_files() -> dict[str, SecretFile]:
+    if not settings.secrets_dir:
+        return {}
+    try:
+        return {f.file: f for f in SecretFiles(Path(settings.secrets_dir)).list()}
+    except OSError as e:
+        log.warning("the folder for keys can't be read: %s", type(e).__name__)
+        return {}
+
+
 async def _answers(request: Request) -> dict:
+    """The stored answers, without the names of key files that are gone. The database can outlive
+    the folder, and the gateway couldn't start without such a file."""
     answers = (await request.app.state.store.get_setup())["answers"]
-    return answers if isinstance(answers, dict) else {}
+    if not isinstance(answers, dict):
+        return {}
+    if isinstance(names := answers.get("secrets"), dict):
+        files = _key_files()
+        answers["secrets"] = {name: file for name, file in names.items()
+                              if isinstance(file, str) and file in files}
+    return answers
 
 
 def _form_of(answer) -> dict[str, str]:
@@ -161,16 +184,22 @@ def _form_of(answer) -> dict[str, str]:
 
 
 def _saved_keys(answers: dict) -> dict[tuple[str, str | None], SecretFile]:
-    """The key files that the answers name and that exist, by setting and provider."""
-    if not settings.secrets_dir or not isinstance(names := answers.get("secrets"), dict):
+    """The key files that the answers name, by setting and provider."""
+    names = answers.get("secrets")
+    if not names or not isinstance(names, dict):
         return {}
-    try:
-        files = {f.file: f for f in SecretFiles(Path(settings.secrets_dir)).list()}
-    except OSError as e:
-        log.warning("the folder for keys can't be read: %s", type(e).__name__)
-        return {}
+    files = _key_files()
     return {key: files[names[name]] for name, key in needed_secrets(answers).items()
-            if isinstance(names.get(name), str) and names[name] in files}
+            if names.get(name) in files}
+
+
+def _without_model(providers: list[dict], models: list[dict]) -> list[str]:
+    """The providers that answer nobody, because the gateway's own model IDs don't fit there and no
+    model has another one."""
+    return [p["name"] for p in providers
+            if (p["provider"] == "foundry"
+                or p["provider"] == "bedrock" and not p["region"].startswith("us-"))
+            and not any(p["name"] in model["upstream_model"] for model in models)]
 
 
 def _free_name(kind: str, taken: list[str]) -> str:
@@ -198,6 +227,8 @@ def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str]
     needed = needed_secrets(answers)
     missing = [{"variable": name.upper(), "setting": needed[name][0], "provider": needed[name][1]}
                for name in missing_secrets(answers)]
+    models = [row for row in _rows(answers, "models")
+              if isinstance(row.get("upstream_model"), dict)]
     values, saved = typed or forms.get(step, {}), _saved_keys(answers)
     old_preset = forms["sign_in"].get("preset")
     preset = (typed or {}).get("preset") or request.query_params.get("preset") or old_preset
@@ -211,8 +242,7 @@ def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str]
         "forms": forms, "values": values, "presets": PRESETS, "preset": preset,
         "sign_in_asks": SIGN_IN_PRESETS, "providers": providers, "provider_names": PROVIDERS,
         "provider_fields": PROVIDER_FIELDS, "auth_choices": AUTH_CHOICES,
-        "models": [row for row in _rows(answers, "models")
-                   if isinstance(row.get("upstream_model"), dict)],
+        "models": models, "without_model": _without_model(providers, models),
         "labels": LABELS, "key_names": KEY_NAMES, "key_field": KEY_FIELD, "missing": missing,
         "saved": saved, "may_ask": may_ask,
         "no_key": PLAIN_HTTP if settings.secrets_dir else NO_FOLDER,
@@ -301,18 +331,21 @@ async def save_step(request: Request, step: str):
     pasted = {k.removeprefix(KEY_FIELD): form.pop(k) for k in list(form)
               if k.startswith(KEY_FIELD)}
     pasted = {setting: value for setting, value in pasted.items() if value.strip()}
-    old = await _answers(request)
-    try:
-        answers = check_step(step, form, old)
-        if pasted:                               # after the check, which drops outdated keys
-            _save_keys(request, step, form, pasted, answers)
-    except StepError as e:
-        message = f"{_readable(str(e))}."
-        if pasted and may_paste_key(request):
-            message += " Paste the key again, because the page doesn't keep it."
-        return _step_page(request, step, old, form, message)
-    # When this fails, the new files stay: the database may have the answers that name them.
-    await request.app.state.store.save_setup_answers(answers)
+    async with request.app.state.setup_lock:
+        old = await _answers(request)
+        try:
+            answers = check_step(step, form, old)
+            if pasted:                           # after the check, which drops outdated keys
+                _save_keys(request, step, form, pasted, answers)
+        except StepError as e:
+            message = f"{_readable(str(e))}."
+            if pasted and may_paste_key(request):
+                message += " Paste the key again, because the page doesn't keep it."
+            # As in `unlock`, a typed text may have no bytes, and the page needs them.
+            form = {k: v.encode("utf-8", "replace").decode() for k, v in form.items()}
+            return _step_page(request, step, old, form, message)
+        # When this fails, the new files stay: the database may have the answers that name them.
+        await request.app.state.store.save_setup_answers(answers)
     if step == "providers":                      # it saves one row at a time
         return RedirectResponse("/setup/providers", status_code=303)
     warning = None

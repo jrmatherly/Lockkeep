@@ -55,7 +55,8 @@ def _store(request: Request) -> Store:
 
 
 async def _db_error(request: Request, exc: Exception):
-    """A psycopg.Error that no route caught: the banner for the admin pages. For the supervisors,
+    """A psycopg.Error that no route caught: the banner for the admin pages, and a page of its own
+    for the setup, whose pages all need the database. For the supervisors,
     an OperationalError (connection lost, pool timeout) gets the same answer as store None, and
     any other one is a bug and a 500. Always logged with the stack -- a transient answer must
     never hide a real failure."""
@@ -63,6 +64,12 @@ async def _db_error(request: Request, exc: Exception):
     if request.url.path.startswith("/config"):
         msg = f"Control plane database error: {error_text(exc)}"
         return RedirectResponse(f"/config?error={quote(msg)}", status_code=303)
+    if request.scope["path"].startswith("/setup"):
+        return request.app.state.templates.TemplateResponse(
+            request, "setup_error.html",
+            {"reason": error_text(exc), "path": request.scope["path"]},
+            status_code=503 if isinstance(exc, OperationalError) else 500,
+            headers={"Cache-Control": "no-store"})
     if isinstance(exc, OperationalError):
         return JSONResponse(status_code=503,
                             content={"detail": "control plane database unavailable"})

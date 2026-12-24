@@ -19,6 +19,9 @@
 {% if unfinished %}
 <div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.</div>
 {% endif %}
+{% for name in without_model %}
+<div class="alert alert--warning"><strong>No model for {{ name }}.</strong> The gateway doesn't know which model IDs this provider uses, so nobody gets an answer from it. Add its models under <a href="/setup/providers">Model providers</a>.</div>
+{% endfor %}
 
 {% call card("organization") %}
 {% set o = forms.organization %}
@@ -34,7 +37,11 @@
 {% set s = forms.sign_in %}
 {{ item("Service", presets.get(s.preset)) }}
 {{ item("The provider's address", s.issuer) }}
-{{ item("Client ID", s.client_id) }}
+{{ item(labels.client_id, s.client_id) }}
+{% if s.admin_email %}{{ item(labels.admin_email, s.admin_email) }}{% endif %}
+{% if s.scopes %}{{ item(labels.scopes, s.scopes.split()|join(" ")) }}{% endif %}
+{% if s.groups_claim %}{{ item(labels.groups_claim, s.groups_claim) }}{% endif %}
+{% if s.userinfo_fallback %}{{ item(labels.userinfo_fallback, "Yes") }}{% endif %}
 {{ item("Redirect address", redirect_url) }}
 {% endcall %}
 
@@ -45,7 +52,9 @@
 
 {% call card("providers") %}
 {% for p in providers %}
-{{ item(loop.index ~ ". " ~ p.name, provider_names[p.provider] ~ "\n" ~ auth_choices.get((p.provider, p.auth), "")) }}
+{% set lines = [provider_names[p.provider], auth_choices.get((p.provider, p.auth), "")] %}
+{% for ask in provider_fields[p.provider].asks if p[ask] %}{% set _ = lines.append(labels[ask] ~ ": " ~ p[ask]) %}{% endfor %}
+{{ item(loop.index ~ ". " ~ p.name, lines|join("\n")) }}
 {% else %}
 {{ item("Providers", "") }}
 {% endfor %}
@@ -59,7 +68,7 @@
 
 {% call card("secrets") %}
 {% for m in missing %}
-{{ item(m.variable, "Missing. Paste it" if may_ask else "Set it on the gateway") }}
+<dt>{{ m.variable }}</dt><dd>{% if may_ask %}<a href="/setup/secrets" data-secure-only>Paste it</a>{% endif %}<span data-insecure-only{% if may_ask %} hidden{% endif %}>Set it on the gateway</span></dd>
 {% else %}
 {{ item("Keys", "All saved") }}
 {% endfor %}

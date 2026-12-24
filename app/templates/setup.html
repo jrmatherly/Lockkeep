@@ -35,10 +35,11 @@
 {% endmacro %}
 
 {% macro no_key_note() %}
-<div class="alert alert--info" data-insecure-only{% if may_ask %} hidden{% endif %}>{{ no_key }} {% if no_key_is_http %}Open the console through its <span class="mono">https://</span> address, and set <span class="mono">PUBLIC_URL</span> to that address. Or open it as <span class="mono">localhost</span> on the computer that runs it, for example through an SSH tunnel. {% endif %}{% if step == "secrets" %}Or set the keys on the gateway yourself, as this page shows below.{% else %}Or keep the keys outside the console. Then answer the other questions here, and the step <a href="/setup/secrets">Keys</a> shows what to set on the gateway.{% endif %}</div>
+<div class="alert alert--info" data-insecure-only{% if may_ask %} hidden{% endif %}>{{ no_key }} {% if no_key_is_http %}Open the console through its <span class="mono">https://</span> address, and set <span class="mono">PUBLIC_URL</span> to that address. Or open it as <span class="mono">localhost</span> on the computer that runs it, for example through an SSH tunnel. {% endif %}{% if step == "secrets" %}{{ "Or set" if no_key_is_http else "Set" }} the keys on the gateway yourself, as this page shows below.{% else %}{{ "Or keep" if no_key_is_http else "Keep" }} the keys outside the console. Answer the other questions here, and the step <a href="/setup/secrets">Keys</a> shows what to set on the gateway.{% endif %}</div>
 {% endmacro %}
 
 {% block content %}
+{% set key_notes = {"anthropic": "For Anthropic's own API, create one in the Claude Console at https://platform.claude.com. A new address needs the key again.", "foundry": "A new resource needs the key again."} %}
 {% if step == "organization" %}
 <div class="page-header">
   <h1>Your organization</h1>
@@ -80,13 +81,13 @@
 <div class="container">
   <div class="container__header"><h2>1. Register the gateway</h2><a href="/setup/sign_in?preset=choose">Choose another service</a></div>
   <div class="container__body">
-    <p>In {{ "your provider" if preset == "other" else presets[preset] }}, create a confidential web application for OpenID Connect. Give it this one redirect address.</p>
+    <p>In {{ "your provider" if preset == "other" else presets[preset] }}, create a web application for OpenID Connect that can keep a secret. {% if preset == "entra" %}That is the platform <strong>Web</strong>.{% else %}Many services call it a confidential client.{% endif %} Give it this one redirect address.</p>
     {% if redirect_url %}<p><span class="mono" id="redirect-url">{{ redirect_url }}</span> <button type="button" class="copy-btn" data-copy="{{ redirect_url }}" title="Copy" aria-label="Copy the redirect address"></button></p>{% endif %}
     <p><strong>Groups.</strong>
     {% if preset == "entra" %}Add a groups claim to the app registration. It holds object IDs. To use names instead, define App Roles, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, and enter <span class="mono">roles</span> as the groups claim.
     {% elif preset == "okta_org" %}Allow your groups in the app's groups claim filter.
     {% elif preset == "okta_custom" %}Have the server return <span class="mono">email</span> and <span class="mono">groups</span> in the ID token.
-    {% elif preset == "google" %}Google doesn't send groups at sign-in, so the gateway looks them up with a service account. It needs domain-wide delegation for the scope <span class="mono">admin.directory.group.readonly</span>. A group is then its email address.
+    {% elif preset == "google" %}Google doesn't send groups at sign-in, so the gateway looks them up with a service account. It needs domain-wide delegation for this scope: <span class="mono">https://www.googleapis.com/auth/admin.directory.group.readonly</span> <button type="button" class="copy-btn" data-copy="https://www.googleapis.com/auth/admin.directory.group.readonly" title="Copy" aria-label="Copy the scope"></button><br> A group is then its email address.
     {% elif preset == "keycloak" %}Use roles. Turn on <strong>Add to ID token</strong> in the mapper for realm roles or for client roles. If the client uses lightweight access tokens, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, enter the same groups claim, and tick the box about the userinfo endpoint.
     {% elif preset == "pocket_id" %}Pocket ID lists the group names by itself. A person can untick <span class="mono">groups</span> during sign-in, and is then no admin.
     {% else %}The provider must return <span class="mono">email</span> and the person's groups in the ID token, or from its userinfo endpoint. Dex lists the groups by itself if you ask for the scope <span class="mono">groups</span>.
@@ -109,7 +110,7 @@
         {% elif preset == "pocket_id" %}The <span class="mono">APP_URL</span> of Pocket ID.
         {% else %}The address that comes before <span class="mono">/.well-known/openid-configuration</span>.
         {% endif %}
-        A provider on the same computer as the gateway (<span class="mono">localhost</span>) works only if the gateway runs with <span class="mono">CLAUDE_GATEWAY_ALLOW_LOOPBACK=1</span>.
+        {% if preset in ("keycloak", "pocket_id", "other") %}A provider on the same computer as the gateway (<span class="mono">localhost</span>) works only if the gateway runs with <span class="mono">CLAUDE_GATEWAY_ALLOW_LOOPBACK=1</span>.{% endif %}
       {% endcall %}
       {% endif %}
       {% call field("client_id", values.client_id) %}The provider shows it for the application that you created. It isn't secret.{% endcall %}
@@ -198,7 +199,7 @@
     <form method="post" action="/setup/providers">
       <input type="hidden" name="action" value="add">
       <input type="hidden" name="provider" value="{{ row.provider }}">
-      {% call field("name", row.name) %}Your own short name for this provider: a-z, 0-9 and _, at most 20 characters. The name of a provider in your list replaces that provider.{% endcall %}
+      {% call field("name", row.name) %}Your own short name for this provider: a-z, 0-9 and _, at most 20 characters. A new name adds another provider. A name from your list replaces that one.{% endcall %}
       {% if "base_url" in spec.asks %}
       {% call field("base_url", row.base_url, required=false) %}Blank means Anthropic's own API. Fill it in only for a proxy that speaks the same language, such as <span class="mono">https://models.example.com</span>. The gateway adds <span class="mono">/v1/messages</span>.{% endcall %}
       {% endif %}
@@ -227,7 +228,7 @@
       {% if keys %}
       <div data-show-when="auth" data-show-value="{{ choice }}">
         {{ no_key_note() }}
-        {% for setting in keys %}{{ key(setting, row.name, "A new address needs the key again." if row.provider in ("anthropic", "foundry") else "") }}{% endfor %}
+        {% for setting in keys %}{{ key(setting, row.name, key_notes.get(row.provider, "")) }}{% endfor %}
       </div>
       {% endif %}
       {% endfor %}
@@ -288,7 +289,7 @@
       <label for="desktop"><input type="checkbox" id="desktop" name="desktop" aria-describedby="desktop_hint"{% if values.desktop or not (values or "extras" in done) %} checked{% endif %}> {{ labels.desktop }}</label>
       <div class="form-field__hint" id="desktop_hint">The gateway then sends recommended settings to the Claude Desktop app too. Without this, it serves Claude Code only.</div>
     </div>
-    {% call field("telemetry_url", values.telemetry_url, required=false) %}The <span class="mono">https://</span> address of an OpenTelemetry collector, if you have one. The gateway passes on counts, such as tokens and cost. It doesn't send what people write.{% endcall %}
+    {% call field("telemetry_url", values.telemetry_url, required=false) %}The <span class="mono">https://</span> address of an OpenTelemetry collector, if you have one. The gateway passes on numbers, such as tokens and cost, together with each person's email address and groups. It doesn't send what people write.{% endcall %}
     <button type="submit" class="btn btn--primary">Save and continue</button>
   </form>
 </div></div>
@@ -311,6 +312,7 @@
   </ul>
   <div data-insecure-only{% if may_ask %} hidden{% endif %}>
   <p>Set each name as an environment variable of the <strong>gateway</strong>, not of this console. On Kubernetes, fill in this Secret and load it with <span class="mono">envFrom</span>. Elsewhere, use the same names. The gateway doesn't start while one of them is missing, and this page can't see whether they are set.</p>
+  <p>The gateway always needs two more: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database. The quickstart sets both.</p>
   <pre class="mono setup-template" id="key-template" tabindex="0" aria-label="A Secret for Kubernetes">apiVersion: v1
 kind: Secret
 metadata:
@@ -325,6 +327,11 @@ stringData:
   {{ m.variable }}: "replace-me"
 {%- endif %}
 {%- endfor %}
+  # The quickstart sets these two. Leave them out if you used it.
+  # At least 32 random characters, such as from: openssl rand -base64 32
+  GATEWAY_JWT_SECRET: "replace-me"
+  # postgresql://&lt;user&gt;:&lt;password&gt;@&lt;host&gt;:5432/&lt;database&gt;
+  GATEWAY_POSTGRES_URL: "replace-me"
 </pre>
   </div>
   {% else %}
