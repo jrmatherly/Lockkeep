@@ -20,6 +20,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -30,6 +31,7 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.control_plane.model import document_fleet, redact
 from app.control_plane.policy.export import tar_bytes, version_bundle
+from app.control_plane.secret_files import SecretFiles
 from app.control_plane.store import (STATES_PUBLISHED, Store, StoreError, error_text,
                                      log_error)
 
@@ -139,8 +141,14 @@ FAILURE_MAX = 64_000
 
 
 def stored_failure(text: str) -> str:
-    """The failure text without secrets. A long one is cut first, at a space: half a secret may no
-    longer look like one."""
+    """The failure text without secrets. The pasted keys go first, because they can have any shape.
+    Then a long text is cut, at a space: half a secret may no longer look like one."""
+    if settings.secrets_dir:
+        try:
+            text = SecretFiles(Path(settings.secrets_dir)).redact(text)
+        except OSError as e:                     # the result of the canary matters more
+            logging.getLogger("uvicorn.error").warning("failure text not stored: %s", e)
+            return "The failure text is not stored, because a key file could not be checked."
     if len(text) <= FAILURE_MAX:
         return redact(text)
     head = text[:FAILURE_MAX]

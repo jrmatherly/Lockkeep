@@ -75,7 +75,8 @@ A version with `fleet` and no `policy` gets a warning. The gateway then serves t
 imported, not the settings on Fleet lane.
 
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
-literal secret, and a reference in text that reaches users or devices.
+literal secret, and a reference in text that reaches users or devices. It accepts a `${file:/path}` reference
+for `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`.
 
 ## Model catalog
 

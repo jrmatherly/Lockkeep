@@ -66,6 +66,14 @@ SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 CIDR = re.compile(r"[0-9A-Fa-f:.]+(/[0-9]{1,3})?")
 _REF = r"\$\{[A-Za-z_][A-Za-z0-9_]*\}"
 ENV_REF = re.compile(_REF)
+# A key that the console saved, as the gateway sees it, and the only settings that may read one.
+SECRET_FILE = r"[a-z0-9_]{1,40}\.[0-9a-f]{8}"
+FILE_REF = re.compile(rf"\$\{{file:/secrets/{SECRET_FILE}\}}")
+FILE_KEYS = re.compile(r"oidc\.client_secret|upstreams\[[0-9]+\]\.auth\."
+                       r"(api_key|aws_access_key_id|aws_secret_access_key)")
+# A certificate is public, so it may come from any file that somebody mounted.
+CERTIFICATES = ("oidc.ca_cert_pem", "oidc.client_assertion.certificate_pem")
+MOUNTED_REF = re.compile(r"\$\{file:/[^}]+\}")
 # Matched as text, not with urllib: it reads `http://example.com\@localhost` as localhost, and the
 # gateway's URL parser reads it as example.com. No `@`, because a sign-in name can be a secret.
 # A malformed punycode name (xn--a) passes here, and the canary catches it.
@@ -180,9 +188,14 @@ def _is_secret_ref(key, value) -> bool:
     return isinstance(value, str) and bool(ENV_REF.fullmatch(value))
 
 
+def _reads_key_file(path: str, value) -> bool:
+    return bool(isinstance(value, str) and FILE_REF.fullmatch(value) and FILE_KEYS.fullmatch(path))
+
+
 def secret_paths(node, path: str = "", parent=None):
     """Where a literal secret sits: under a secret-named key or header, anything but a whole
-    ${REF}; under any other key, a string shaped like a credential."""
+    ${REF}, or a FILE_REF at one of FILE_KEYS; under any other key, a string shaped like a
+    credential."""
     if isinstance(node, dict):
         for key, value in node.items():
             here = f"{path}.{shown(key)}" if path else shown(key)
@@ -192,7 +205,7 @@ def secret_paths(node, path: str = "", parent=None):
                 if isinstance(value, str) and shape.fullmatch(value):
                     continue
                 secret = secret or SECRET_HEADER.search(str(key))
-            elif _is_secret_ref(key, value):
+            elif _is_secret_ref(key, value) or _reads_key_file(here, value):
                 continue
             elif parent in NAMED_MAPS and isinstance(value, (dict, bool)):
                 secret = None
@@ -217,19 +230,20 @@ def secret_advice(path: str) -> str:
     return advice
 
 
-def _ref_paths(node, path: str):
-    """Where a string or a key holds `${`. The gateway reads `${NAME}` and `${file:/path}`."""
+def _refs(node, path: str):
+    """The path and the text of each string or key that holds `${`. The gateway reads `${NAME}`
+    and `${file:/path}`."""
     if isinstance(node, dict):
         for key, value in node.items():
             here = f"{path}.{shown(key)}"
             if "${" in str(key):
-                yield here
-            yield from _ref_paths(value, here)
+                yield here, str(key)
+            yield from _refs(value, here)
     elif isinstance(node, (list, tuple, set)):
         for i, value in enumerate(node):
-            yield from _ref_paths(value, f"{path}[{i}]")
+            yield from _refs(value, f"{path}[{i}]")
     elif isinstance(node, str) and "${" in node:
-        yield path
+        yield path, node
 
 
 def yaml_problem(e: Exception, text: str) -> str:
@@ -289,7 +303,8 @@ def warn_text(text: str) -> list[str]:
 
 
 def _check(d: dict, text: str, refuse, warn) -> None:
-    for path in secret_paths(d):
+    literals = list(secret_paths(d))
+    for path in literals:
         if path.startswith(SENT_TO_USERS):
             refuse(f"secrets: {path} holds a literal secret; {secret_advice(path)}")
         else:
@@ -299,9 +314,17 @@ def _check(d: dict, text: str, refuse, warn) -> None:
         node = d.get(section)
         if key:
             node = node.get(key) if isinstance(node, dict) else None
-        for path in _ref_paths(node, sent):
+        for path, _ in _refs(node, sent):
             refuse(f"secrets: {path} must not contain ${{...}}. Users or devices receive this "
                    "text, and the gateway would put the value in it")
+    for section, node in d.items():
+        for path, ref in _refs(node, shown(section)):
+            if ("${file:" not in ref or path in literals or path.startswith(SENT_TO_USERS)
+                    or _reads_key_file(path, ref)
+                    or path in CERTIFICATES and MOUNTED_REF.fullmatch(ref)):
+                continue
+            refuse(f"secrets: {path} must not contain ${{file:...}}. Only a sign-in secret, a "
+                   "provider's key or a certificate can come from a file, as the whole value")
     if "$${" in text:
         refuse("secrets: $${ is a leftover from a template; use the rendered file")
     d = _top_level(d, refuse)

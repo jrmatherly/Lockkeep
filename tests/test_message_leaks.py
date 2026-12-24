@@ -15,6 +15,7 @@ from app.control_plane.policy.fragments import PolicyError, import_fragments
 from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.policy.sections import apply_section
 from app.control_plane.policy.validate import policy_warnings, validate_policy
+from app.control_plane.secret_files import SecretFiles
 from app.control_plane.site import validate_site
 from tests.test_fleet import doc_with_fleet, fleet_fixture, price_row
 from tests.test_mcp import ALLOWED, GOOD_CONNECTOR, MCP
@@ -176,6 +177,16 @@ def test_no_message_of_an_edit_shows_what_was_typed(m):
         message = _message(*call)
         assert message, i
         _assert_clean(message, i)
+
+
+@pytest.mark.parametrize("m", MARKERS)
+def test_no_message_about_a_key_file_shows_what_was_typed(tmp_path, m):
+    files = SecretFiles(tmp_path)
+    for i, call in enumerate((lambda: files.write(f"{m}!", "x"), lambda: files.write("A", m),
+                              lambda: files.write("a", f"{m}\ud800"), lambda: files.delete(m))):
+        with pytest.raises(ValueError) as e:
+            call()
+        _assert_clean(str(e.value), i)
 
 
 def test_the_loose_documents_have_every_warning():

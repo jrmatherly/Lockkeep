@@ -23,6 +23,7 @@ messages, test data and pull requests.
 | `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
 | `app/control_plane/model.py` | Import, render and check of a whole document |
 | `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
+| `app/control_plane/secret_files.py` | Pasted keys in `SECRETS_DIR`. A document holds only `${file:/secrets/…}` |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
 
@@ -50,11 +51,12 @@ tests, so read the count of skipped tests before you say that the suite passes.
 1. The console holds no gateway credential. Every call uses the signed-in admin's own token.
 2. Every config change is a version that one replica tries before the others get it. No page writes
    to the gateway's config directly.
-3. A document never holds a secret, only `${NAME}` references. An error message never shows a value that
-   somebody typed, because it ends up in a URL and in logs.
+3. A document never holds a secret, only a reference to a variable (`${NAME}`) or to a file that the console
+   wrote. An error message never shows a value that somebody typed, because it ends up in a URL and in logs.
 4. A refusal is for what is unsafe or can't work. A choice that is only less strict gets a warning.
 5. The audit log records changes with the person who made them. Reads leave no record.
-6. The console writes nothing to disk. One copy runs, because sign-ins in progress are in memory.
+6. The console writes to one folder, `SECRETS_DIR`, and to none when that isn't set. One copy runs, because
+   sign-ins in progress are in memory.
 7. Before you add a key to `PERMITTED_POLICY_KEYS` in `fleet.py`, run `scripts/lane-bootgate.sh` to see whether
    the gateway accepts it. A new key also needs a release of the Office service, so say so in the pull request.
 8. Ask before you add a dependency.

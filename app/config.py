@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     # disabled" state. Empty = the export routes answer 401.
     control_plane_export_token: str = ""
 
+    # The folder where the console keeps pasted keys. The gateway mounts the same one at /secrets.
+    # Empty = the console keeps no key and writes nothing to disk.
+    secrets_dir: str = ""
+
     @model_validator(mode="after")
     def _control_plane_pair(self):
         if bool(self.control_plane_database_url) != bool(self.control_plane_token):
