@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import stat
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
@@ -772,7 +773,10 @@ def test_the_secrets_step_leads_to_the_field_of_a_missing_key(first_run):
                          re.S)
         save(c, "sign_in", paste_client_secret=KEY)
         save(c, "providers", paste_api_key=KEY)
-        assert "Nothing is missing" in c.get("/setup/secrets").text
+        page = c.get("/setup/secrets").text
+        assert "Nothing is missing" in page
+        # Nobody can paste these two, so the page names them here too.
+        assert "GATEWAY_JWT_SECRET" in page and "GATEWAY_POSTGRES_URL" in page
 
 
 # ---- the summary, the saved keys and the database ----
@@ -805,10 +809,18 @@ def test_a_key_whose_file_is_gone_is_missing(first_run, monkeypatch, caplog, gon
             assert "All saved" not in page and "Nothing is missing" not in page
         assert "saved on" not in c.get("/setup/sign_in").text
         assert ("can't be read" in caplog.text) == (gone == "the folder")
-        # A save of another step keeps only what is there.
-        save(c, "extras")
-        left = ["provider_main_key"] if gone == "the file" else []
-        assert list(answers()["secrets"]) == left
+        # A save of another step keeps only what is there. A folder that can't be read says nothing
+        # about that, and it may come back.
+        before, r = answers(), save(c, "extras", telemetry_url="https://otel.example.com")
+        if gone == "the folder":
+            assert "can't read" in refused(r) and "https://otel.example.com" in r.text
+            assert answers() == before and len(before["secrets"]) == 2
+            monkeypatch.setattr(main.settings, "secrets_dir", str(first_run))
+            assert "All saved" in c.get("/setup/finish").text
+        else:
+            assert r.status_code == 303
+            left = ["provider_main_key"] if gone == "the file" else []
+            assert list(answers()["secrets"]) == left
 
 
 @requires_db
@@ -828,6 +840,21 @@ def test_two_saves_at_once_keep_both_answers(first_run, monkeypatch):
                                                                  "extras")))
         assert [r.status_code for r in results] == [303] * 3
     assert set(answers()) == {"organization", "people", "extras"}
+
+
+@requires_db
+def test_a_save_that_waited_for_the_end_of_the_setup_saves_nothing(first_run):
+    with client() as c, ThreadPoolExecutor() as pool:
+        unlock(c)
+        state = c.app.state
+        c.portal.call(state.setup_lock.acquire)
+        waiting = pool.submit(save, c, "people")
+        time.sleep(0.3)
+        assert not waiting.done()
+        state.setup_state = "closed"
+        c.portal.call(state.setup_lock.release)
+        assert waiting.result().status_code == 404
+    assert answers() == {}
 
 
 @requires_db
@@ -860,13 +887,11 @@ def test_the_summary_offers_to_paste_only_where_that_works(first_run, monkeypatc
 
 
 @requires_db
-@pytest.mark.parametrize("row, warned", [
-    ("foundry", True), ("bedrock", False), ("vertex", False), ("anthropic", False),
-    ("bedrock keys", True)])
-def test_the_summary_warns_about_a_provider_that_serves_no_model(first_run, row, warned):
-    form = {"action": "add", "name": "main", **PROVIDERS[row][0]}
-    if row == "bedrock keys":
-        form["region"] = "eu-central-1"
+@pytest.mark.parametrize("row, more, warned", [
+    ("foundry", {}, True), ("bedrock", {}, False), ("vertex", {}, False), ("anthropic", {}, False),
+    ("bedrock", {"region": "eu-central-1"}, True), ("bedrock", {"region": "us-gov-west-1"}, True)])
+def test_the_summary_warns_about_a_provider_that_serves_no_model(first_run, row, more, warned):
+    form = {"action": "add", "name": "main", **PROVIDERS[row][0], **more}
     model = {"action": "add_model", "id": "claude-example", "label": "Example"}
     with client() as c:
         unlock(c)
@@ -894,7 +919,9 @@ def test_a_database_error_after_a_key_was_written(first_run, monkeypatch, caplog
         r = save(c, "sign_in", paste_client_secret=KEY)
         assert r.status_code == 503 and answers() == before
         assert "OperationalError: connection &lt;lost&gt;" in r.text
-        assert 'href="/setup/sign_in"' in r.text and "no-store" in r.headers["cache-control"]
+        assert "no-store" in r.headers["cache-control"]
+        # A link sends a GET, which not every address of a form has.
+        assert 'href="/setup">Try again' in r.text
         assert len(list(first_run.iterdir())) == 1
         assert KEY not in r.text and KEY not in caplog.text
 
@@ -911,7 +938,7 @@ def test_a_database_error_gives_a_person_a_page(first_run, monkeypatch):
             r = c.get(path)
             assert r.status_code == 500 and "<h1>" in r.text, path
             assert "SQLSTATE 42P01" in r.text and "a secret" not in r.text
-            assert f'href="{path}"' in r.text
+            assert f'href="{path}">Try again' in r.text
         r = c.get("/internal/config/active", headers={
             "Authorization": "Bearer test-supervisor-token"})
         assert r.status_code == 500 and r.json() == {"detail": "control plane database error"}

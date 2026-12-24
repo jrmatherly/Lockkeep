@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 from pathlib import Path
 from typing import Literal
@@ -152,24 +153,29 @@ async def unlock(request: Request):
 
 # ---- the steps ----
 
-def _key_files() -> dict[str, SecretFile]:
+def _key_files(must_read: bool = False) -> dict[str, SecretFile]:
     if not settings.secrets_dir:
         return {}
     try:
         return {f.file: f for f in SecretFiles(Path(settings.secrets_dir)).list()}
     except OSError as e:
         log.warning("the folder for keys can't be read: %s", type(e).__name__)
+        if must_read:
+            raise StepError("The console can't read its folder for keys, so nothing was saved. "
+                            "Check that the folder in SECRETS_DIR exists and lets the console's "
+                            "user read it") from None
         return {}
 
 
-async def _answers(request: Request) -> dict:
+async def _answers(request: Request, to_save: bool = False) -> dict:
     """The stored answers, without the names of key files that are gone. The database can outlive
-    the folder, and the gateway couldn't start without such a file."""
+    the folder, and the gateway couldn't start without such a file. A folder that can't be read
+    counts as empty on a page. A save would lose the names for good, so there it is an error."""
     answers = (await request.app.state.store.get_setup())["answers"]
     if not isinstance(answers, dict):
         return {}
     if isinstance(names := answers.get("secrets"), dict):
-        files = _key_files()
+        files = _key_files(to_save and bool(names))
         answers["secrets"] = {name: file for name, file in names.items()
                               if isinstance(file, str) and file in files}
     return answers
@@ -198,7 +204,7 @@ def _without_model(providers: list[dict], models: list[dict]) -> list[str]:
     model has another one."""
     return [p["name"] for p in providers
             if (p["provider"] == "foundry"
-                or p["provider"] == "bedrock" and not p["region"].startswith("us-"))
+                or p["provider"] == "bedrock" and not re.match("us-(?!gov-)", p["region"]))
             and not any(p["name"] in model["upstream_model"] for model in models)]
 
 
@@ -332,8 +338,10 @@ async def save_step(request: Request, step: str):
               if k.startswith(KEY_FIELD)}
     pasted = {setting: value for setting, value in pasted.items() if value.strip()}
     async with request.app.state.setup_lock:
-        old = await _answers(request)
+        _require_open(request)                   # it may have ended while this one waited
+        old = None
         try:
+            old = await _answers(request, to_save=True)
             answers = check_step(step, form, old)
             if pasted:                           # after the check, which drops outdated keys
                 _save_keys(request, step, form, pasted, answers)
@@ -343,6 +351,8 @@ async def save_step(request: Request, step: str):
                 message += " Paste the key again, because the page doesn't keep it."
             # As in `unlock`, a typed text may have no bytes, and the page needs them.
             form = {k: v.encode("utf-8", "replace").decode() for k, v in form.items()}
+            if old is None:                      # the folder for keys can't be read
+                old = await _answers(request)
             return _step_page(request, step, old, form, message)
         # When this fails, the new files stay: the database may have the answers that name them.
         await request.app.state.store.save_setup_answers(answers)

@@ -43,6 +43,20 @@ def test_migrations_are_idempotent(truncate_db):
                      "004_setup.sql"]
 
 
+def test_a_dead_connection_fails_soon(truncate_db):
+    """Without these, a query on a connection that a firewall forgot waits for 15 minutes."""
+    async def go():
+        s = await _open()
+        async with s._pool.connection() as conn:
+            options = conn.info.get_parameters()
+        await s.close()
+        return options
+
+    options = run(go())
+    assert options["tcp_user_timeout"] == "10000"            # ms
+    assert int(options["keepalives_idle"]) <= 60             # before a firewall forgets it
+
+
 def test_create_is_draft_and_listed(truncate_db):
     async def go():
         s = await _open()

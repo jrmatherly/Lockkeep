@@ -65,9 +65,10 @@ async def _db_error(request: Request, exc: Exception):
         msg = f"Control plane database error: {error_text(exc)}"
         return RedirectResponse(f"/config?error={quote(msg)}", status_code=303)
     if request.scope["path"].startswith("/setup"):
+        # The page links there, and a link sends a GET, which not every address of a form has.
+        path = request.scope["path"] if request.method == "GET" else "/setup"
         return request.app.state.templates.TemplateResponse(
-            request, "setup_error.html",
-            {"reason": error_text(exc), "path": request.scope["path"]},
+            request, "setup_error.html", {"reason": error_text(exc), "path": path},
             status_code=503 if isinstance(exc, OperationalError) else 500,
             headers={"Cache-Control": "no-store"})
     if isinstance(exc, OperationalError):

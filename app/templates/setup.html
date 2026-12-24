@@ -252,7 +252,7 @@
 <div class="container">
   <div class="container__header"><h2>Models</h2><span class="text-secondary">optional for most providers</span></div>
   <div class="container__body">
-    <p>The gateway already knows the usual Claude models. Add one here only if a provider uses another ID for it. That is so for Foundry deployments with their own names, and for Bedrock outside the US. Without it, nobody gets an answer from that provider.</p>
+    <p>The gateway already knows the usual Claude models. Add one here only if a provider uses another ID for it. That is so for Foundry deployments with their own names, and for Bedrock outside the US or in AWS GovCloud. Without it, nobody gets an answer from that provider.</p>
     {% if models %}
     <ul class="setup-rows">
       {% for m in models %}
@@ -312,7 +312,6 @@
   </ul>
   <div data-insecure-only{% if may_ask %} hidden{% endif %}>
   <p>Set each name as an environment variable of the <strong>gateway</strong>, not of this console. On Kubernetes, fill in this Secret and load it with <span class="mono">envFrom</span>. Elsewhere, use the same names. The gateway doesn't start while one of them is missing, and this page can't see whether they are set.</p>
-  <p>The gateway always needs two more: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database. The quickstart sets both.</p>
   <pre class="mono setup-template" id="key-template" tabindex="0" aria-label="A Secret for Kubernetes">apiVersion: v1
 kind: Secret
 metadata:
@@ -337,6 +336,7 @@ stringData:
   {% else %}
   <p>Nothing is missing.</p>
   {% endif %}
+  <p>The gateway also needs two variables that you can't paste here and that the quickstart sets for you: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database.</p>
   <form method="post" action="/setup/secrets"><button type="submit" class="btn btn--primary">Continue</button></form>
 </div></div>
 {% endif %}

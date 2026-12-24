@@ -54,6 +54,13 @@ STALE_CLAIM = "5 minutes"
 STALE_POD = "10 minutes"
 PRUNE_POD = "24 hours"
 
+# A firewall can drop an idle connection without telling either side. The keepalives stop it from
+# doing so. If it happens anyway, the query fails after 10 s (in ms, on Linux only), and not after
+# the kernel's 15 minutes. A timeout around the query can't do this, because psycopg waits for the
+# end of a cancelled query.
+DEAD_CONNECTION = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
+                   "keepalives_count": 3, "tcp_user_timeout": 10_000}
+
 
 class StoreError(RuntimeError):
     """A lifecycle transition the current state does not allow."""
@@ -88,7 +95,7 @@ class Store:
         # when the DB is down -- 30 s default would trip the liveness probe.
         pool = AsyncConnectionPool(
             url, min_size=1, max_size=4, open=False, timeout=10,
-            kwargs={"row_factory": dict_row},
+            kwargs={"row_factory": dict_row, **DEAD_CONNECTION},
         )
         await pool.open()
         store = cls(pool)
