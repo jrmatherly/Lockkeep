@@ -1,0 +1,1215 @@
+import html
+import time
+import types
+from pathlib import Path
+from urllib.parse import unquote
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.gateway_client import GatewayClient, GatewayError, GatewayUnreachable
+from app.main import app
+from tests.conftest import (ADMIN_GROUP, admin_claims, gateway_token, requires_db,
+                            session_cookie)
+
+FIXTURE = Path(__file__).parent / "fixtures" / "gateway.full.yaml"
+MINIMAL = Path(__file__).parent / "fixtures" / "gateway.minimal.yaml"
+
+
+def client() -> TestClient:
+    # `with` runs the lifespan, which opens the store when the env enables it.
+    return TestClient(app)
+
+
+def signed_in() -> TestClient:
+    c = TestClient(app)
+    c.cookies.set("session", session_cookie(admin_claims()))
+    return c
+
+
+def test_require_admin_lives_in_auth():
+    from app.auth import require_admin  # noqa: F401  (import is the assertion)
+
+
+def test_lifespan_sets_store_and_templates():
+    with client() as c:
+        assert hasattr(c.app.state, "store")
+        assert "group_name" in c.app.state.templates.env.globals
+
+
+def test_dashboard_redirects_when_signed_out():
+    with client() as c:
+        r = c.get("/spend/dashboard", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/signin"
+
+
+def test_signed_in_cookie_helper_is_accepted():
+    with signed_in() as c:
+        # `/` makes no gateway call (the tests have no gateway): an admin is sent
+        # to the dashboard, a non-admin to /not-authorized, signed-out to /signin.
+        r = c.get("/", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/spend/dashboard"
+
+
+def test_config_page_without_control_plane_explains():
+    # The page keys off app.state.store (set by the lifespan), not the setting,
+    # so simulate "not configured" by clearing the store for one request.
+    with signed_in() as c:
+        saved = c.app.state.store
+        c.app.state.store = None
+        try:
+            r = c.get("/config")
+        finally:
+            c.app.state.store = saved
+        assert r.status_code == 200
+        assert "not configured" in r.text
+
+
+@requires_db
+def test_import_publish_view_cancel_rollback(truncate_db):
+    with signed_in() as c:
+        # Import a config as version 1.
+        r = c.post(
+            "/config/import",
+            data={"yaml": FIXTURE.read_text(), "note": "seed from a file"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        assert "success=" in r.headers["location"]
+        page = c.get("/config").text
+        assert "seed from a file" in page and "draft" in page
+        assert "oidc:admin-sub-1" in page and "import" in page   # audit tail renders
+
+        # Publish -> candidate; cancel -> draft; publish again.
+        r = c.post("/config/versions/1/publish", follow_redirects=False)
+        assert r.status_code == 303 and "success=" in r.headers["location"]
+        assert "candidate" in c.get("/config").text
+        r = c.post("/config/versions/1/cancel", follow_redirects=False)
+        assert r.status_code == 303 and "success=" in r.headers["location"]
+        assert "candidate" not in c.get("/config").text
+        c.post("/config/versions/1/publish")
+
+        # View shows the rendered YAML and explains there is no active yet.
+        view = c.get("/config/versions/1").text
+        assert "public_url" in view and "No active version" in view
+
+        # Promote via the supervisor API so rollback has something to roll from.
+        auth = {"Authorization": "Bearer test-supervisor-token"}
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=auth)
+        c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=auth)
+
+        # A second import with a changed value diffs against the active version.
+        changed = FIXTURE.read_text().replace("port: 8080", "port: 8081")
+        c.post("/config/import", data={"yaml": changed, "note": "port 8081"},
+               follow_redirects=False)
+        view2 = c.get("/config/versions/2").text
+        assert "-  port: 8080" in view2 and "+  port: 8081" in view2
+
+        # Rollback of the active version creates a new candidate with its document.
+        r = c.post("/config/versions/1/rollback", follow_redirects=False)
+        assert r.status_code == 303
+        assert "candidate" in c.get("/config").text
+
+
+@requires_db
+def test_import_rejects_literal_secret(truncate_db):
+    with signed_in() as c:
+        leaked = FIXTURE.read_text().replace("${GATEWAY_POSTGRES_URL}", "postgres://u:p@h/db")
+        r = c.post("/config/import", data={"yaml": leaked, "note": ""}, follow_redirects=False)
+        assert r.status_code == 303
+        assert "literal secret" in unquote(r.headers["location"])
+
+
+def _store_run(coro_fn):
+    """One-shot store call from a sync test -- the pattern tests/test_store.py uses."""
+    import asyncio
+    from app.control_plane.store import Store
+    from tests.conftest import TEST_DB
+
+    async def go():
+        s = await Store.open(TEST_DB)
+        try:
+            return await coro_fn(s)
+        finally:
+            await s.close()
+
+    return asyncio.run(go())
+
+
+def seed_bad_row() -> int:
+    """A row that bypassed the validator: its stored text fails it."""
+    return _store_run(lambda s: s.create_version(
+        {"gateway": {"listen": {}}}, "listen: {}\n", "sha-bad", "oidc:tester",
+        "row that bypassed the validator"))["id"]
+
+
+@requires_db
+def test_config_lists_the_newest_ten_plus_active_and_shows_all_on_request(truncate_db):
+    ids = [seed_bad_row() for _ in range(13)]
+
+    async def activate_oldest_and_audit(s):
+        async with s._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.config_versions SET state = 'active' "
+                               "WHERE id = %s", (ids[0],))
+        for i in ids:
+            await s.audit("oidc:tester", "import", i, {})
+    _store_run(activate_oldest_and_audit)
+
+    def rows(page, section):
+        return page.split(f'id="{section}"')[1].split("</table>")[0].count("<tr>") - 1
+
+    with signed_in() as c:
+        page = c.get("/config").text
+        assert rows(page, "versions") == 11          # newest 10 + the older active row
+        assert f'href="/config/versions/{ids[0]}"' in page
+        assert f'href="/config/versions/{ids[2]}"' not in page.split('id="changes"')[0]
+        assert "11 shown of 13" in page and "10 shown of 13" in page
+        page = c.get("/config?versions=all&changes=all").text
+        assert rows(page, "versions") == 13 and rows(page, "changes") == 13
+        assert "Show latest 10" in page and "Show all" not in page
+    # retention is untouched: every version and event is still stored
+    assert _store_run(lambda s: s.count_versions()) == 13
+    assert _store_run(lambda s: s.count_audit()) == 13
+
+
+@requires_db
+def test_import_refuses_a_document_the_text_validator_rejects(truncate_db):
+    """The banner carries the validator's own line, never the value, and the refusal leaves
+    neither a version row nor an audit row."""
+    import yaml as _yaml
+    d = _yaml.safe_load(FIXTURE.read_text())
+    d["oidc"]["allowed_groups"] = "hunter2"
+    text = _yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
+    with signed_in() as c:
+        r = c.post("/config/import", data={"yaml": text, "note": "bad"}, follow_redirects=False)
+        assert r.status_code == 303
+        location = unquote(r.headers["location"])
+        assert "oidc: allowed_groups must be a non-empty list" in location
+        assert "hunter2" not in location
+    assert _store_run(lambda s: s.list_versions()) == []
+    assert _store_run(lambda s: s.list_audit()) == []      # nothing was mutated
+
+
+@requires_db
+def test_publish_refuses_a_draft_whose_stored_text_fails_the_validator(truncate_db):
+    """Save AND publish: a row that bypassed the validator is caught at publish and
+    stays a draft."""
+    vid = seed_bad_row()
+    with signed_in() as c:
+        r = c.post(f"/config/versions/{vid}/publish", follow_redirects=False)
+        assert r.status_code == 303
+        assert "top level: missing section(s)" in unquote(r.headers["location"])
+        assert "candidate" not in c.get("/config").text
+    # The refusal precedes store.audit, so a refused publish audits nothing.
+    assert _store_run(lambda s: s.list_audit()) == []
+    assert [v["state"] for v in _store_run(lambda s: s.list_versions())] == ["draft"]
+
+
+@requires_db
+def test_rollback_refuses_a_source_that_fails_the_validator_and_creates_no_draft(truncate_db):
+    vid = seed_bad_row()
+    with signed_in() as c:
+        r = c.post(f"/config/versions/{vid}/rollback", follow_redirects=False)
+        assert r.status_code == 303
+        assert "top level: missing section(s)" in unquote(r.headers["location"])
+    assert [v["id"] for v in _store_run(lambda s: s.list_versions())] == [vid]
+    # Refused BEFORE the draft is created, so there is nothing to audit either.
+    assert _store_run(lambda s: s.list_audit()) == []
+
+
+@requires_db
+def test_publish_twice_is_a_clean_error(truncate_db):
+    with signed_in() as c:
+        c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "a"})
+        c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "b"})
+        c.post("/config/versions/1/publish")
+        r = c.post("/config/versions/2/publish", follow_redirects=False)
+        assert "already the candidate" in unquote(r.headers["location"])
+
+
+def test_config_requires_admin():
+    with TestClient(app) as c:
+        r = c.get("/config", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/signin"
+
+
+@requires_db
+def test_non_admin_cannot_read_or_write_config(truncate_db):
+    """/config/* never round-trips to the gateway, so require_admin is the only gate."""
+    import psycopg
+    from tests.conftest import TEST_DB
+
+    claims = {"sub": "u1", "email": "u@example.test", "groups": ["not-the-admin-group"]}
+    with TestClient(app) as c:
+        c.cookies.set("session", session_cookie(claims))
+        assert c.get("/config", follow_redirects=False).headers["location"] == "/signin"
+        posts = [
+            ("/config/import", {"data": {"yaml": FIXTURE.read_text(), "note": ""}}),
+            ("/config/versions/1/publish", {}),
+            ("/config/versions/1/cancel", {}),
+            ("/config/versions/1/rollback", {}),
+        ]
+        for path, kw in posts:
+            r = c.post(path, follow_redirects=False, **kw)
+            assert r.status_code == 303 and r.headers["location"] == "/signin", path
+    with psycopg.connect(TEST_DB) as conn:
+        count = conn.execute("SELECT count(*) FROM control_plane.config_versions").fetchone()[0]
+        assert count == 0
+
+
+AUTH = {"Authorization": "Bearer test-supervisor-token"}
+
+
+def _promote_v1(c: TestClient) -> None:
+    c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "a"})
+    c.post("/config/versions/1/publish")
+    c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+    c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=AUTH)
+
+
+@requires_db
+def test_rollback_copy_is_byte_identical_to_source(truncate_db):
+    """JSONB reorders keys: a rollback must copy the stored text, not re-render."""
+    import psycopg
+    from tests.conftest import TEST_DB
+
+    with signed_in() as c:
+        _promote_v1(c)
+        c.post("/config/versions/1/rollback")
+        assert "Identical to the active version" in c.get("/config/versions/2").text
+    with psycopg.connect(TEST_DB) as conn:
+        rows = conn.execute(
+            "SELECT rendered_sha, rendered FROM control_plane.config_versions ORDER BY id"
+        ).fetchall()
+    assert rows[1] == rows[0]
+
+
+@requires_db
+def test_rollback_blocked_by_candidate_still_audits_the_draft(truncate_db):
+    with signed_in() as c:
+        _promote_v1(c)
+        c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "b"})
+        c.post("/config/versions/2/publish")
+        r = c.post("/config/versions/1/rollback", follow_redirects=False)
+        assert "already the candidate" in unquote(r.headers["location"])
+        page = c.get("/config").text
+        assert "rollback to v1" in page          # the draft exists ...
+        assert "from_version: 1" in page         # ... and the audit tail shows who made it
+
+
+@requires_db
+def test_untrusted_text_is_escaped_in_config_pages(truncate_db):
+    with signed_in() as c:
+        c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "<b>note</b>"})
+        c.post("/config/versions/1/publish")
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post(
+            "/internal/config/1/report",
+            json={"pod": "p", "ok": False, "failure": "<script>alert(1)</script>"},
+            headers=AUTH,
+        )
+        listing = c.get("/config").text
+        assert "<b>note</b>" not in listing and "&lt;b&gt;note" in listing
+        view = c.get("/config/versions/1").text
+        assert "<script>" not in view and "&lt;script&gt;" in view
+        flash = c.get("/config?error=<script>x</script>").text
+        assert "<script>x" not in flash
+
+
+def test_config_page_reports_a_startup_db_failure():
+    with signed_in() as c:
+        saved, saved_err = c.app.state.store, getattr(c.app.state, "store_error", None)
+        c.app.state.store = None
+        c.app.state.store_error = "PoolTimeout: couldn't get a connection"
+        try:
+            r = c.get("/config")
+        finally:
+            c.app.state.store, c.app.state.store_error = saved, saved_err
+        assert r.status_code == 200 and "database was unreachable" in r.text
+        assert "not configured" not in r.text
+
+
+def test_readyz_is_200_when_the_store_is_up_or_the_control_plane_is_off():
+    with client() as c:
+        r = c.get("/readyz")
+        assert r.status_code == 200 and r.json() == {"ready": True}
+
+
+def test_readyz_is_503_while_a_configured_store_is_down(monkeypatch):
+    from app import main as m
+    from app.control_plane.store import Store
+
+    async def refuse(url):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(m.settings, "control_plane_database_url", "postgresql://down")
+    monkeypatch.setattr(m, "STORE_RETRY_SECONDS", 3600)    # no second attempt in this test
+    monkeypatch.setattr(Store, "open", staticmethod(refuse))
+    with client() as c:
+        r = c.get("/readyz")
+        assert r.status_code == 503
+        assert r.json() == {"ready": False, "reason": "RuntimeError"}   # class only, no text
+        assert c.get("/healthz").status_code == 200    # liveness is unconditional
+
+
+def test_store_open_is_retried_in_the_background(monkeypatch):
+    from app import main as m
+    from app.control_plane.store import Store
+    calls = {"n": 0}
+
+    async def close():
+        pass
+
+    async def flaky_open(url):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError(f"attempt {calls['n']} refused")
+        return types.SimpleNamespace(close=close, opened=True)
+
+    monkeypatch.setattr(m.settings, "control_plane_database_url", "postgresql://flaky")
+    monkeypatch.setattr(m, "STORE_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(Store, "open", staticmethod(flaky_open))
+    with client() as c:
+        deadline = time.time() + 5
+        while c.app.state.store is None and time.time() < deadline:
+            time.sleep(0.02)
+        assert getattr(c.app.state.store, "opened", False) and calls["n"] == 3
+        assert c.app.state.store_error is None
+        assert c.get("/readyz").status_code == 200
+
+
+def test_config_page_lists_the_gateway_pods(truncate_db):
+    from tests.test_internal_api import AUTH, seed
+    vid = seed()
+    with signed_in() as c:
+        c.get("/internal/config/candidate", params={"pod": "pod-a"}, headers=AUTH)
+        c.post(f"/internal/config/{vid}/report", json={"pod": "pod-a", "ok": True}, headers=AUTH)
+        c.get("/internal/config/active", headers=AUTH,
+              params={"pod": "pod-a", "current_sha": "sha-1", "current_id": vid})
+        c.get("/internal/config/active", headers=AUTH,
+              params={"pod": "pod-b", "current_sha": "old", "current_id": ""})
+        c.get("/internal/config/active", headers=AUTH,
+              params={"pod": "pod-c", "current_sha": "", "current_id": ""})
+        r = c.get("/config")
+        assert r.status_code == 200 and "Gateway pods" in r.text
+
+        def row(pod):   # the pod's table row -- the versions table also says "active"
+            i = r.text.index(f"<td class=\"mono\">{pod}</td>")
+            return r.text[i:i + 500]
+
+        assert "badge--success\">active" in row("pod-a")
+        assert "badge--warning\">behind" in row("pod-b")
+        assert "badge--warning\">unversioned" in row("pod-c")
+
+
+def test_config_page_marks_a_pod_that_stopped_polling_as_stale(truncate_db):
+    """The frozen-table case: a pod served the active sha, then went silent, and
+    nothing else polls -- so nothing prunes. The page must not say `active` in green
+    about a pod nobody can find."""
+    import psycopg
+    from tests.conftest import TEST_DB
+    from tests.test_internal_api import AUTH, seed
+    vid = seed()
+    with signed_in() as c:
+        c.get("/internal/config/candidate", params={"pod": "gone"}, headers=AUTH)
+        c.post(f"/internal/config/{vid}/report", json={"pod": "gone", "ok": True}, headers=AUTH)
+        c.get("/internal/config/active", headers=AUTH,
+              params={"pod": "gone", "current_sha": "sha-1", "current_id": vid})
+        c.get("/internal/config/active", headers=AUTH,         # would be `behind`
+              params={"pod": "gone-behind", "current_sha": "old", "current_id": ""})
+        c.get("/internal/config/active", headers=AUTH,         # would be `unversioned`
+              params={"pod": "gone-nosha", "current_sha": "", "current_id": ""})
+        with psycopg.connect(TEST_DB) as conn:
+            conn.execute(
+                "UPDATE control_plane.pod_status SET seen_at = now() - interval '11 minutes'")
+        r = c.get("/config")
+        assert r.status_code == 200
+
+        def row(pod):
+            i = r.text.index(f"<td class=\"mono\">{pod}</td>")
+            return r.text[i:i + 500]
+
+        assert "badge--warning\">stale" in row("gone")
+        assert "badge--success" not in row("gone")
+        # `stale` is decided before the sha, so it beats the other two arms as well.
+        assert "badge--warning\">stale" in row("gone-behind")
+        assert "badge--warning\">stale" in row("gone-nosha")
+        assert "<span class=\"mono\">stale</span>" in r.text     # the legend explains it
+
+
+def test_config_pages_turn_a_db_outage_into_the_banner_redirect(truncate_db, monkeypatch):
+    import psycopg
+
+    async def down(*a, **kw):
+        raise psycopg.OperationalError("connection refused")
+
+    with signed_in() as c:
+        monkeypatch.setattr(c.app.state.store, "get_version", down)
+        r = c.get("/config/versions/1", follow_redirects=False)
+        assert r.status_code == 303
+        assert r.headers["location"].startswith("/config?error=Control%20plane%20database")
+
+
+def _import_fixture(c) -> None:
+    c.post("/config/import", data={"yaml": FIXTURE.read_text(), "note": "base"},
+           follow_redirects=False)
+
+
+@requires_db
+def test_models_page_lists_bare_rows_and_every_one_can_go(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        page = c.get("/config/models?version=1").text
+        assert "claude-opus-5" in page and "claude-fable-5" in page
+        assert "claude-opus-5[1m]" not in page        # an older twin is never its own line
+        assert "Add model" in page
+        assert page.count("/config/models/remove") == 5   # the fixture's bare rows
+        assert "badge--info\">required" not in page
+
+
+@requires_db
+def test_add_model_creates_a_draft_with_one_row_and_audits_it(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        r = c.post("/config/models/add?version=1",
+                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   follow_redirects=False)
+        assert r.status_code == 303
+        assert "success=" in r.headers["location"]
+    versions = _store_run(lambda s: s.list_versions())
+    assert len(versions) == 2
+    rendered = versions[0]["rendered"]
+    assert "claude-opus-6" in rendered and "claude-opus-6[1m]" not in rendered
+    assert [a["action"] for a in _store_run(lambda s: s.list_audit())][0] == "catalog_edit"
+
+
+@requires_db
+def test_make_default_drafts_the_model_first_without_losing_any(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        r = c.post("/config/models/promote?version=1", data={"model_id": "claude-sonnet-5"},
+                   follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+        page = c.get("/config/models?version=2").text
+        # five bare rows: every one but the first offers the button
+        assert page.count('action="/config/models/promote') == 4
+        assert "first row is Claude Desktop" in page
+    new, old = _store_run(lambda s: s.list_versions())[:2]
+    ids = [[m["id"] for m in ver["document"]["gateway"]["models"]] for ver in (new, old)]
+    assert ids[0][:2] == ["claude-sonnet-5", "claude-sonnet-5[1m]"]
+    assert sorted(ids[0]) == sorted(ids[1])
+    audit = _store_run(lambda s: s.list_audit())[0]
+    assert audit["action"] == "catalog_edit" and audit["detail"]["action"] == "promote"
+
+
+@requires_db
+def test_removing_the_auto_mode_model_creates_a_draft(truncate_db):
+    import yaml as _yaml
+    d = _yaml.safe_load(FIXTURE.read_text())
+    d["managed"]["policies"][-1]["cli"]["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = \
+        "claude-opus-5[1m]"
+    with signed_in() as c:
+        c.post("/config/import", data={"yaml": _yaml.safe_dump(d, sort_keys=False, width=1000),
+                                       "note": "base"}, follow_redirects=False)
+        r = c.post("/config/models/remove?version=1", data={"model_id": "claude-sonnet-5"},
+                   follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+    assert "id: claude-sonnet-5" not in _store_run(lambda s: s.list_versions())[0]["rendered"]
+    audit = _store_run(lambda s: s.list_audit())[0]
+    assert audit["action"] == "catalog_edit" and audit["detail"]["action"] == "remove"
+
+
+@requires_db
+def test_relabel_moves_both_halves(truncate_db):
+    with signed_in() as c:
+        _import_fixture(c)
+        c.post("/config/models/relabel?version=1",
+               data={"model_id": "claude-opus-5", "label": "Opus 5.1"}, follow_redirects=False)
+    rendered = _store_run(lambda s: s.list_versions())[0]["rendered"]
+    import yaml as _yaml
+    rows = {m["id"]: m for m in _yaml.safe_load(rendered)["models"]}
+    assert rows["claude-opus-5"]["label"] == rows["claude-opus-5[1m]"]["label"] == "Opus 5.1"
+
+
+@requires_db
+def test_removing_a_row_an_env_pin_points_at_is_refused_by_the_validator(truncate_db):
+    """The cli.env pins are a different section edited on a different page; the editor never
+    touches them. render_checked is what catches the orphan, and the banner must carry the
+    validator's OWN line -- this is the coupling that makes a catalog edit non-obvious."""
+    with signed_in() as c:
+        _import_fixture(c)
+        before = len(_store_run(lambda s: s.list_versions()))
+        r = c.post("/config/models/remove?version=1", data={"model_id": "claude-opus-5"},
+                   follow_redirects=False)
+        assert r.status_code == 303
+        loc = unquote(r.headers["location"])
+        assert "names a model that is not in models" in loc, loc
+    assert len(_store_run(lambda s: s.list_versions())) == before
+
+
+@requires_db
+def test_a_catalog_edit_carries_the_policy_section_forward_unchanged(truncate_db):
+    """`_catalog_save` calls validate_document as well as render_checked. On the raw fixture
+    validate_document is a no-op (no policy, no mcp), so deleting it leaves the suite green.
+    This exercises the base shape where it actually does work."""
+    from app.control_plane.model import (attach_policy, import_gateway_yaml,
+                                         render_gateway_yaml, sha256_of)
+    from tests.test_policy_merge import policy_with_lane
+    from tests.test_policy_model import FIXTURE as POLICY_BASE
+    doc = attach_policy(import_gateway_yaml(POLICY_BASE.read_text()), policy_with_lane())
+    rendered = render_gateway_yaml(doc)
+    vid = _store_run(lambda s: s.create_version(
+        doc, rendered, sha256_of(rendered), "oidc:tester", "policy base"))["id"]
+    with signed_in() as c:
+        r = c.post(f"/config/models/add?version={vid}",
+                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   follow_redirects=False)
+        assert r.status_code == 303, r.headers.get("location")
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+    new = _store_run(lambda s: s.list_versions())[0]
+    # Equality, not presence: a mutator that emptied policy to {} would pass `"policy" in`.
+    # (The mcp half is covered at unit level -- test_catalog.py -- because POLICY_BASE carries
+    # no document-level mcp section; the name says policy only for that reason.)
+    assert new["document"]["policy"] == doc["policy"], "a catalog edit must not alter policy"
+    assert "claude-opus-6" in new["rendered"]
+
+
+@requires_db
+def test_the_models_page_explains_instead_of_looping_when_the_store_is_down(truncate_db):
+    """A GET that redirects to ITSELF loops forever while the control plane is unreachable --
+    the admin gets ERR_TOO_MANY_REDIRECTS instead of the banner. /config explains; this page
+    must send them there, as /config/policy does."""
+    from app.main import app as _app
+    with signed_in() as c:
+        saved = getattr(_app.state, "store", None)
+        _app.state.store = None
+        try:
+            for path in ("/config/models", "/config/mcp"):
+                r = c.get(path, follow_redirects=False)
+                assert r.status_code == 303
+                assert r.headers["location"].startswith("/config?"), path
+        finally:
+            _app.state.store = saved
+
+
+@requires_db
+def test_a_catalog_edit_still_runs_validate_document_not_only_the_text_validator(truncate_db):
+    """`_catalog_save` calls validate_document AND render_checked, and only the first catches a
+    document carrying both a hand-authored `gateway.managed` and a `policy` section: the render
+    DERIVES managed from the policy, so the rendered text comes out clean and the text
+    validator passes it. Without this test, deleting validate_document would leave the suite
+    green."""
+    from app.control_plane.model import (attach_policy, import_gateway_yaml,
+                                         render_gateway_yaml, sha256_of)
+    from tests.test_policy_merge import policy_with_lane
+    from tests.test_policy_model import FIXTURE as POLICY_BASE
+    doc = attach_policy(import_gateway_yaml(POLICY_BASE.read_text()), policy_with_lane())
+    rendered = render_gateway_yaml(doc)
+    doc["gateway"]["managed"] = {"policies": [{"match": {}}]}     # the second source
+    vid = _store_run(lambda s: s.create_version(
+        doc, rendered, sha256_of(rendered), "oidc:tester", "two managed sources"))["id"]
+    before = len(_store_run(lambda s: s.list_versions()))
+    with signed_in() as c:
+        r = c.post(f"/config/models/add?version={vid}",
+                   data={"model_id": "claude-opus-6", "label": "Opus 6"},
+                   follow_redirects=False)
+        assert r.status_code == 303
+        assert "one source only" in unquote(r.headers["location"]), unquote(r.headers["location"])
+    assert len(_store_run(lambda s: s.list_versions())) == before
+
+
+def test_a_member_of_the_second_admin_group_is_a_console_admin(monkeypatch):
+    # Console admins == gateway admins: any GUID in ADMIN_GROUP gates the UI, not only [0].
+    # Negative control (a group in neither) stays refused -- same session shape.
+    from app.config import settings
+    first, second = "11111111-2222-3333-4444-555555555555", "00000000-0000-4000-8000-000000000005"
+    monkeypatch.setattr(settings, "admin_group", f"{first},{second}")
+    with TestClient(app) as c:
+        c.cookies.set("session", session_cookie(
+            {"sub": "u2", "email": "second@example.test", "groups": [second]}))
+        assert c.get("/config", follow_redirects=False).status_code == 200
+        c.cookies.set("session", session_cookie(
+            {"sub": "u3", "email": "x@example.test", "groups": ["not-an-admin-group"]}))
+        assert c.get("/config", follow_redirects=False).headers["location"] == "/signin"
+
+
+def test_index_routes_each_admin_group_member_to_the_dashboard(monkeypatch):
+    # Both list positions reach the dashboard (a [0]-only OR a [-1]-only regression fails
+    # one of them); an empty groups claim is the first assertion of the /not-authorized
+    # redirect anywhere in the suite. No DB needed: index() never touches the store.
+    from app.config import settings
+    first, second = "11111111-2222-3333-4444-555555555555", "00000000-0000-4000-8000-000000000005"
+    monkeypatch.setattr(settings, "admin_group", f"{first},{second}")
+    with TestClient(app) as c:
+        for g in (first, second):
+            c.cookies.set("session", session_cookie({"sub": g, "groups": [g]}))
+            assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
+        c.cookies.set("session", session_cookie({"sub": "u", "groups": []}))
+        assert c.get("/", follow_redirects=False).headers["location"] == "/not-authorized"
+
+
+def test_an_empty_admin_group_is_logged_at_boot_not_silent(monkeypatch, caplog):
+    # ADMIN_GROUP="," boots healthy and locks everyone out by design (no validator --
+    # the documented `ADMIN_GROUP=y` smoke must keep booting); the log is the one place
+    # that says why every sign-in lands on /not-authorized.
+    import logging
+    from app.config import settings
+    monkeypatch.setattr(settings, "admin_group", ",")
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        with TestClient(app):
+            pass
+    assert "ADMIN_GROUP resolves to an EMPTY list" in caplog.text
+
+
+@requires_db
+def test_a_broken_yaml_import_keeps_the_pasted_text_out_of_the_url(truncate_db):
+    broken = "listen: {}\noidc:\n  client_secret: 'hunter2-secret' oops\n"
+    with signed_in() as c:
+        r = c.post("/config/import", data={"yaml": broken, "note": ""}, follow_redirects=False)
+    error = unquote(r.headers["location"])
+    assert r.status_code == 303 and "not valid YAML" in error and "line 3" in error
+    assert "hunter2" not in error
+
+
+WARNING_HEADING = "Less strict than the defaults"
+
+
+def _import(c, text: str, note: str = "") -> None:
+    r = c.post("/config/import", data={"yaml": text, "note": note}, follow_redirects=False)
+    assert "success=" in r.headers["location"], unquote(r.headers["location"])
+
+
+@requires_db
+def test_a_version_page_lists_its_warnings(truncate_db):
+    with signed_in() as c:
+        _import(c, FIXTURE.read_text())
+        _import(c, FIXTURE.read_text().replace("ttl_hours: 8", "ttl_hours: 24"))
+        assert WARNING_HEADING not in c.get("/config/versions/1").text
+        page = c.get("/config/versions/2").text
+    section = page.split('id="warnings"')[1].split("Diff against")[0]      # above the diff
+    assert f"<h2>{WARNING_HEADING}" in section
+    assert section.count("<li>") == 1 and "ttl_hours is above 8" in section
+
+
+@requires_db
+def test_the_versions_table_counts_warnings_beside_publish(truncate_db):
+    with signed_in() as c:
+        _import(c, FIXTURE.read_text())
+        _import(c, FIXTURE.read_text().replace("ttl_hours: 8", "ttl_hours: 24"))
+        _import(c, MINIMAL.read_text())
+        page = c.get("/config").text
+
+        def row(n):
+            return page.split(f'<a href="/config/versions/{n}">')[1].split("</tr>")[0]
+
+        assert "warning" not in row(1)
+        for n, count in ((2, "1 warning"), (3, "3 warnings")):
+            assert f'<a href="/config/versions/{n}#warnings">{count}</a>' in row(n)
+            confirm = row(n).split('data-confirm="')[1].split('"')[0]
+            assert f"This version has {count}, listed on its page." in confirm
+        c.post("/config/versions/3/publish")
+        page = c.get("/config").text
+        assert "#warnings" not in row(3)                 # nothing to publish on this row
+
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post("/internal/config/3/report", json={"pod": "p", "ok": True}, headers=AUTH)
+        page = c.get("/config").text
+        assert "Roll back to this" in row(3)             # it publishes a copy, warnings included
+        assert '<a href="/config/versions/3#warnings">3 warnings</a>' in row(3)
+        confirm = row(3).split('data-confirm="')[1].split('"')[0]
+        assert "This version has 3 warnings, listed on its page." in confirm
+
+
+@requires_db
+def test_a_second_view_does_not_count_the_warnings_again(truncate_db, monkeypatch):
+    import asyncio
+    from app.control_plane import model
+    real, calls = model.document_warnings, []
+
+    def counted(document, rendered):
+        with pytest.raises(RuntimeError):                # not on the loop that answers the polls
+            asyncio.get_running_loop()
+        calls.append(rendered)
+        return real(document, rendered)
+    monkeypatch.setattr(model, "document_warnings", counted)
+    with signed_in() as c:
+        _import(c, MINIMAL.read_text())
+        assert "3 warnings" in c.get("/config").text and len(calls) == 1
+        assert "3 warnings" in c.get("/config").text and len(calls) == 1
+        _import(c, FIXTURE.read_text())
+        c.get("/config")
+        assert len(calls) == 2                           # only the new version
+
+
+@requires_db
+def test_a_count_is_not_shared_with_another_database(truncate_db):
+    """The same ID and text, but a fleet section that the text doesn't show."""
+    import psycopg
+    from tests.conftest import TEST_DB
+    signature = {"policy": {"isDesktopExtensionSignatureRequired": False}}
+    for extra, count in (({}, "3 warnings"), ({"fleet": signature}, "5 warnings")):
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("TRUNCATE control_plane.config_versions RESTART IDENTITY")
+        _store_run(lambda s: s.create_version(
+            {"gateway": {}, **extra}, MINIMAL.read_text(), "same-sha", "oidc:tester", ""))
+        with signed_in() as c:
+            assert f'<a href="/config/versions/1#warnings">{count}</a>' in c.get("/config").text
+
+
+def test_the_cached_counts_are_bounded(monkeypatch):
+    import asyncio
+    from app.control_plane import model
+    monkeypatch.setattr(model, "WARNING_COUNTS_MAX", 2)
+    counts = {}
+    versions = [{"id": i, "rendered_sha": "s", "rendered": MINIMAL.read_text(),
+                 "document": {"gateway": {}}, "created_at": "t"} for i in range(4)]
+    asyncio.run(model.count_warnings(counts, versions))
+    assert [v["warnings"] for v in versions] == [3] * 4
+    assert list(counts) == [(2, "t", "s"), (3, "t", "s")]
+
+
+def test_a_count_is_not_reused_for_a_version_of_another_time():
+    """A restored database can give the same ID and text to another document."""
+    import asyncio
+    from app.control_plane import model
+    signature = {"policy": {"isDesktopExtensionSignatureRequired": False}}
+    first = {"id": 1, "rendered_sha": "s", "rendered": MINIMAL.read_text(), "created_at": 1,
+             "document": {"gateway": {}}}
+    second = {**first, "created_at": 2, "document": {"gateway": {}, "fleet": signature}}
+    counts = {}
+    for version, count in ((first, 3), (second, 5)):
+        asyncio.run(model.count_warnings(counts, [version]))
+        assert version["warnings"] == count
+
+
+@requires_db
+def test_warnings_from_the_policy_and_the_fleet_are_listed_too(truncate_db):
+    from app.control_plane.model import (attach_policy, import_gateway_yaml, render_checked,
+                                         sha256_of)
+    from tests.test_policy_merge import fleet_section, policy_with_lane
+    from tests.test_policy_model import FIXTURE as POLICY_BASE
+    policy, fleet = policy_with_lane(), fleet_section()
+    policy["base"]["wslInheritsWindowsSettings"] = False
+    fleet["policy"]["isDesktopExtensionSignatureRequired"] = False
+    doc = attach_policy(import_gateway_yaml(POLICY_BASE.read_text()), policy, fleet=fleet)
+    text = render_checked(doc)
+    vid = _store_run(lambda s: s.create_version(
+        doc, text, sha256_of(text), "oidc:tester", ""))["id"]
+    with signed_in() as c:
+        section = c.get(f"/config/versions/{vid}").text.split('id="warnings"')[1]
+    items = section.split("</ul>")[0]
+    assert items.count("wslInheritsWindowsSettings") == 1
+    assert items.count("isDesktopExtensionSignatureRequired") == 1
+
+
+@requires_db
+def test_warnings_do_not_block_publish(truncate_db):
+    with signed_in() as c:
+        _import(c, MINIMAL.read_text())
+        r = c.post("/config/versions/1/publish", follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+    assert [v["state"] for v in _store_run(lambda s: s.list_versions())] == ["candidate"]
+
+
+@requires_db
+def test_a_warning_escapes_html(truncate_db, monkeypatch):
+    """No real warning quotes the document, so this one is made up."""
+    monkeypatch.setattr("app.control_plane.routes.document_warnings",
+                        lambda document, rendered: ["<script>alert(1)</script>"])
+    with signed_in() as c:
+        _import(c, FIXTURE.read_text())
+        page = c.get("/config/versions/1").text
+    assert "<script>alert" not in page
+    assert "<li>&lt;script&gt;alert(1)&lt;/script&gt;</li>" in page
+
+
+CONFIG_PAGES = ("/config", "/config/policy", "/config/mcp", "/config/models", "/config/fleet",
+                "/config/served")
+GATEWAY_PAGES = ("/spend/dashboard", "/spend/limits", "/spend/audit", "/groups", "/models")
+
+
+@pytest.fixture
+def empty_gateway(monkeypatch):
+    """A gateway with no data, whose policy has no desktop block."""
+    async def answer(self, request):
+        if request.url.path == "/user/bootstrap":
+            return httpx.Response(404, json={"error": {"message": "no desktop policy"}})
+        return httpx.Response(200, json={"data": []})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+
+
+@requires_db
+def test_every_page_opens_before_the_first_import(truncate_db, empty_gateway):
+    with signed_in() as c:
+        for path in (*CONFIG_PAGES, *GATEWAY_PAGES):
+            assert c.get(path, follow_redirects=False).status_code == 200, path
+
+
+@requires_db
+def test_every_page_opens_on_a_minimal_config(truncate_db, empty_gateway):
+    with signed_in() as c:
+        _import(c, MINIMAL.read_text())
+        drafts = [f"{p}?version=1" for p in CONFIG_PAGES if p not in ("/config", "/config/served")]
+
+        def all_open():
+            for path in (*CONFIG_PAGES, *drafts, "/config/fleet?groups=authors",
+                         "/config/mcp?groups=authors", "/config/versions/1", *GATEWAY_PAGES):
+                assert c.get(path, follow_redirects=False).status_code == 200, path
+            # No policy section, so there is nothing to export. The page says so.
+            r = c.get("/config/versions/1/export.tar", follow_redirects=False)
+            assert r.status_code == 303 and "policy" in unquote(r.headers["location"])
+            assert c.get(r.headers["location"]).status_code == 200
+
+        all_open()                                       # as a draft
+        c.post("/config/versions/1/publish")
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=AUTH)
+        assert _store_run(lambda s: s.get_active())["id"] == 1
+        all_open()                                       # as the active version
+
+
+UNREACHABLE = [
+    httpx.ConnectError("[Errno 61] Connection refused"),
+    httpx.ConnectError("[Errno 8] nodename nor servname provided, or not known"),
+    httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+    httpx.ConnectTimeout(""), httpx.ReadTimeout(""),
+    httpx.LocalProtocolError("Illegal header value b'Bearer test-bearer'"),
+]
+
+
+@pytest.fixture(params=UNREACHABLE, ids=["refused", "dns", "tls", "connect", "read", "header"])
+def unreachable_gateway(request, monkeypatch):
+    async def fail(self, _):
+        raise request.param
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fail)
+    return request.param
+
+
+def _says_unreachable(text: str) -> bool:
+    text = html.unescape(text)
+    assert "test-bearer" not in text
+    return "The console couldn't reach the gateway" in text and "GATEWAY_BASE_URL" in text
+
+
+def test_every_page_opens_while_the_gateway_is_unreachable(unreachable_gateway):
+    with signed_in() as c:
+        for path in GATEWAY_PAGES:
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 200 and _says_unreachable(r.text), path
+            assert r.text.count('class="alert alert--error"') == 1, path
+
+
+def test_a_write_that_gets_no_answer_says_that_the_gateway_may_have_it(unreachable_gateway):
+    with signed_in() as c:
+        for path, data in (("/spend/limits/create", {"scope_type": "organization",
+                                                     "amount_dollars": "5", "period": "monthly"}),
+                           ("/spend/limits/abc/delete", {})):
+            page = html.unescape(c.post(path, data=data).text)     # that page can't load either
+            assert _says_unreachable(page), path
+            for words in ("may have received the change", "Could not load spend limits"):
+                assert words in page, (path, words)
+
+
+def test_sign_in_says_that_the_gateway_is_unreachable(unreachable_gateway):
+    with client() as c:
+        r = c.post("/signin/start")
+    assert r.status_code == 200 and _says_unreachable(r.text)
+    assert 'action="/signin/start"' in r.text                      # to try again
+
+
+def test_a_sign_in_poll_survives_an_unreachable_gateway(unreachable_gateway, monkeypatch):
+    from app import main
+    monkeypatch.setitem(main._pending_devices, "code", {})
+    with client() as c:
+        for _ in range(2):                                         # the code is still pending
+            r = c.post("/signin/poll", json={"device_code": "code"})
+            assert r.status_code == 200 and r.json()["status"] == "pending"
+            assert _says_unreachable(r.json()["message"])
+
+
+@requires_db
+def test_a_refused_insert_keeps_the_document_out_of_the_page_and_the_log(truncate_db, caplog):
+    """Postgres quotes the failing row in DETAIL, and the row holds the document."""
+    import psycopg
+    from app.control_plane.routes import _db_banner
+    from tests.conftest import TEST_DB
+
+    host = "canary.example"          # named here: a stack in the log shows source lines
+    text = MINIMAL.read_text().replace("gateway.example.com", host)
+    table = "ALTER TABLE control_plane.config_versions"
+    with signed_in() as c, psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute(f"{table} ADD CONSTRAINT refuse CHECK (note <> 'refused')")
+        try:
+            with pytest.raises(psycopg.errors.CheckViolation) as refused:
+                _store_run(lambda s: s.create_version(
+                    {"x": host}, "text", "sha", "oidc:tester", "refused"))
+            assert host in str(refused.value)                        # what must not get out
+            banner = _db_banner(refused.value)
+            r = c.post("/config/import", data={"yaml": text, "note": "refused"},
+                       follow_redirects=False)
+        finally:
+            conn.execute(f"{table} DROP CONSTRAINT refuse")
+    location = unquote(r.headers["location"])
+    assert r.status_code == 303 and location.startswith("/config?error=")
+    for shown in (banner, location):
+        assert "CheckViolation (SQLSTATE 23514)" in shown
+        assert host not in shown and "Failing row" not in shown
+    assert caplog.text.count("CheckViolation (SQLSTATE 23514)") == 2
+    assert "in create_version" in caplog.text                        # the traceback stays
+    assert host not in caplog.text and "Failing row" not in caplog.text
+
+
+@requires_db
+def test_a_database_message_that_quotes_a_value_is_not_shown(truncate_db):
+    """The first line of an error can quote a value too, not only its DETAIL."""
+    import psycopg
+    from app.control_plane.store import error_text
+    from tests.conftest import TEST_DB
+    with psycopg.connect(TEST_DB) as conn:
+        with pytest.raises(psycopg.DataError) as e:
+            conn.execute("SELECT %s::text::int", ("hunter2",))
+    assert "hunter2" in str(e.value)
+    assert error_text(e.value) == "InvalidTextRepresentation (SQLSTATE 22P02)"
+
+
+def test_a_connection_error_still_says_why():
+    import psycopg
+    from app.control_plane.store import error_text
+    assert error_text(psycopg.OperationalError("connection refused")) == \
+        "OperationalError: connection refused"
+
+
+NOT_A_GATEWAY = [
+    httpx.Response(200, text="<html>SECRET-PAGE</html>"),
+    httpx.Response(200, content=b"\xff\xfeSECRET-PAGE"),
+    httpx.Response(204),
+    httpx.Response(302, headers={"location": "https://example.com/SECRET-PAGE"}),
+    *(httpx.Response(200, json=body) for body in (
+        ["SECRET-PAGE"], "SECRET-PAGE", None, 7, {"data": "SECRET-PAGE"}, {"data": None},
+        {"data": ["SECRET-PAGE"]}, {"data": [["SECRET-PAGE"]]})),
+]
+
+
+@pytest.fixture(params=NOT_A_GATEWAY)
+def another_website(request, monkeypatch):
+    async def answer(self, _):
+        sent = request.param                              # a response can be read only once
+        return httpx.Response(sent.status_code, headers=sent.headers, content=sent.content)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    return request.param
+
+
+def test_every_page_opens_when_another_website_answers(another_website):
+    with signed_in() as c:
+        for path in GATEWAY_PAGES:
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 200 and _says_unreachable(r.text), path
+            assert "SECRET-PAGE" not in r.text, path
+
+
+def test_a_write_and_a_sign_in_that_another_website_answers(another_website, monkeypatch):
+    from app import main
+    monkeypatch.setitem(main._pending_devices, "code", {})
+    with signed_in() as c:
+        for path, data in (("/spend/limits/create", {"scope_type": "organization",
+                                                     "amount_dollars": "5", "period": "monthly"}),
+                           ("/spend/limits/abc/delete", {})):
+            r = c.post(path, data=data)
+            assert r.status_code == 200 and _says_unreachable(r.text), path
+            assert "SECRET-PAGE" not in r.text, path
+    with client() as c:
+        r = c.post("/signin/start")
+        assert r.status_code == 200 and _says_unreachable(r.text)
+        r = c.post("/signin/poll", json={"device_code": "code"})
+        assert r.json()["status"] == "pending" and _says_unreachable(r.json()["message"])
+
+
+@pytest.mark.parametrize("path,row", [
+    ("/spend/limits", {"id": "x", "amount": "5", "period": "monthly"}),
+    ("/spend/limits", {"scope": {"type": "user"}, "period": "monthly"}),
+    ("/spend/limits", {"scope": {"type": "rbac_group", "rbac_group_id": ["g"]}, "amount": "5"}),
+    ("/spend/limits", {"scope": "organization", "amount": "5"}),
+    ("/groups", {"scope": {"type": "rbac_group", "rbac_group_id": {}}, "amount": "5"}),
+    ("/spend/dashboard", {"amount": "5", "period_to_date_spend": "1"}),
+    ("/spend/dashboard", {"scope": {}, "amount": None}),
+    ("/spend/dashboard", {"scope": {}, "amount": None, "period_to_date_spend": "1",
+                          "groups": 5}),
+    ("/spend/dashboard", {"scope": {}, "amount": None, "period_to_date_spend": "1",
+                          "groups": [["g"]]}),
+    ("/spend/dashboard", {"scope": {}, "amount": None, "period_to_date_spend": "1",
+                          "actor": "me"}),
+    ("/spend/audit", {"after": "x"}),
+    ("/spend/audit", {"before": {"scope": ["x"]}}),
+    ("/spend/audit", {"after": {"scope": {"type": "rbac_group", "rbac_group_id": ["g"]}}}),
+    ("/models", "claude"),
+])
+def test_a_row_of_the_wrong_shape_is_a_banner(path, row, monkeypatch):
+    async def answer(self, _):
+        return httpx.Response(200, json={"data": [row]})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    with signed_in() as c:
+        r = c.get(path)
+        assert r.status_code == 200 and _says_unreachable(r.text)
+
+
+def test_rows_with_only_what_the_pages_need_are_shown(monkeypatch):
+    rows = {
+        "/v1/organizations/spend_limits": {
+            "id": "lim-1", "scope": {"type": "organization"}, "amount": None, "extra": [1]},
+        "/v1/organizations/spend_limits/effective": {
+            "scope": {"type": "user", "user_id": "user-1"}, "amount": "500",
+            "period_to_date_spend": None, "groups": None},
+        "/v1/organizations/spend_limits/audit": {"action": "created", "after": None},
+        "/v1/models": {"id": "claude-opus-5"}}
+
+    async def answer(self, request):
+        return httpx.Response(200, json={"data": [rows[request.url.path]]})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    with signed_in() as c:
+        for path, text in (("/spend/limits", "lim-1"), ("/spend/dashboard", "user-1"),
+                           ("/spend/audit", "Created"), ("/models", "claude-opus-5"),
+                           ("/groups", "Groups")):
+            page = c.get(path).text
+            assert text in page and "alert--error" not in page, path
+
+
+@pytest.mark.parametrize("answer,status,message", [
+    (httpx.Response(400, json={"error": "authorization_pending"}), "pending", None),
+    (httpx.Response(429, json={"error": "slow_down"}), "pending", None),
+    (httpx.Response(429, json={"error": {"type": "rate_limit", "message": "Too many"}}),
+     "pending", "Too many"),
+    (httpx.Response(429, text="Slow"), "pending", "HTTP 429 without a message"),
+    (httpx.Response(500, json={"error": "server_error"}), "pending", "server_error"),
+    (httpx.Response(502, text="<html>"), "pending", "HTTP 502 without a message"),
+    (httpx.Response(503, text=""), "pending", "HTTP 503 without a message"),
+    (httpx.Response(401, json={"error": "invalid_client"}), "error", "invalid_client"),
+    (httpx.Response(400, json={"error": "access_denied", "error_description": "You said no"}),
+     "error", "You said no"),
+    (httpx.Response(400, json={"error": "expired_token"}), "error", "expired_token"),
+    (httpx.Response(400, json=["x"]), "error", "HTTP 400 without a message"),
+    (httpx.Response(400, text="Bad request"), "error", "HTTP 400 without a message"),
+    (httpx.Response(200, json={"access_token": "no-jwt"}), "error", "no valid token"),
+    (httpx.Response(200, json={"access_token": "a.WzFd.c"}), "error", "no valid token"),
+])
+def test_what_a_sign_in_poll_makes_of_the_answer(answer, status, message, monkeypatch):
+    from app import main
+
+    async def send(self, _):
+        return answer
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setitem(main._pending_devices, "code", {})
+    with client() as c:
+        r = c.post("/signin/poll", json={"device_code": "code"})
+        assert ("code" in main._pending_devices) == (status == "pending")   # a retry needs it
+    assert r.status_code == 200 and r.json()["status"] == status
+    assert (message or "") in r.json().get("message", "")
+    assert r.json().get("slow_down", False) == ("slow_down" in answer.text)     # RFC 8628, 3.5
+
+
+def sign_in(c: TestClient, monkeypatch, claims: dict) -> httpx.Response:
+    from app import main
+
+    async def send(self, _):
+        return httpx.Response(200, json={"access_token": gateway_token(claims)})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setitem(main._pending_devices, "code", {})
+    return c.post("/signin/poll", json={"device_code": "code"})
+
+
+def test_an_admin_in_many_groups_can_sign_in(monkeypatch):
+    groups = [ADMIN_GROUP, *(f"00000000-0000-4000-8000-{n:012}" for n in range(39))]
+    with client() as c:
+        r = sign_in(c, monkeypatch, {**admin_claims(), "groups": groups})
+        assert r.json() == {"status": "complete", "redirect": "/spend/dashboard"}
+        assert len(r.headers["set-cookie"]) <= 4096      # this client has no limit, a browser has
+        assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
+
+
+def test_a_sign_in_whose_cookie_a_browser_would_drop_says_why(monkeypatch):
+    """A browser drops a cookie of more than 4096 bytes without an error."""
+    sizes = {}
+    for length in range(1500, 2100):
+        with client() as c:
+            r = sign_in(c, monkeypatch, {**admin_claims(), "exp": 4102444800, "x": "x" * length})
+        cookie = r.headers.get("set-cookie", "")
+        assert ("session=" in cookie) == (r.json()["status"] == "complete")
+        sizes[length] = len(cookie)
+        if not cookie:
+            break
+    assert 4090 < max(sizes.values()) <= 4096        # the last one that fits is stored
+    assert "too large" in r.json()["message"] and "too many groups" in r.json()["message"]
+    assert "identity provider" in r.json()["message"]
+
+
+def test_a_session_without_a_readable_token_is_signed_out(monkeypatch):
+    monkeypatch.setattr("tests.conftest.gateway_token", lambda claims: "no-jwt")
+    with signed_in() as c:
+        assert c.get("/", follow_redirects=False).headers["location"] == "/signin"
+
+
+@pytest.mark.parametrize("amount", ["inf", "1e999", "-inf", "nan", "x"])
+def test_a_cap_that_is_not_an_amount_is_a_banner(amount):
+    with signed_in() as c:
+        r = c.post("/spend/limits/create", follow_redirects=False, data={
+            "scope_type": "organization", "amount_dollars": amount, "period": "monthly"})
+    assert r.status_code == 303
+    assert unquote(r.headers["location"]) == "/spend/limits?error=Invalid amount"
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.Response(502, text="<html>SECRET-PAGE</html>"),
+    httpx.Response(403, json=["SECRET-PAGE"]),
+    httpx.Response(500, json={"error": {"message": {"x": "SECRET-PAGE"}}}),
+    httpx.Response(404, text=""),
+])
+def test_an_error_answer_without_a_message_shows_its_status_only(answer, monkeypatch):
+    async def send(self, _):
+        return answer
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    with signed_in() as c:
+        page = c.get("/spend/limits").text
+    assert f"HTTP {answer.status_code} without a message" in page
+    assert "SECRET-PAGE" not in page
+
+
+def _chain(e) -> list:
+    return [e, *_chain(e.__context__), *_chain(e.__cause__)] if e else []
+
+
+@pytest.mark.parametrize("fail", [httpx.ConnectError("refused"), httpx.ReadTimeout(""),
+                                  httpx.Response(200, text="<html>")])
+def test_no_exception_in_the_chain_holds_the_request(fail):
+    """The request's headers hold the admin's bearer."""
+    import asyncio
+
+    def handler(request):
+        if isinstance(fail, httpx.Response):
+            return fail
+        fail.request = request
+        raise fail
+    gateway = GatewayClient(base_url="https://gw.test", bearer_token="t")
+    gateway._transport = httpx.MockTransport(handler)
+    with pytest.raises(GatewayUnreachable) as e:
+        asyncio.run(gateway.list_spend_limits())
+    assert _chain(e.value) == [e.value]
+
+
+@pytest.mark.parametrize("token", ["SECRET-é", "SECRET-\n", "SECRET-\0", "SECRET "])
+def test_a_token_that_no_header_can_hold_asks_for_a_new_sign_in(token):
+    import asyncio
+
+    gateway = GatewayClient(base_url="https://gw.test", bearer_token=token)
+    gateway._transport = httpx.MockTransport(lambda _: httpx.Response(200, json={}))
+    with pytest.raises(GatewayError) as e:
+        asyncio.run(gateway.list_spend_limits())
+    assert _chain(e.value) == [e.value] and "SECRET" not in str(e.value)
+    assert "sign in again" in e.value.message and "GATEWAY_BASE_URL" not in e.value.message
+
+
+def test_an_error_without_text_shows_only_its_name(monkeypatch):
+    async def refuse(self, _):
+        raise httpx.ConnectError("")
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
+    with signed_in() as c:
+        assert "reach the gateway (ConnectError). Check" in html.unescape(c.get("/models").text)

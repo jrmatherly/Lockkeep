@@ -1,0 +1,100 @@
+# Lockkeep
+
+A web console for the [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway). Admins use
+it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop. The name is
+temporary.
+
+> **This project isn't ready to use yet.** There is no release, no published image and no install guide, and
+> the config format can still change.
+
+## What it does
+
+- **Versions.** Every change to the gateway's config is a numbered version with a diff. You can go back to an
+  old one.
+- **Safe publishing.** One gateway replica tries a new version first. If it doesn't become ready, it goes back
+  to the previous config, and the other replicas never see the new one.
+- **Checks.** The console refuses settings that are unsafe or can't work. It shows a warning for a setting
+  that is less strict than the recommended one, and leaves the choice to you.
+- **Spend.** It shows what each person has spent, and sets caps for a user, a group or the organization.
+- **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
+
+It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
+
+## What is in the repository
+
+| Folder | What it is |
+|---|---|
+| `app/` | The console, a Python web application |
+| `gateway/` | An image that runs the gateway and tries new versions. [More](gateway/README.md) |
+| `docs/` | The guides below |
+| `dev/` | The whole stack on one machine. [More](dev/README.md) |
+
+The console's Fleet lane page also has settings for the Office service, which configures the Claude add-in for
+Microsoft 365. That service isn't published yet.
+
+- [Sign in and manage spend](docs/console.md)
+- [Which configuration page to use](docs/configuration-pages.md)
+- [Publish a configuration](docs/publish-runbook.md)
+- [Export API](docs/export-api-contract.md)
+
+## Try it
+
+Follow [Run the whole stack on your machine](dev/README.md). You need Docker and
+[uv](https://docs.astral.sh/uv/), but no Claude account.
+
+## Settings
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `GATEWAY_BASE_URL` | yes | The gateway's address |
+| `ADMIN_GROUP` | yes | The groups that may use the console, separated by commas |
+| `SESSION_SECRET_KEY` | yes | A long random value that signs the session cookie |
+| `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only |
+| `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |
+| `CONTROL_PLANE_TOKEN` | with the database | The token that the gateway's supervisor uses |
+| `CONTROL_PLANE_EXPORT_TOKEN` | for the export and the Office service | A read-only token. It must differ from the one above |
+| `GROUP_NAMES` | no | Display names for group IDs, as JSON |
+
+Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on
+a private network.
+
+## Run the tests
+
+```bash
+uv sync --all-groups
+docker compose -f dev/docker-compose.yml up -d --wait postgres
+export CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test
+.venv/bin/python -m pytest -q
+```
+
+Without the database variable, pytest skips the tests that need it. Only one test run at a time can use a
+database.
+
+Before your first commit, install the checks that look for secrets and private names. They need
+[pre-commit](https://pre-commit.com/) and [gitleaks](https://github.com/gitleaks/gitleaks).
+
+```bash
+pre-commit install -t pre-commit -t commit-msg
+export LEAK_CHECK_PUBLIC_ONLY=1     # you don't have the extra rules
+```
+
+If a check refuses a host, use `example.com` instead. You can commit from any address. An address in the commit
+message, such as in a `Signed-off-by` line, must be a GitHub `noreply` address. The `Co-authored-by` lines that
+GitHub adds when it merges a pull request may have any address.
+
+## Similar projects
+
+- [AWS's governance sample](https://github.com/aws-samples/sample-governance-for-claude-apps-gateway-on-aws)
+  has an admin console for the gateway on AWS.
+- [Anthropic's Enterprise Admin Console](https://claude.com/docs/third-party/claude-desktop/admin-console)
+  manages Claude Desktop settings. Anthropic hosts it, and it doesn't run a gateway.
+
+This project runs on any platform that runs containers, and it also covers Claude Code and spend caps.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE). Part of the console started from an
+[AWS sample](https://github.com/aws-samples/sample-claude-apps-gateway-on-aws). [NOTICE](NOTICE) lists what
+came from other projects.
+
+This project isn't affiliated with Anthropic. Claude is a trademark of Anthropic.

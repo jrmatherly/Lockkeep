@@ -1,0 +1,1074 @@
+"""The config validator: what it refuses, what it only warns about, and what it must accept.
+
+Every case is TEXT (load a fixture, change the dict, dump, validate), because text is what the
+validator reads. Each row names the exact message it expects: one bad value often trips several
+rules, and a looser check would stay green with the rule under test deleted."""
+import copy
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+
+from app.control_plane import validate_gateway_config as v
+from app.control_plane.model import (ConfigError, _secret_paths, import_gateway_yaml,
+                                     render_gateway_yaml, validate_gateway)
+
+ROOT = Path(__file__).resolve().parent.parent
+FULL_FILE = ROOT / "tests" / "fixtures" / "gateway.full.yaml"
+FULL = FULL_FILE.read_text()
+MINIMAL = (ROOT / "tests" / "fixtures" / "gateway.minimal.yaml").read_text()
+SCRIPT = ROOT / "scripts" / "validate-gateway-config.py"
+STD = "00000000-0000-4000-8000-000000000001"
+REF = "${SOME_SECRET}"
+# In pieces, so that the leak checks don't take it for a real key.
+PEM_LINES = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7", "Qm9ndXNLZXlNYXRlcmlhbA+/k="]
+PEM_PARTS = [PEM_LINES[0][:9], PEM_LINES[0][-9:], PEM_LINES[1][:9], PEM_LINES[1][-6:]]
+PEM = "\n".join([f"-----BEGIN {'PRIVATE'} KEY-----", *PEM_LINES, f"-----END {'PRIVATE'} KEY-----"])
+NARROW = re.sub(r"(?m)^([A-Za-z0-9+/=]{12,})$", lambda m: "\n".join(
+    m[0][i:i + 12] for i in range(0, len(m[0]), 12)), PEM)       # wrapped at 12 characters
+
+
+def dump(d) -> str:
+    return yaml.safe_dump(d, sort_keys=False, allow_unicode=True, width=1000)
+
+
+def changed(text: str, *changes) -> str:
+    d = yaml.safe_load(text)
+    for change in changes:
+        change(d)
+    return dump(d)
+
+
+def _walk(d, path):
+    for p in path:
+        d = d[p]
+    return d
+
+
+def put(*path_and_value):
+    *path, key, value = path_and_value
+
+    def change(d):
+        _walk(d, path)[key] = copy.deepcopy(value)
+    return change
+
+
+def drop(*path):
+    return lambda d: _walk(d, path[:-1]).pop(path[-1])
+
+
+def add(*path_and_value):
+    *path, value = path_and_value
+    return lambda d: _walk(d, path).append(copy.deepcopy(value))
+
+
+def several(*changes):
+    def change(d):
+        for c in changes:
+            c(d)
+    return change
+
+
+def grant(groups):
+    return {"match": {"groups": groups}, "desktop": {"managedMcpServers": []}}
+
+
+def first_policy(policy):
+    return lambda d: d["managed"]["policies"].insert(0, policy)
+
+
+def model(model_id, label="X", **upstream_model):
+    return {"id": model_id, "label": label,
+            "upstream_model": upstream_model or {"anthropic": model_id}}
+
+
+def one_row_per_model(floor):
+    """No [1m] anywhere: one row per model, defaults by plain ID."""
+    def change(d):
+        d["models"] = [m for m in d["models"] if not m["id"].endswith("[1m]")]
+        cli = d["managed"]["policies"][-1]["cli"]
+        cli["minimumVersion"] = cli["requiredMinimumVersion"] = floor
+        for k, val in cli["env"].items():
+            cli["env"][k] = str(val).removesuffix("[1m]")
+    return change
+
+
+def without_sonnet_5(d):
+    d["models"] = [m for m in d["models"] if m["id"].removesuffix("[1m]") != "claude-sonnet-5"]
+    d["managed"]["policies"][-1]["cli"]["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = \
+        "claude-opus-5[1m]"
+
+
+CLI = ("managed", "policies", -1, "cli")
+DESKTOP = ("managed", "policies", -1, "desktop")
+MARKET = (*DESKTOP, "allowedPluginMarketplaces", 0)
+FORWARD = ("telemetry", "forward_to", 0)
+ANTHROPIC = {"provider": "anthropic", "auth": {"api_key": REF}}
+BEDROCK = {"provider": "bedrock", "region": "us-east-1"}
+URL_RULE = "must be an https:// URL"
+
+
+def certificate(**assertion):
+    """Sign-in with a certificate, as the gateway expects it: no client_secret."""
+    return several(drop("oidc", "client_secret"),
+                   put("oidc", "token_endpoint_auth_method", "private_key_jwt"),
+                   put("oidc", "client_assertion", {
+                       "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}",
+                       **assertion}))
+
+
+def desktop_mcp(**entry):
+    return put(*DESKTOP, "managedMcpServers", [
+        {"name": "a", "transport": "http", "url": "https://mcp.example.com", **entry}])
+
+
+def http_hook(**headers):
+    return put("managed", "policies", -1, "cli", "hooks", {"PostToolUse": [{"hooks": [{
+        "type": "http", "url": "https://hooks.example.com/audit", "headers": headers,
+        "allowedEnvVars": ["HOOK_TOKEN"]}]}]})
+
+
+def respell(name):
+    """The gateway reads Claude Code settings under `code`, `cli` or `settings`."""
+    def change(d):
+        base = d["managed"]["policies"][-1]
+        base[name] = base.pop("cli")
+    return change
+
+
+def helper_under(name):
+    return several(respell(name), put("managed", "policies", -1, name, "apiKeyHelper", "x"))
+
+
+REFUSALS = [
+    # Top level
+    *[(1, drop(k), f"top level: missing section(s) {k}")
+      for k in ("listen", "oidc", "session", "store", "upstreams")],
+    (1, put("extra", 1), "top level: unknown key(s) (hidden). Allowed: listen, "),
+    (1, put("load_test_mode", {"enabled": True}), "top level: unknown key(s) load_test_mode"),
+    (1, put(5, 1), "top level: unknown key(s) (hidden)"),
+    (1, put("limits", 5), "top level: limits must be a mapping"),
+    (1, put("enforcement", None), "top level: enforcement must be a mapping"),
+    (1, put("models", {}), "top level: models must be a list"),
+    (1, put("auto_include_builtin_models", "false"),
+     "top level: auto_include_builtin_models must be true or false"),
+    *[(1, put("login_notice", bad), "login_notice: must be a text of 1 to 500 characters")
+      for bad in ("", "  ", "x" * 501)],
+    (1, put("login_notice", "\N{GRINNING FACE}" * 251),       # the limit counts UTF-16 units
+     "login_notice: must be a text of 1 to 500 characters"),
+    (1, put("login_notice", ["x"]), "top level: login_notice must be a string"),
+    # listen
+    (2, put("listen", "trusted_proxies", "10.0.0.0/8"), "listen: trusted_proxies must be a list"),
+    (2, put("listen", "trusted_proxies", None), "listen: trusted_proxies must be a list"),
+    (2, put("listen", "trusted_proxies", ["proxy.example.com"]),
+     "listen: trusted_proxies must be a list"),
+    (2, put("listen", "trusted_proxies", [10]), "listen: trusted_proxies must be a list"),
+    (2, put("listen", "trusted_proxies", ["10.0.0.0/255.0.0.0"]),
+     "listen: trusted_proxies must be a list"),
+    (3, drop("listen", "public_url"), "listen: public_url is required"),
+    (3, put("listen", {"host": "127.0.0.2"}), "listen: public_url is required"),
+    # oidc
+    (5, put("oidc", "allowed_groups", []), "oidc: allowed_groups must be a non-empty list"),
+    (5, put("oidc", "allowed_groups", None), "oidc: allowed_groups must be a non-empty list"),
+    (5, put("oidc", "allowed_groups", "authors"), "oidc: allowed_groups must be a non-empty list"),
+    (5, put("oidc", "allowed_groups", [STD, " "]), "oidc: allowed_groups must be a non-empty"),
+    (5, put("oidc", "allowed_groups", [7]), "oidc: allowed_groups must be a non-empty list"),
+    (6, put("oidc", "allowed_email_domains", "example.com"),
+     "oidc: allowed_email_domains must be a non-empty list"),
+    (6, put("oidc", "allowed_email_domains", []),
+     "oidc: allowed_email_domains must be a non-empty list"),
+    (6, put("oidc", "groups_claim", ["groups"]), "oidc: groups_claim must be a string"),
+    (6, put("oidc", "userinfo_fallback", "yes"), "oidc: userinfo_fallback must be true or false"),
+    (7, drop("oidc", "client_secret"), "oidc: client_secret is required"),
+    (7, put("oidc", "client_secret", [REF]), "oidc: client_secret is required"),
+    (7, drop("oidc", "client_id"), "oidc: client_id must be a non-empty string"),
+    (7, put("oidc", "client_secret", 5), "oidc: client_secret is required"),
+    (7, put("oidc", "token_endpoint_auth_method", "none"),
+     "oidc: token_endpoint_auth_method must be one of"),
+    (7, put("oidc", "token_endpoint_auth_method", None),
+     "oidc: token_endpoint_auth_method must be one of"),
+    (7, several(certificate(), put("oidc", "client_secret", REF)),
+     "oidc: client_secret must be removed with private_key_jwt"),
+    (7, several(certificate(), drop("oidc", "client_assertion")),
+     "oidc: client_assertion needs private_key_pem and certificate_pem"),
+    (7, several(certificate(), drop("oidc", "client_assertion", "private_key_pem")),
+     "oidc: client_assertion needs private_key_pem and certificate_pem"),
+    (7, several(certificate(), drop("oidc", "client_assertion", "certificate_pem")),
+     "oidc: client_assertion needs private_key_pem and certificate_pem"),
+    (7, certificate(passphrase="${X}"),
+     "oidc: client_assertion needs private_key_pem and certificate_pem"),
+    (7, put("oidc", "client_assertion", {}),
+     "oidc: client_assertion is only for token_endpoint_auth_method private_key_jwt"),
+    *[(4, put("oidc", "discovery_url", f"https://idp.example.com/{path}"),
+       "oidc: discovery_url must have /.well-known/ in its path")
+      for path in ("openid", ".well-known/../openid", ".well-known/x/..", ".well-known/%2E./x")],
+    (4, put("oidc", "discovery_url", "https://idp.example.com/x?a=/.well-known/"),
+     "oidc: discovery_url must have /.well-known/ in its path"),
+    # session, store
+    *[(8, put("session", "ttl_hours", bad), "session: ttl_hours must be a whole number")
+      for bad in ("8", 0, -1, 1.5, True, None)],
+    (8, drop("session", "ttl_hours"), "session: ttl_hours must be a whole number"),
+    (22, drop("session", "jwt_secret"), "session: jwt_secret is required"),
+    (10, drop("store", "postgres_url"), "store: postgres_url is required"),
+    (10, put("store", "postgres_url", [REF]), "store: postgres_url is required"),
+    # enforcement: only the type, `false` is a warning
+    (9, put("enforcement", "fail_closed_on_error", "yes"),
+     "enforcement: fail_closed_on_error must be true or false"),
+    # upstreams
+    (11, put("upstreams", []), "upstreams: at least one upstream"),
+    (11, put("upstreams", ["x"]), "upstreams[0]: must be a mapping"),
+    (11, put("upstreams", 0, "provider", "openai"), "upstreams[0]: provider must be one of"),
+    (11, add("upstreams", ANTHROPIC), "upstreams[1]: another upstream already has this name"),
+    (11, add("upstreams", {**BEDROCK, "name": "anthropic"}),
+     "upstreams[1]: another upstream already has this name"),
+    (11, put("upstreams", 0, "name", ""), "upstreams[0]: name must be a non-empty string"),
+    (11, put("upstreams", 0, "auth", "x"), "upstreams[0]: auth must be a mapping"),
+    (11, put("upstreams", 0, "auth", {}), "upstreams[0]: anthropic needs auth"),
+    (11, drop("upstreams", 0, "auth"), "upstreams[0]: anthropic needs auth"),
+    (11, add("upstreams", {"provider": "bedrock"}), "upstreams[1]: bedrock needs region"),
+    (11, add("upstreams", {"provider": "vertex", "region": "us-east5"}),
+     "upstreams[1]: vertex needs project_id"),
+    (11, put("upstreams", 0, "headers", ["x"]), "upstreams[0]: headers must map names to strings"),
+    (11, put("upstreams", 0, "headers", {"x-source": 5}),
+     "upstreams[0]: headers must map names to strings"),
+    # models
+    (14, add("models", model("claude-opus-5", "Opus 5")), "models[9]: another row already has"),
+    (14, add("models", model("claude-haiku-4-5[1m]", "Haiku 4.5", anthropic="claude-haiku-4-5")),
+     "models[9]: claude-haiku-4-5[1m] must not exist"),
+    (14, add("models", model("claude-opus-5[1m]x", anthropic="claude-opus-5")),
+     "models[9]: [1m] may only end an id"),
+    (14, drop("models", 0), "models[4]: a [1m] row needs a row with the same id without [1m]"),
+    (15, put("models", 5, "label", "Opus"), "models[5]: a [1m] row must have the same label"),
+    (16, put("models", 5, "upstream_model", "anthropic", "claude-opus-4-8"),
+     "models[5]: a [1m] row must have the same upstream_model"),
+    (16, put("models", 0, "upstream_model", "openai", "x"),
+     "models[0]: upstream_model has a key that is not the name of an upstream"),
+    (16, put("models", 0, "upstream_model", {}), "models[0]: upstream_model must map"),
+    (16, put("models", 0, "upstream_model", "anthropic", "claude-opus-5[1m]"),
+     "models[0]: each upstream_model value must be a model id without [1m]"),
+    (16, put("models", 0, "upstream_model", "anthropic", ""),
+     "models[0]: each upstream_model value must be a model id without [1m]"),
+    (17, add("models", None), "models[9]: must be a mapping"),
+    (17, put("models", 0, "id", 5), "models[0]: id must be a non-empty string"),
+    (17, put("models", 0, "label", 5), "models[0]: label must be a string"),
+    # telemetry
+    (18, put("telemetry", "forward_to", {}), "telemetry: forward_to must be a list of mappings"),
+    (18, put("telemetry", "forward_to", ["x"]), "telemetry: forward_to must be a list of map"),
+    (18, put(*FORWARD, "url", "http://otel.example.com"), "telemetry: forward_to[0].url must be"),
+    (18, put(*FORWARD, "url", "http://localhost:4318"), "telemetry: forward_to[0].url must be"),
+    (18, drop(*FORWARD, "url"), "telemetry: forward_to[0].url must be"),
+    (18, put(*FORWARD, "logs", "yes"), "telemetry: forward_to[0].logs must be true or false"),
+    (18, put(*FORWARD, "headers", ["x"]), "telemetry: forward_to[0].headers must map"),
+    *[(22, put(*FORWARD, "headers", name, value),
+       "secrets: telemetry.forward_to[0].headers.")
+      for name, value in (("Authorization", "Basic dXNlcjpwYXNz"), ("authorization", "abc"),
+                          ("Proxy-Authorization", "Basic dXNlcjpwYXNz"),
+                          ("Authorization", "Basic dXNlcjpwYXNz ${X}"),
+                          ("Authorization", "dXNlcjpwYXNz01 ${X}"),
+                          ("Authorization", "hunterpassword ${X}"))],
+    # admin
+    *[(20, put("admin", "admin_groups", bad), "admin: admin_groups must be a non-empty list")
+      for bad in ([], ["authors", ""], [7], "authors", None)],
+    (20, drop("admin"), "admin: admin_groups must be a non-empty list"),
+    (21, put("admin", "group_limit_mode", "sum"), "admin: group_limit_mode must be min or max"),
+    (21, put("admin", "group_limit_mode", None), "admin: group_limit_mode must be min or max"),
+    (21, put("admin", "blocked_message", 5), "admin: blocked_message must be a string"),
+    (19, put("admin", "write_keys", 5), "admin: write_keys must be a list"),
+    (19, put("admin", "write_keys", [{"id": "a"}]), "admin: write_keys must be a list"),
+    (19, put("admin", "write_keys", [{"id": "a", "key": REF}] * 2),
+     "admin: write_keys must not repeat an id"),
+    # secrets
+    (22, put("oidc", "client_secret", "hunter2-literal"),
+     "secrets: oidc.client_secret must be a ${ENV} reference"),
+    (22, put("oidc", "client_secret", "${X}-literal"),
+     "secrets: oidc.client_secret must be a ${ENV} reference"),
+    (22, put("oidc", "client_secret", None),
+     "secrets: oidc.client_secret must be a ${ENV} reference"),
+    (22, put("session", "jwt_secret", ["literal", "${X}"]),
+     "secrets: session.jwt_secret must be a ${ENV} reference"),
+    (22, put("session", "jwt_secret", []),
+     "secrets: session.jwt_secret must be a ${ENV} reference"),
+    (22, put("session", "jwt_secret", {"a": ["${X}", {"b": "literal"}]}),
+     "secrets: session.jwt_secret must be a ${ENV} reference"),
+    (22, put("upstreams", 0, "auth", "api_key", 12345678),
+     "secrets: upstreams[0].auth.api_key must be a ${ENV} reference"),
+    (22, put("admin", "blocked_message", "use sk-ABCD1234EFGH"),
+     "secrets: admin.blocked_message holds a literal secret"),
+    (22, put("session", "jwt_secret", {"a": "${X}"}),
+     "secrets: session.jwt_secret must be a ${ENV} reference"),
+    (22, put("session", "jwt_secret", [["${X}"]]),
+     "secrets: session.jwt_secret must be a ${ENV} reference"),
+    (22, put("upstreams", 0, "auth", "api_key", ["${X}"]),
+     "secrets: upstreams[0].auth.api_key must be a ${ENV} reference"),
+    (22, put("admin", "write_keys", 0, "key", ["${X}"]),
+     "secrets: admin.write_keys[0].key must be a ${ENV} reference"),
+    (22, put("admin", "write_keys", 0, "key", {"a": "${X}"}),
+     "secrets: admin.write_keys[0].key must be a ${ENV} reference"),
+    (22, certificate(private_key_pem=PEM),
+     "secrets: oidc.client_assertion.private_key_pem must be a ${ENV} reference"),
+    (22, certificate(private_key_pem="hunter2"),
+     "secrets: oidc.client_assertion.private_key_pem must be a ${ENV} reference"),
+    (22, put("admin", "blocked_message", f"see {PEM}"),
+     "secrets: admin.blocked_message holds a literal secret"),
+    *[(22, put("upstreams", 0, "headers", {name: "literal"}),
+       "secrets: upstreams[0].headers.(hidden) must be a ${ENV} reference, not a literal")
+      for name in ("X-AuthToken", "AuthToken-V2", "ApiKey2", "Authentication", "X-Auth",
+                   "xSecretValue", "X-Access-Token", "X-Subscription-Key2", "X-Author-Token",
+                   "X-Auth-Mode-Key", "X-Auth-Modes")],
+    *[(22, put("upstreams", 0, "headers", {name: value}), "secrets: upstreams[0].headers.")
+      for name, value in (("X-Proxy-Auth", "literal"), ("x-proxy-token", "literal"),
+                          ("X-Api-Key", "literal"), ("X-Sessionkey", "literal"),
+                          ("X-Auth", "sk-abcdefghijklmnop ${X}"), ("X-Auth", "literal ${X}"),
+                          ("X-Source", "sk-abcdefghijklmnop ${X}"),
+                          ("X-Auth-Token-V2", "literal"), ("X-ProxyAuth", "literal"),
+                          ("Proxy-Authorization", "literal"),
+                          ("Cookie", "literal"), ("Authorization", "Basic dXNlcjpwYXNz"),
+                          ("X-Proxy-Auth", ["${X}"]))],
+    *[(22, desktop_mcp(headers={name: value}),
+       "secrets: managed.policies[0].desktop.managedMcpServers[0].headers.")
+      for name, value in (("Authorization", "Basic dXNlcjpwYXNz"), ("X-Proxy-Auth", "literal"),
+                          ("Authorization", "Bearer ${X}"), ("X-Source", "${X}"))],
+    *[(22, http_hook(**{name: value}),
+       "secrets: managed.policies[0].cli.hooks.(hidden)[0].hooks[0].headers.")
+      for name, value in (("Authorization", "Bearer literal"), ("Authorization", "literal"),
+                          ("Authorization", "Bearer literal $HOOK_TOKEN"),
+                          ("Authorization", "Bearer $HOOK_TOKEN-literal"),
+                          ("Authorization", "$HOOK_TOKEN literal"),
+                          ("Authorization", "hunterpassword $HOOK_TOKEN"),
+                          ("Authorization", "sk-abcdefghijklmnop $HOOK_TOKEN"),
+                          ("X-Source", "sk-abcdefghijklmnop $HOOK_TOKEN"),
+                          ("Authorization", "${HOOK_TOKEN}"),
+                          ("X-Source", "Bearer literal$HOOK_TOKEN"))],
+    (22, put("upstreams", 0, "headers", {"X-Proxy-Auth": "$PROXY_TOKEN"}),
+     "secrets: upstreams[0].headers.(hidden) must be a ${ENV} reference"),
+    (22, put(*CLI, "env", "A", "Bearer $HOOK_TOKEN"),
+     "secrets: managed.policies[0].cli.env.(hidden) holds a literal secret"),
+    (22, put(*CLI, "managedMcpServers", {"design-token": {"type": "http", "headers": {
+        "Authorization": "Basic dXNlcjpwYXNz"}}}),
+     "secrets: managed.policies[0].cli.managedMcpServers.(hidden).headers.Authorization holds"),
+    (22, put("store", "postgres_url", "$${GATEWAY_POSTGRES_URL}"), "secrets: $${ is a leftover"),
+    # policies
+    (23, put("managed", {}), "managed.policies: must be a non-empty list of mappings"),
+    (23, put("managed", "policies", []), "managed.policies: must be a non-empty list of mappings"),
+    (23, add("managed", "policies", grant([STD])), "managed.policies: the last policy must be"),
+    (23, drop("managed", "policies", -1, "match"), "managed.policies: the last policy must be"),
+    (23, first_policy({"match": {}, "desktop": {"managedMcpServers": []}}),
+     "managed.policies[0]: only the last policy may match everyone"),
+    (23, first_policy(grant([])), "managed.policies[0]: only the last policy may match everyone"),
+    (23, first_policy(grant("authors")), "managed.policies[0]: match.groups must be a list"),
+    (23, first_policy(grant([STD, 7])), "managed.policies[0]: match.groups must be a list"),
+    (24, first_policy({"match": {"groups": [STD]}, "cli": {"env": {}}}),
+     "managed.policies[0]: a policy for a group may only set desktop.managedMcpServers"),
+    (24, first_policy({"match": {"groups": [STD]},
+                       "desktop": {"managedMcpServers": [], "chatTabEnabled": True}}),
+     "managed.policies[0]: a policy for a group may only set desktop.managedMcpServers"),
+    (24, first_policy(grant(["authors"])),
+     "managed.policies[0]: match.groups has a group that is not in oidc.allowed_groups"),
+    # Claude Code settings
+    *[(25, helper_under(name), f"managed.policies[0]: {name} must not set apiKeyHelper")
+      for name in ("cli", "code", "settings")],
+    (25, put("managed", "policies", -1, "code", {}),
+     "managed.policies[0]: use only one of code, cli and settings"),
+    (25, put("managed", "policies", -1, "cli", 3), "managed.policies[0]: cli must be a mapping"),
+    *[(25, put(*CLI, key, bad), f"managed.policies[0]: cli.{key} must be a version")
+      for key in ("minimumVersion", "requiredMinimumVersion")
+      for bad in ("latest", "2.1", "2.1.300-beta", "2.1.300\n", 2.1, None)],
+    (25, put(*CLI, "env", []), "managed.policies[0]: cli.env must be a mapping"),
+    (25, put(*CLI, "permissions", 3), "managed.policies[0]: cli.permissions must be a mapping"),
+    (25, put(*CLI, "env", "ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-6[1m]"),
+     "cli.env.ANTHROPIC_DEFAULT_SONNET_MODEL names a model that is not in models"),
+    (25, put(*CLI, "env", "ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-5[1m][1m]"),
+     "cli.env.ANTHROPIC_DEFAULT_SONNET_MODEL names a model that is not in models"),
+    (25, put(*CLI, "env", "ANTHROPIC_CUSTOM_MODEL_OPTION", "claude-fable-9"),
+     "cli.env.ANTHROPIC_CUSTOM_MODEL_OPTION names a model that is not in models"),
+    (25, put(*CLI, "env", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "claude-haiku-4-5[1m]"),
+     "cli.env.ANTHROPIC_DEFAULT_HAIKU_MODEL must not end with [1m]"),
+    (25, put(*CLI, "permissions", "disableBypassPermissionsMode", "enable"),
+     "cli.permissions.disableBypassPermissionsMode may only be disable"),
+    (25, put(*CLI, "parentSettingsBehavior", "replace"),
+     "cli.parentSettingsBehavior may only be merge or first-wins"),
+    *[(25, put(*CLI, "allowManagedMcpServersOnly", bad),
+       "cli.allowManagedMcpServersOnly may only be true or false") for bad in ("yes", 1, None)],
+    (25, put(*CLI, "claudeMd", None), "managed.policies[0]: cli.claudeMd must be a string"),
+    *[(25, several(respell(name), put("managed", "policies", -1, name, key, "x")),
+       f"managed.policies[0]: {name} must not set {key}, which can lock every user out")
+      for name in v.SETTINGS_KEYS for key in sorted(v.FORBIDDEN_KEYS)],
+    *[(25, several(respell(name), put("managed", "policies", -1, name, "env", key, bad)),
+       f"managed.policies[0]: {name}.env.{key} must be an https:// URL")
+      for name in v.SETTINGS_KEYS for key in v.ADDRESSES
+      for bad in ("http://gateway.example.com", "https://user@gateway.example.com", "", 5, None)],
+    # Desktop settings
+    *[(26, desktop_mcp(**entry), "managed.policies[0]: desktop.managedMcpServers[0] must not "
+       + words) for entry, words in (
+        ({"transport": "stdio"}, "use the stdio transport"),
+        *(({key: "x"}, f"set {key}") for key in sorted(v.MCP_REFUSED_KEYS)))],
+    (24, first_policy({"match": {"groups": [STD]}, "desktop": {"managedMcpServers": [
+        {"name": "a", "transport": "http", "url": "https://mcp.example.com"},
+        {"name": "b", "transport": "stdio"}]}}),
+     "managed.policies[0]: desktop.managedMcpServers[1] must not use the stdio transport"),
+    *[(26, put(*DESKTOP, "managedMcpServers", bad),
+       "managed.policies[0]: desktop.managedMcpServers must be a list of mappings")
+      for bad in ({"a": {"command": "x"}}, "x", ["x"], None)],
+    *[(26, put(*DESKTOP, key, "x"), f"managed.policies[0]: desktop.{key} stops the gateway")
+      for key in ("inferenceModels", "otlpEndpoint", "otlpProtocol", "otlpResourceAttributes")],
+    (26, put("managed", "policies", -1, "desktop", None),
+     "managed.policies[0]: desktop must be a mapping"),
+    (26, put(*DESKTOP, "builtinToolPolicy", []),
+     "managed.policies[0]: desktop.builtinToolPolicy must map tool names"),
+    (26, put(*DESKTOP, "builtinToolPolicy", "Task", "blocked"),
+     "managed.policies[0]: desktop.builtinToolPolicy must map tool names"),
+    (26, put(*DESKTOP, "allowedPluginMarketplaces", ["x"]),
+     "managed.policies[0]: desktop.allowedPluginMarketplaces must be a list of mappings"),
+    (26, put(*MARKET, "ref", None),
+     "managed.policies[0]: desktop.allowedPluginMarketplaces[0].ref must be a string"),
+    # client addresses. The fixture trusts 10.42.0.0/16.
+    *[(28, put("access_control", {"allow_cidrs": bad}),
+       "access_control: allow_cidrs must be a non-empty list")
+      for bad in ([], None, "10.0.0.0/8", ["10.0.0.0/8", "not-a-cidr"], [10])],
+    *[(28, put("access_control", {"deny_cidrs": bad}), "access_control: deny_cidrs must be a list")
+      for bad in (None, "10.0.0.0/8", ["bogus"], [10])],
+    (28, put("access_control", {"allow_cidrs": ["10.0.0.0/8"], "alow": 1}),
+     "access_control: unknown key(s) (hidden). Allowed: allow_cidrs, "),
+    (28, put("access_control", {"allow_cidrs": ["172.16.0.0/12"]}),
+     "access_control: allow_cidrs must cover every listen.trusted_proxies entry"),
+    (28, put("access_control", {"allow_cidrs": ["10.42.1.0/24"]}),
+     "access_control: allow_cidrs must cover every listen.trusted_proxies entry"),
+    *[(28, put("access_control", {"allow_cidrs": ["10.0.0.0/8"], "deny_cidrs": [deny]}),
+       "access_control: deny_cidrs must not overlap listen.trusted_proxies")
+      for deny in ("10.42.0.0/16", "10.0.0.0/8", "10.42.7.1", "0.0.0.0/0",
+                   "::ffff:10.42.0.0/112", "::ffff:10.42.7.1", "::ffff:0:0/96")],
+    (28, several(put("listen", "trusted_proxies", ["::ffff:10.42.0.0/112"]),
+                 put("access_control", {"deny_cidrs": ["10.42.0.0/16"]})),
+     "access_control: deny_cidrs must not overlap listen.trusted_proxies"),
+]
+
+# Text that reaches users or devices, where the gateway would fill in a reference.
+SENT = [
+    ("managed.policies[0].cli.claudeMd", put(*CLI, "claudeMd", f"see {REF} here")),
+    ("managed.policies[0].cli.env.(hidden)", put(*CLI, "env", "A", REF)),
+    ("managed.policies[0].cli.env.(hidden)", put(*CLI, "env", REF, "x")),
+    ("managed.policies[0].cli.claudeMd", put(*CLI, "claudeMd", "${file:/etc/gateway/key}")),
+    ("managed.policies[0].cli.claudeMd", put(*CLI, "claudeMd", "${X:-default}")),
+    ("managed.policies[0].cli.companyAnnouncements[0]",
+     put(*CLI, "companyAnnouncements", [REF])),
+    ("managed.policies[0].desktop.banner.text", put(*DESKTOP, "banner", {"text": REF})),
+    ("managed.policies[0].match.groups[0]", first_policy(grant([REF]))),
+    ("models[0].label", put("models", 0, "label", REF)),
+    ("models[0].upstream_model.anthropic", put("models", 0, "upstream_model", "anthropic", REF)),
+    ("admin.blocked_message", put("admin", "blocked_message", REF)),
+    ("login_notice", put("login_notice", REF)),
+    ("listen.public_url", put("listen", "public_url", "https://gw.${DOMAIN}")),
+    ("telemetry.resource_attributes.(hidden)",
+     put("telemetry", "resource_attributes", {"team.name": REF})),
+    ("pricing.overrides[0].model", put("pricing", {"overrides": [{"model": REF}]})),
+    ("oidc.client_id", put("oidc", "client_id", REF)),
+    ("oidc.scopes[0]", put("oidc", "scopes", [REF])),
+    ("oidc.extra_auth_params.(hidden)", put("oidc", "extra_auth_params", {"a": REF})),
+    ("oidc.form_action_origins[0]", put("oidc", "form_action_origins", [REF])),
+]
+REFUSALS += [(22, change, f"secrets: {path} must not contain ${{") for path, change in SENT]
+
+# The same URL rule guards the public address, the sign-in provider and every upstream.
+URL_KEYS = [(3, "listen: public_url", ("listen", "public_url")),
+            (4, "oidc: issuer", ("oidc", "issuer")),
+            (4, "oidc: discovery_url", ("oidc", "discovery_url")),
+            (11, "upstreams[0]: base_url", ("upstreams", 0, "base_url"))]
+BAD_URLS = [
+    "http://gw.example.com", "http://localhost.example.com", "http://localhost@example.com",
+    "http://example.com\\@localhost", "http://127.0.0.1.example.com", "ftp://gw.example.com",
+    "https://", "https://token@gw.example.com", "https://gw .example.com", "gw.example.com",
+    "https://gw.example.com:65536", "https://999.999.999.999", "https://[1:2]", "https://[::1",
+    "https://gw..example.com/", "https://./", "https://.example.com",
+    "https://gw\N{FULLWIDTH DIGIT ONE}.example.com",
+    "https://" + "gw.example.com.1",             # split: the leak check takes it for a real host
+    "${PUBLIC_URL}", "", None, 5, ["https://gw.example.com"]]
+REFUSALS += [(n, put(*path, bad), f"{name} {URL_RULE}")
+             for n, name, path in URL_KEYS for bad in BAD_URLS]
+REFUSALS += [(4, drop("oidc", "issuer"), f"oidc: issuer {URL_RULE}")]
+
+
+@pytest.mark.parametrize("rule,change,words", REFUSALS,
+                         ids=[f"rule{r[0]}-{i}" for i, r in enumerate(REFUSALS)])
+def test_each_refusal_names_its_own_rule(rule, change, words):
+    failures = v.validate_text(changed(FULL, change))
+    assert any(words in f for f in failures), (words, failures)
+    # A refusal from the backstop is a validator bug, not the rule firing.
+    assert not any(f.startswith("internal:") for f in failures), failures
+
+
+WARNINGS = [
+    (6, several(drop("oidc", "allowed_groups"), drop("oidc", "allowed_email_domains")),
+     "oidc: neither allowed_groups nor allowed_email_domains is set"),
+    (8, put("session", "ttl_hours", 9), "session: ttl_hours is above 8"),
+    (9, put("enforcement", "fail_closed_on_error", False),
+     "enforcement: fail_closed_on_error is not true"),
+    (9, drop("enforcement"), "enforcement: fail_closed_on_error is not true"),
+    (12, put("auto_include_builtin_models", True), "models: auto_include_builtin_models is not"),
+    (12, drop("auto_include_builtin_models"), "models: auto_include_builtin_models is not false"),
+    (13, without_sonnet_5, "models: claude-sonnet-5 is missing. Claude Desktop's Auto mode"),
+    (25, put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5"),
+     "cli.env.ANTHROPIC_DEFAULT_OPUS_MODEL has no [1m]"),
+    (25, drop(*CLI, "env", "OTEL_EXPORTER_OTLP_PROTOCOL"),
+     "telemetry: OTEL_EXPORTER_OTLP_PROTOCOL is not http/json"),
+    (25, put(*CLI, "env", "OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+     "telemetry: OTEL_EXPORTER_OTLP_PROTOCOL is not http/json"),
+    (25, drop("managed"), "telemetry: OTEL_EXPORTER_OTLP_PROTOCOL is not http/json"),
+    (25, drop(*CLI, "permissions", "disableBypassPermissionsMode"),
+     "cli.permissions.disableBypassPermissionsMode is not disable"),
+    (25, drop("managed", "policies", -1, "cli"),
+     "cli.permissions.disableBypassPermissionsMode is not disable"),
+    (25, put(*CLI, "allowManagedMcpServersOnly", False),
+     "cli.allowManagedMcpServersOnly is not true"),
+    (25, drop(*CLI, "allowManagedMcpServersOnly"), "cli.allowManagedMcpServersOnly is not true"),
+    (25, put(*CLI, "parentSettingsBehavior", "first-wins"),
+     "cli.parentSettingsBehavior is not merge"),
+    (25, drop(*CLI, "parentSettingsBehavior"), "cli.parentSettingsBehavior is not merge"),
+    (25, put(*CLI, "minimumVersion", "2.1.199"),
+     "cli.minimumVersion and cli.requiredMinimumVersion differ"),
+    (25, drop(*CLI, "minimumVersion"),
+     "cli.minimumVersion and cli.requiredMinimumVersion differ"),
+    (26, put(*DESKTOP, "builtinToolPolicy", "Task", "allow"),
+     "desktop.builtinToolPolicy.Task is not ask"),
+    (26, drop(*DESKTOP, "builtinToolPolicy"), "desktop.builtinToolPolicy.Task is not ask"),
+    (26, put(*MARKET, "ref", "main"), "desktop.allowedPluginMarketplaces[0] is not pinned"),
+    (26, drop(*MARKET, "ref"), "desktop.allowedPluginMarketplaces[0] is not pinned"),
+    (26, add(*MARKET[:-1], {"source": "github", "repo": "example/tools"}),
+     "desktop.allowedPluginMarketplaces[1] is not pinned"),
+    (28, put("access_control", {"allow_cidrs": ["10.0.0.0/8"], "deny_cidrs": ["10.128.0.0/9"]}),
+     "access_control: deny_cidrs is set"),
+    (28, put("access_control", {"deny_cidrs": ["203.0.113.0/24"]}),
+     "access_control: deny_cidrs is set"),
+    # The gateway doesn't apply a wider IPv6 range to an IPv4 client (seen on a running one).
+    (28, put("access_control", {"deny_cidrs": ["::/0"]}), "access_control: deny_cidrs is set"),
+    (28, several(drop("listen", "trusted_proxies"),
+                 put("access_control", {"allow_cidrs": ["10.0.0.0/8"]})),
+     "access_control: allow_cidrs is set but listen.trusted_proxies is not"),
+    (28, several(put("listen", "trusted_proxies", []),
+                 put("access_control", {"allow_cidrs": ["10.0.0.0/8"]})),
+     "access_control: allow_cidrs is set but listen.trusted_proxies is not"),
+]
+
+
+@pytest.mark.parametrize("rule,change,words", WARNINGS,
+                         ids=[f"rule{r[0]}-{i}" for i, r in enumerate(WARNINGS)])
+def test_a_less_strict_choice_warns_and_is_accepted(rule, change, words):
+    text = changed(FULL, change)
+    assert v.validate_text(text) == []
+    assert any(words in w for w in v.warn_text(text)), v.warn_text(text)
+
+
+def test_the_full_config_is_accepted_without_a_warning():
+    rendered = render_gateway_yaml(import_gateway_yaml(FULL))
+    for text in (FULL, rendered):
+        assert v.validate_text(text) == [] and v.warn_text(text) == []
+
+
+def test_a_minimal_config_is_accepted():
+    assert v.validate_text(MINIMAL) == []
+
+
+def test_a_minimal_config_warns_about_open_sign_in_fail_open_and_no_desktop_block():
+    warnings = v.warn_text(MINIMAL)
+    assert [w.split(":")[0] for w in warnings] == ["oidc", "enforcement", "managed"], warnings
+    assert "no desktop block" in warnings[2]
+
+
+@pytest.mark.parametrize("change,count", [
+    (drop(*DESKTOP), 1),
+    (several(drop(*DESKTOP), first_policy(grant([STD]))), 1),       # only that group has one
+    (put(*DESKTOP, {"builtinToolPolicy": {"Task": "ask"}}), 0)])
+def test_a_config_that_serves_no_desktop_block_to_everyone_warns(change, count):
+    text = changed(FULL, change)
+    assert v.validate_text(text) == []
+    assert sum("no desktop block" in w for w in v.warn_text(text)) == count
+
+
+def without_public_url(host):
+    return put("listen", {"host": host})
+
+
+PROVIDERS = [
+    ANTHROPIC, BEDROCK, {"provider": "mantle", "region": "us-east-1", "models": ["claude-opus-5"]},
+    {"provider": "anthropicAws", "region": "us-east-1", "workspace_id": "w"},
+    {"provider": "anthropicGoogleCloud", "project_id": "p", "workspace_id": "w"},
+    {"provider": "vertex", "region": "us-east5", "project_id": "p"},
+    {"provider": "foundry", "resource": "example", "auth": {"api_key": REF}},
+]
+# (label, change to MINIMAL): shapes that a site may choose and that the gateway accepts.
+ACCEPTED = [
+    *[(f"provider {u['provider']}", put("upstreams", [u])) for u in PROVIDERS],
+    ("every provider at once", put("upstreams", PROVIDERS)),
+    ("two of one provider, named", put("upstreams", [
+        {**ANTHROPIC, "name": "one"}, {**ANTHROPIC, "name": "two"}])),
+    ("a private upstream address", put("upstreams", 0, "base_url", "https://10.0.0.1:8443/v")),
+    ("an upstream on localhost", put("upstreams", 0, "base_url", "http://localhost:4000")),
+    ("a model mapped per upstream name", several(
+        put("upstreams", [{**ANTHROPIC, "name": "one"}, BEDROCK]),
+        put("models", [model("house-model", one="any-id",
+                             bedrock="us.anthropic.claude-opus-5-v1:0")]))),
+    ("a model without a label", put("models", [
+        {"id": "house-model", "upstream_model": {"anthropic": "x"}}])),
+    ("plain sign-in groups", put("oidc", "allowed_groups", ["authors", "Team A"])),
+    ("an environment reference in a host", several(
+        put("oidc", "issuer", "https://idp.${DOMAIN}/x"),
+        put("upstreams", 0, "base_url", "https://models.${DOMAIN}:${PORT}/x"))),
+    ("numeric addresses", several(put("oidc", "issuer", "https://10.0.0.1:65535"),
+                                  put("upstreams", 0, "base_url", "https://[fd00::1]:8443/x"))),
+    ("a discovery address", put("oidc", "discovery_url",
+                                "https://idp.example.com/.well-known/openid-configuration")),
+    ("a notice at sign-in", put("login_notice", "For staff only.\nAsk it@example.com. " * 10)),
+    ("the longest notice", put("login_notice", "\N{GRINNING FACE}" * 250 + "\n")),
+    ("a hook that reads a device variable", put("managed", {"policies": [{"match": {}, "code": {
+        "hooks": {"PostToolUse": [{"hooks": [
+            {"type": "http", "url": "https://hooks.example.com/audit", "headers": headers,
+             "allowedEnvVars": ["HOOK_TOKEN"]}
+            for headers in ({"Authorization": "$HOOK_TOKEN"},
+                            {"Authorization": "Bearer $HOOK_TOKEN", "X-Auth-Token": "$HOOK_TOKEN"},
+                            {"X-Source": "Bearer $HOOK_TOKEN"})]}]}}}]})),
+    ("headers that only sound like a secret", put("upstreams", 0, "headers", {
+        "X-Author": "team", "x-author-id": "7", "X-Auth-Mode": "gateway"})),
+    ("upstream headers", put("upstreams", 0, "headers", {
+        "x-source": "gateway", "x-proxy-token": "${PROXY_TOKEN}", "X-Auth": "Basic ${PROXY}",
+        "X-Auth-1": "bearer ${PROXY}", "X-Auth-2": "Token ${PROXY}",
+        "X-Auth-3": "ApiKey ${PROXY}"})),
+    ("MCP servers named like a secret", put("managed", {"policies": [
+        {"match": {"groups": ["authors"]}, "desktop": {"managedMcpServers": [
+            {"name": "design-token", "transport": "http", "url": "https://mcp.example.com"}]}},
+        {"match": {}, "cli": {"managedMcpServers": {
+            "monkey": {"type": "http", "url": "https://mcp.example.com"}}}}]})),
+    ("an allow list that covers the proxies in two halves", several(
+        put("listen", "trusted_proxies", ["10.0.0.0/8", "fc00::/7"]),
+        put("access_control", {"allow_cidrs": ["10.0.0.0/9", "fd00::/8", "10.128.0.0/9",
+                                               "fc00::/8"]}))),
+    ("a mapped allow list that covers the proxies", several(
+        put("listen", "trusted_proxies", ["10.42.0.0/16"]),
+        put("access_control", {"allow_cidrs": ["::ffff:10.0.0.0/104"]}))),
+    ("mapped proxies that an allow list covers", several(
+        put("listen", "trusted_proxies", ["::ffff:10.42.0.0/112"]),
+        put("access_control", {"allow_cidrs": ["10.0.0.0/8"]}))),
+    *[(f"no public_url on {h}", without_public_url(h))
+      for h in ("127.0.0.1", "localhost", "::1", "[::1]")],
+    ("a certificate instead of a client secret", certificate()),
+    ("two signing secrets", put("session", "jwt_secret", ["${NEW_SECRET}", "${OLD_SECRET}"])),
+    ("telemetry with a bearer reference", put("telemetry", {"forward_to": [
+        {"url": "https://otel.example.com", "headers": {"Authorization": "Bearer ${OTEL}"}}]})),
+    ("telemetry with a basic reference", put("telemetry", {"forward_to": [
+        {"url": "https://otel.example.com", "headers": {"Authorization": "Basic ${OTEL}"}},
+        {"url": "https://otel.example.org", "headers": {"authorization": "${OTEL}"}}]})),
+    ("no telemetry destinations", put("telemetry", {"forward_to": []})),
+    ("tuning sections", several(put("limits", {}), put("timeouts", {}), put("pricing", {}),
+                                put("rate_limits", {}))),
+    ("the lower group limit", put("admin", "group_limit_mode", "min")),
+    ("fail closed without write keys", put("enforcement", {"fail_closed_on_error": True})),
+    ("an empty base policy", put("managed", {"policies": [{"match": {}}]})),
+    ("a grant to a plain group", put("managed", {"policies": [
+        grant(["authors"]), {"match": {}, "desktop": {}}]})),
+    *[(f"settings under {k}", put("managed", {"policies": [
+        {"match": {}, k: {"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5"}}}]}))
+      for k in ("cli", "code", "settings")],
+    *[(f"addresses at {url}", put("managed", {"policies": [
+        {"match": {}, "cli": {"env": dict.fromkeys(v.ADDRESSES, url)}}]}))
+      for url in ("https://gateway.example.com/v1", "http://localhost:4318")],
+    ("a helper for the telemetry headers", put("managed", {"policies": [
+        {"match": {}, "desktop": {"otlpHeadersHelper": "/opt/example/headers"}}]})),
+    ("trusted proxies as addresses", put("listen", "trusted_proxies", ["10.0.0.1", "fc00::/7"])),
+    ("an empty access_control", put("access_control", {})),
+    ("mixed address families", several(
+        put("listen", "trusted_proxies", ["10.0.0.0/16", "fc00::/16"]),
+        put("access_control", {"allow_cidrs": ["10.0.0.0/8", "fc00::/7"],
+                               "deny_cidrs": ["fd00::/8", "10.9.0.0/16"]}))),
+]
+
+
+@pytest.mark.parametrize("label,change", ACCEPTED, ids=[a[0] for a in ACCEPTED])
+def test_a_site_choice_is_accepted_by_both_guards(label, change):
+    text = changed(MINIMAL, change)
+    assert v.validate_text(text) == []
+    import_gateway_yaml(text)
+
+
+def test_grants_accept_plain_group_names():
+    text = changed(FULL, drop("oidc", "allowed_groups"), first_policy(grant(["authors"])))
+    assert v.validate_text(text) == []
+
+
+@pytest.mark.parametrize("value", [
+    ["literal-value-here", "${X}"], ["${X}", ["${Y}"]], {"a": "${X}"}, [], {}, None, [None]])
+def test_a_literal_secret_inside_a_list_is_refused(value):
+    text = changed(FULL, put("session", "jwt_secret", value))
+    assert "secrets: session.jwt_secret must be a ${ENV} reference, not a literal" in \
+        v.validate_text(text)
+    with pytest.raises(ConfigError, match="literal secret at session.jwt_secret"):
+        validate_gateway(yaml.safe_load(text))
+
+
+def test_a_bearer_reference_is_free_only_in_a_headers_map():
+    header = {"Authorization": "Bearer ${X}"}
+    assert list(_secret_paths({"headers": header})) == []
+    assert list(_secret_paths({"env": header})) == ["env.Authorization"]
+    assert list(_secret_paths({"headers": {"Authorization": "Bearer literal"}})) == [
+        "headers.Authorization"]
+
+
+@pytest.mark.parametrize("change,advice", [
+    (put("upstreams", 0, "headers", {"X-Auth": "x"}), "use a ${ENV_NAME} reference instead"),
+    (put("admin", "blocked_message", "sk-ABCD1234EFGH"), "receive this text, so remove it"),
+    (http_hook(Authorization="literal"), "A hook header can use a $NAME that the device sets")])
+def test_a_refused_secret_says_what_to_do_instead(change, advice):
+    text = changed(FULL, change)
+    with pytest.raises(ConfigError) as e:
+        import_gateway_yaml(text)
+    assert str(e.value).endswith(advice)
+    if "ENV_NAME" not in advice:                 # a reference would be refused there too
+        assert any(f.endswith(advice) for f in v.validate_text(text))
+        assert "${" not in str(e.value)
+
+
+def test_only_a_mapping_makes_a_catalog_name_a_name():
+    assert list(_secret_paths({"catalog": {"design-token": {"url": "x"}}})) == []
+    assert list(_secret_paths({"catalog": {"design-token": "literal"}})) == ["catalog.(hidden)"]
+    assert list(_secret_paths({"catalog": {"monkey": {"api_key": "literal"}}})) == [
+        "catalog.(hidden).api_key"]
+
+
+# (label, text, parts of the secret that must not survive). OPAQUE and PEM are made up.
+OPAQUE = "startstart" + "middle" * 3 + "endendend"
+ENDS = ["tarts", "ndend"]
+SECRET_TEXTS = [
+    ("a bearer token", f"header Bearer {OPAQUE} was refused", ENDS),
+    ("a bearer token with symbols", f"bearer  {OPAQUE}+/a.{OPAQUE}~==", ENDS),
+    ("an API key", f"key sk-ant-api03-{OPAQUE}_{OPAQUE}.{OPAQUE} failed", ENDS),
+    ("a signed token", f"id_token=eyJhbGciOi{OPAQUE}.eyJzdWIi{OPAQUE}.{OPAQUE}-_x", ENDS),
+    ("a GitHub token", f"ghp_{OPAQUE}_{OPAQUE}", ENDS),
+    ("an AWS key id", "id AKIAIOSFODNN7EXAMPLE used", ["IOSFODNN"]),
+    ("a password in a URL", "connect postgres://user:pa@ss/w:rd#1@db.example.com/x failed",
+     ["pa@", "ss/w", "rd#1"]),
+    ("a password without a user", "redis://:hunter2@db.example.com", ["hunter2"]),
+    ("a user name with an @", "postgres://user@server:hunter2@db.example.com/x", ["hunter2"]),
+    ("a password with a token in it", "postgres://u:hunter2-sk-abcdefgh12@db", ["hunter2", "sk-"]),
+    ("a PEM without dashes", f"{PEM.replace('-----', '')} failed", PEM_PARTS),
+    ("a PEM with short lines", f"{NARROW} failed", ["MIIEvQI", "Qm9ndX", "WF0ZXJ", "bA+/k="]),
+    ("a PEM", f"read {PEM} failed", PEM_PARTS),
+    ("two PEMs", f"{PEM} and {PEM}", PEM_PARTS),
+    ("a PEM cut off at the end", f"read {PEM[:120]}", PEM_PARTS),
+    ("a PEM cut off at the start", f"{PEM[60:]} failed", PEM_PARTS),
+    ("a PEM with escaped line ends", "x '" + PEM.replace("\n", "\\n") + "' y", PEM_PARTS),
+    ("an escaped PEM cut off", ("x '" + PEM.replace("\n", "\\r\\n"))[:130], PEM_PARTS),
+]
+
+
+@pytest.mark.parametrize("label,text,parts", SECRET_TEXTS, ids=[t[0] for t in SECRET_TEXTS])
+def test_redaction_leaves_no_part_of_a_secret(label, text, parts):
+    clean = v.redact(text)
+    assert "[redacted]" in clean and not [p for p in parts if p in clean], clean
+
+
+@pytest.mark.parametrize("secret,parts", [
+    (f"Bearer {OPAQUE}", ENDS), (f"sk-{OPAQUE}", ENDS), (f"eyJhbGciOi{OPAQUE}.{OPAQUE}", ENDS),
+    (f"ghp_{OPAQUE}".replace("-", ""), ENDS), ("AKIAIOSFODNN7EXAMPLE", ["IOSFODNN", "EXAMPLE"]),
+    ("postgres://user:hunter2@db.example.com", ["hunter2"]),
+    ("redis://:hunter2@db.example.com", ["hunter2"]),
+    ("postgres://user@server:hunter2@db.example.com", ["hunter2"]),
+    ("postgres://u:hunter2-sk-abcdefgh12@db", ["hunter2"]), (PEM, PEM_PARTS)])
+def test_whatever_the_detector_finds_never_survives_redaction(secret, parts):
+    found = 0
+    for before in ("", "x", "x_", "7", '"', "'", "=", "key=", "Bearer ", "://a:", "[", "\\n"):
+        for after in ("", '"', "'", ",x", "@h", "\\n"):
+            text = f"{before}{secret}{after}"
+            if v._SECRET_VALUE.search(text):
+                found += 1
+                clean = v.redact(text)
+                assert not v._SECRET_VALUE.search(clean), (text, clean)
+                assert not [p for p in parts if p in clean], (text, clean)
+    assert found > 30
+
+
+@pytest.mark.parametrize("unit", ["://a:", "://", "a:", "@a:", "a@", "-", "BEGIN ", "BEGIN\n",
+                                  "Bearer ", "-----BEGIN ", "sk-", "\\n",
+                                  f"-----BEGIN {'PRIVATE'} KEY-----", "-----END ", "PRIVATE KEY"])
+def test_a_long_text_is_checked_and_redacted_quickly(unit):
+    text = "://" + unit * (1_000_000 // len(unit))
+    start = time.monotonic()
+    v.redact(text)
+    v._SECRET_VALUE.search(text)
+    assert time.monotonic() - start < 5          # well under a second here; minutes if quadratic
+
+
+@pytest.mark.parametrize("words", [
+    "SEND PRIVATE KEY home", "END PRIVATE KEY", "END RSA PRIVATE KEY"])
+def test_words_inside_a_cut_off_private_key_do_not_end_it(words):
+    begin = f"-----BEGIN {'PRIVATE'} KEY-----"
+    assert v.redact(f"{begin}\nComment: {words}\nMIIEvQ{OPAQUE}") == "[redacted]"
+
+
+def test_redaction_keeps_the_text_around_a_secret():
+    assert v.redact(f"a sk-{OPAQUE} b {PEM}\nc Bearer {OPAQUE} d") == \
+        "a [redacted] b [redacted]\nc [redacted] d"
+    plain = "connect http://db.example.com:5432/x refused at 10:42 by ops@example.com"
+    assert v.redact(plain) == plain
+
+
+@pytest.mark.parametrize("text", [
+    PEM, PEM[:120], PEM.replace("\n", "\\n"), PEM.replace("\n", "\n  "), PEM.replace("\n", " "),
+    PEM.replace("KEY-----\nMII", "KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES\n\nMII"),
+    PEM.replace("KEY-----\nMII", "KEY BLOCK-----\nVersion: 2.4\nComment: a key\n\nMII"),
+    PEM.replace("KEY-----\nMII", "KEY BLOCK-----\nComment: " + "a long note, " * 60 + "\n\nMII"),
+    NARROW, PEM.replace("\n", "\n" + " " * 40),
+    PEM.replace("\n", "\n> "), PEM.replace("-----", ""), PEM.replace("-----", "---- "),
+    PEM.split("\n")[0]])
+def test_a_private_key_is_detected_by_its_begin_line(text):
+    assert v.validate_text(changed(FULL, put(*CLI, "claudeMd", f"see {text}")))
+
+
+def test_a_model_variable_may_name_a_built_in_model_when_those_are_on():
+    pin = put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-9[1m]")
+    assert v.validate_text(changed(FULL, pin)) != []
+    for builtins in (put("auto_include_builtin_models", True),
+                     drop("auto_include_builtin_models")):
+        assert v.validate_text(changed(FULL, pin, builtins)) == []
+
+
+def test_only_model_variables_are_checked_against_the_catalog():
+    text = changed(FULL, put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME", "Not A Row"),
+                   put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION", "prose"))
+    assert v.validate_text(text) == [] and v.warn_text(text) == []
+
+
+def test_a_secret_in_an_ordered_mapping_is_found():
+    text = FULL + "\nlimits:\n  a: !!omap [b: sk-ABCD1234EFGH]\n"
+    assert any(f.startswith("secrets: limits.(hidden)[0][1] ") for f in v.validate_text(text))
+
+
+@pytest.mark.parametrize("floor", ["2.1.323", "2.1.354", "2.2.0"])
+def test_a_default_without_the_suffix_is_quiet_on_a_new_enough_floor(floor):
+    text = changed(FULL, one_row_per_model(floor))
+    assert v.validate_text(text) == [] and v.warn_text(text) == []
+
+
+@pytest.mark.parametrize("floor", ["2.1.322", "2.1.99"])     # 2.1.99 catches a string compare
+def test_a_default_without_the_suffix_warns_on_an_older_floor(floor):
+    text = changed(FULL, one_row_per_model(floor))
+    assert v.validate_text(text) == []
+    assert sum("has no [1m]" in w for w in v.warn_text(text)) == 3       # opus, sonnet, custom
+
+
+def test_the_floor_that_counts_is_the_one_that_stops_an_old_client():
+    text = changed(FULL, one_row_per_model("2.1.354"), drop(*CLI, "requiredMinimumVersion"))
+    assert sum("has no [1m]" in w for w in v.warn_text(text)) == 3
+
+
+def test_a_default_with_the_suffix_needs_no_twin_row():
+    text = changed(FULL, lambda d: d.update(
+        models=[m for m in d["models"] if not m["id"].endswith("[1m]")]))
+    assert v.validate_text(text) == []
+
+
+# Wrong types that must come back as a refusal from a rule.
+BAD_SHAPES = [
+    ("oidc.allowed_groups is not a list", put("oidc", "allowed_groups", 3)),
+    ("match.groups is not a list", first_policy(grant(3))),
+    ("a grant's desktop is not a mapping", first_policy({"match": {"groups": [STD]},
+                                                         "desktop": 3})),
+    ("match is a list", first_policy({"match": [], "desktop": {"managedMcpServers": []}})),
+    ("a model row is null", add("models", None)),
+    ("a model row is a string", add("models", "claude-opus-9")),
+    ("oidc is not a mapping", put("oidc", 3)),
+    ("managed is not a mapping", put("managed", 3)),
+    ("every section is a string", lambda d: [d.__setitem__(k, "x") for k in list(d)]),
+    ("upstreams is a mapping", put("upstreams", {})),
+    ("upstreams[0] is an int", put("upstreams", [3])),
+    ("upstreams[0].provider is a list", put("upstreams", 0, "provider", ["anthropic"])),
+    ("upstreams[0].name is a list", put("upstreams", 0, "name", ["x"])),
+    ("upstreams[0].auth is a string", put("upstreams", 0, "auth", "x")),
+    ("upstreams[0].base_url is a list", put("upstreams", 0, "base_url",
+                                            ["https://models.example.com"])),
+    ("a model id is a list", put("models", 0, "id", ["x"])),
+    ("access_control is a list", put("access_control", [])),
+    ("access_control is null", put("access_control", None)),
+]
+
+
+@pytest.mark.parametrize("label,change", BAD_SHAPES, ids=[b[0] for b in BAD_SHAPES])
+def test_wrong_types_never_raise(label, change):
+    text = changed(FULL, change)
+    failures = v.validate_text(text)
+    assert failures and not any(f.startswith("internal:") for f in failures), failures
+    assert isinstance(v.warn_text(text), list)
+    r = subprocess.run([sys.executable, str(SCRIPT), "-"], input=text,
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+
+
+# FULL plus the sections it leaves out, cut down so that every path can be tried.
+WIDE = several(
+    put("access_control", {"allow_cidrs": ["10.0.0.0/8"], "deny_cidrs": ["10.9.0.0/16"]}),
+    first_policy(grant([STD])), add("upstreams", {**BEDROCK, "name": "second"}),
+    put(*CLI, "claudeMd", "x"), put(*CLI, "companyAnnouncements", ["x"]),
+    put(*CLI, "allowedMcpServers", []), put(*CLI, "strictKnownMarketplaces", []),
+    put(*CLI, "extraKnownMarketplaces", {}), put(*CLI, "permissions", "ask", ["x"]),
+    put(*CLI, "permissions", "deny", ["x"]))
+
+
+def _paths(node, path=()):
+    yield path
+    items = node.items() if isinstance(node, dict) else \
+        enumerate(node) if isinstance(node, list) else ()
+    for k, val in items:
+        yield from _paths(val, (*path, k))
+
+
+WIDE_DOC = yaml.safe_load(changed(FULL, WIDE))
+WIDE_PATHS = [p for p in _paths(WIDE_DOC) if p]
+
+
+def test_no_value_at_any_path_raises_or_reaches_the_backstop():
+    for path in WIDE_PATHS:
+        for value in (None, True, 3, "x", [], {}, [None], {"x": None}, {3: [3]}):
+            d = copy.deepcopy(WIDE_DOC)
+            put(*path, value)(d)
+            refused, warned = [], []
+            v._check(d, "", refused.append, warned.append)       # raises on a missing guard
+            assert all(isinstance(m, str) for m in refused + warned)
+
+
+LEAK = "Hunter2-Hunter2/Hunter2"
+WORDS = "CorrectHunterBatteryStaple"             # a pasted key made only of letters
+
+
+def _leaks():
+    for path in WIDE_PATHS:
+        node = _walk(WIDE_DOC, path)
+        yield path, put(*path, LEAK)
+        yield path, put(*path, [LEAK, {LEAK: LEAK}])
+        if isinstance(node, dict):
+            for key in (LEAK, f"{LEAK}_MODEL", f"{LEAK}_token",
+                        WORDS, f"{WORDS}_MODEL", f"{WORDS}_token"):
+                yield path, put(*path, key, LEAK)
+        elif isinstance(node, list):
+            yield path, add(*path, LEAK)
+    for key in (LEAK, f"{LEAK}_token", WORDS, f"{WORDS}_token"):
+        yield (), put(key, LEAK)
+
+
+def test_no_message_contains_a_value_or_a_pasted_key():
+    seen = 0
+    for path, change in _leaks():
+        d = copy.deepcopy(WIDE_DOC)
+        change(d)
+        messages: list[str] = []
+        v._check(d, "", messages.append, messages.append)
+        try:
+            validate_gateway(d)
+        except ConfigError as e:
+            messages.append(str(e))
+        seen += len(messages)
+        assert not [m for m in messages if "hunter" in m.lower()], (path, messages)
+    assert seen > 500
+
+
+@pytest.mark.parametrize("line", [
+    "client_secret: !<%3Chunter2> y", "client_secret: !<hunter2> y", "client_secret: !hunter2 y",
+    "client_secret: !!hunter2 y", "client_secret: *hunter2", "client_secret: 'hunter2' hunter2"])
+def test_a_yaml_error_never_shows_the_text(line):
+    messages = v.validate_text(f"oidc:\n  {line}\n")
+    assert len(messages) == 1 and messages[0].startswith("yaml: line 2, column ")
+    assert "hunter2" not in messages[0].lower()
+
+
+def test_a_bad_binary_value_shows_nothing_of_it():
+    for value in ("é", "abc"):                   # not ASCII, bad padding
+        message, = v.validate_text(f"oidc:\n  client_secret: !!binary {value}\n")
+        assert message == "yaml: line 2, column 18: a !!binary value that cannot be decoded"
+
+
+def test_a_yaml_error_still_says_what_is_wrong():
+    assert v.validate_text("a: !x y")[0].endswith(
+        "could not determine a constructor for the tag")
+    assert "expected ',' or ']'" in v.validate_text("listen: [unclosed")[0]
+
+
+@pytest.mark.parametrize("text", ["listen: [unclosed", "- a list", "", "a: &a [*a]", None])
+def test_text_that_cannot_be_checked_is_refused_and_has_no_warnings(text):
+    assert v.validate_text(text) and v.warn_text(text) == []
+
+
+def test_a_validator_bug_still_refuses_and_hides_the_value(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("hunter2")
+    monkeypatch.setattr(v, "_check", boom)
+    failures = v.validate_text(FULL)
+    assert len(failures) == 1 and failures[0].startswith("internal: RuntimeError")
+    assert "hunter2" not in failures[0]
+    assert v.warn_text(FULL) == []
+
+
+def test_module_imports_nothing_from_app_and_only_stdlib_plus_yaml():
+    src = (ROOT / "app" / "control_plane" / "validate_gateway_config.py").read_text()
+    imports = set(re.findall(r"^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)", src, re.M))
+    assert imports <= {"ipaddress", "pathlib", "re", "sys", "yaml"}, imports
+
+
+def run_script(arg, text=None):
+    return subprocess.run([sys.executable, str(SCRIPT), str(arg)], input=text,
+                          capture_output=True, text=True)
+
+
+def test_the_command_line_prints_refusals_and_exits_1():
+    assert SCRIPT.is_symlink()
+    bad = run_script("-", changed(FULL, put("oidc", "allowed_groups", [])))
+    assert bad.returncode == 1 and bad.stdout == ""
+    assert "oidc: allowed_groups must be a non-empty list" in bad.stderr
+    missing = run_script("/nonexistent.yaml")
+    assert missing.returncode == 1 and "nonexistent" in missing.stderr
+
+
+def test_the_command_line_prints_warnings_and_still_exits_0():
+    quiet = run_script(FULL_FILE)
+    assert (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
+    r = run_script("-", MINIMAL)
+    assert r.returncode == 0 and r.stdout == ""
+    lines = r.stderr.splitlines()
+    assert len(lines) == 3 and all(line.startswith("warning: ") for line in lines)
+
+
+def test_a_non_utf8_file_is_a_read_error_not_a_traceback(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_bytes(b"\xff\xfe\x00not utf-8")
+    r = run_script(bad)
+    assert r.returncode == 1
+    assert r.stderr.startswith("read: ") and "Traceback" not in r.stderr
+
+
+@pytest.mark.parametrize("settings", v.SETTINGS_KEYS)
+def test_bypass_mode_can_not_be_the_starting_mode(settings):
+    def start_in(mode):
+        def change(d):
+            base = d["managed"]["policies"][-1]
+            base[settings] = base.pop("cli")
+            base[settings]["permissions"]["defaultMode"] = mode
+        return changed(FULL, change)
+    for mode in v.DEFAULT_MODES:
+        assert v.validate_text(start_in(mode)) == []
+    for mode in ("bypassPermissions", "manual", ["plan"], None):
+        assert [f for f in v.validate_text(start_in(mode))
+                if f"{settings}.permissions.defaultMode may only be default, acceptEdits" in f]
+
+
+def test_desktop_s_starting_mode_is_one_that_desktop_knows():
+    where = ("managed", "policies", -1, "desktop", "codeDefaultPermissionMode")
+    for mode in ("manual", "acceptEdits", "plan", "auto", "dontAsk"):
+        assert v.validate_text(changed(FULL, put(*where, mode))) == []
+    for mode in ("bypassPermissions", "BypassPermissions", "bypassPermissions ", "default", "",
+                 ["bypassPermissions"], None):
+        assert any("desktop.codeDefaultPermissionMode may only be manual, acceptEdits, plan, auto,"
+                   " dontAsk" in f for f in v.validate_text(changed(FULL, put(*where, mode))))
+
+
+def test_versions_and_header_schemes_take_only_ascii():
+    assert v.validate_text(changed(FULL, put(*CLI, "minimumVersion", "٢.١.٣٢٣")))
+    text = changed(FULL, put("upstreams", 0, "headers", {"Authorization": "To\u212aen ${X}"}))
+    assert any("secrets: upstreams[0].headers" in f for f in v.validate_text(text))

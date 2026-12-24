@@ -1,0 +1,149 @@
+# Which configuration page to use
+
+The console keeps one versioned document. Every save on a configuration page makes a new draft of that
+document, and [publishing](publish-runbook.md) sends one draft to the gateway. The pages differ in which part
+of the document they edit, and so in who gets the change.
+
+## Who reads what
+
+| Client | Reads | Pages that set it |
+|---|---|---|
+| Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy |
+| Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Model catalog, and the desktop rows of Managed policy |
+| Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
+| The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
+| Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
+| The gateway itself | `gateway.yaml` | Gateway config, Model catalog |
+
+The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
+point at it. It isn't published yet.
+
+## The document
+
+| Section | What it holds | Page |
+|---|---|---|
+| `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, and Model catalog for `models` |
+| `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
+| `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
+| `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
+
+The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
+one policy for each MCP grant, then one for everyone. A document without a `policy` section keeps the
+`managed` block that you imported.
+
+## Gateway config
+
+This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
+settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
+
+An import replaces the whole `gateway` section. The new draft keeps the `policy`, `mcp` and `fleet` sections
+of the active version, or of the newest version when none is active. The message after the import names that
+version.
+
+If that version has a `policy` section, paste the YAML without its `managed` block:
+
+- **With an active version**, the console refuses an import that has the block.
+- **Without one**, the pasted block replaces the `policy` and `mcp` sections, and the message says so. The
+  [recovery steps](../gateway/README.md#recovery) use this.
+
+A version with `fleet` and no `policy` gets a warning. The gateway then serves the `managed` block that you
+imported, not the settings on Fleet lane.
+
+A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
+literal secret, and a reference in text that reaches users or devices.
+
+## Model catalog
+
+One row is one model. The first row is Claude Desktop's default. **Make default** moves a row to the top, but
+a model that a user already picked stays picked, unless `alwaysStartWithDefaultModel` is on.
+
+A stored version may also have a row with the same ID and `[1m]` at the end. The page hides these rows, and
+an edit changes them together with their model.
+
+If you remove `claude-sonnet-5` while `auto_include_builtin_models` is `false`, the version gets a warning.
+Claude Desktop's Auto mode uses that model for its safety check until 2027-02-16. Otherwise the gateway
+serves its built-in models too.
+
+Claude Code's default models are a separate setting, under **Model pins** on Managed policy.
+
+## Managed policy
+
+A new document has no `policy` section. **Start with recommended settings** adds one to a draft, and you can
+change every value. If the document has a hand-written `managed` block, the button replaces it, so copy what
+you want to keep first.
+
+The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.
+
+- The **Permissions** rules reach Claude Code only. Claude Desktop's Code tab doesn't fetch them, and the
+  Cowork tab has no Claude Code settings.
+- While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
+  adds to Claude Code. The typed box refuses to clear a list
+  that has entries. The raw section allows it.
+- **Gateway lane** sets values that the gateway serves instead of the ones above.
+- Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
+
+A version's page has a link that downloads the settings as files.
+
+## MCP catalog
+
+First save the catalog, then save the grants on the draft that this made. The page keeps you on it.
+
+- **The first matching grant wins.** The gateway never combines two grants, so order them from the most
+  specific group to the most general.
+- If the gateway limits sign-in to certain groups, a grant must name one of them.
+- An entry may not hold a credential, a header or a command, because every device in the group would get it.
+  Use `oauth`.
+- A server that no grant names reaches nobody.
+
+**Effective for a user** shows which grant wins for a list of groups.
+
+## Fleet lane
+
+This page has one section that goes to two places. The badge beside each policy key says which:
+
+| Badge | Who gets the key |
+|---|---|
+| **Both lanes** | Claude Desktop through the gateway, and through the Office service |
+| **Office service only** | Claude Desktop through the Office service. The gateway refuses the key, for the reason shown |
+
+The rest of the page is for the Office service only:
+
+- **MCP catalog and grants.** This is another catalog than the one on the MCP catalog page. A user gets the
+  servers of all their groups together.
+- **Inference.** The add-in uses `addin_gateway_url`, or `gateway_url` when that is empty. For the add-in,
+  both apply only to tokens for `gateway_audience`.
+- **Models.** This list is for a Desktop on the Office service. A Desktop on the gateway uses Model catalog.
+
+No key is required. A key that isn't set uses Claude Desktop's own default. Read these before you set them:
+
+- **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In Cowork, `ask` on a
+  tool that works with files blocks the tool. This isn't a security boundary, because Claude can often do the
+  same thing through the shell.
+- **`disabledBuiltinTools`**: rules such as `Read(**/.env)` work in the Code tab. In a Cowork task they may
+  not stop a read, so test this on your version.
+- **`mcpToolTimeoutSec`** also limits every shell command in Cowork.
+- **`disableBypassPermissionsMode`** needs gateway 2.1.303 or later.
+
+## Served config
+
+This page changes nothing. It compares the active version with what the gateway serves **you**, and names the
+page that set each key. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
+groups.
+
+## Refusals and warnings
+
+The console refuses a save that is unsafe or can't work, and says why. Nothing is stored.
+
+A warning is different. The version is saved and you can publish it, but a setting is less strict than the
+recommended one, or worth a second look. The version's page lists its warnings, and **Publish** and **Roll
+back to this** show how many there are.
+
+The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries
+the version.
+
+## Before you save
+
+- **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
+  on the newest draft when nothing is published. After a save it stays on the new draft.
+- **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A
+  change to `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.

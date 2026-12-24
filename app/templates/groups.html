@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Groups - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Groups</h1>
+  <p class="page-header__description">IdP groups seen in the fetched spend-limit scopes and users' group claims (first 200 caps / 100 users). "Members seen" counts a user under every group they belong to; "Governed" attributes each user at most once, to the cap the gateway actually resolved for them.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+
+<div class="alert alert--info">
+  This page is read-only. Group membership is managed in your identity provider, and the
+  gateway sees only the groups in the sign-in token. Many providers put only <strong>direct</strong>
+  membership there. To add or remove members, use the identity provider, not this console. The groups marked &ldquo;Console admin
+  gate&rdquo; control who may sign in here; they are not LLM spend tiers.
+</div>
+
+<div class="container">
+  <div class="container__header">
+    <h2>Groups seen by the gateway</h2>
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if groups %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Group</th>
+          <th class="numeric">Cap</th>
+          <th class="numeric">Members seen</th>
+          <th class="numeric">Governed users</th>
+          <th class="numeric">Governed spend</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for gid, g in groups.items() %}
+        <tr>
+          <td>
+            <span class="chip" title="{{ gid }}">{{ group_name(gid) }}</span>
+            {% if gid in admin_gate %}
+              <span class="badge badge--info" title="One of the groups that gate access to this admin console (ADMIN_GROUP). It is not a spend tier.">Console admin gate</span>
+              {% if g.cap is not none %}
+                <span class="badge badge--warning" title="A spend cap is scoped to one of the console's admin-gate groups — likely unintended; admin access and LLM spend tiers are separate concerns.">Cap on admin gate</span>
+              {% endif %}
+            {% endif %}
+            <div class="text-secondary mono" style="font-size:12px;">
+              {{ gid }}
+              <button class="copy-btn" type="button" data-copy="{{ gid }}" title="Copy group ID" aria-label="Copy group ID"></button>
+            </div>
+          </td>
+          <td class="numeric">
+            {% if g.cap is none %}
+              <span class="text-secondary">&mdash;</span>
+            {% else %}
+              ${{ '%.2f' | format(g.cap | int / 100) }}{% if g.period %} / {{ g.period }}{% endif %}
+            {% endif %}
+          </td>
+          <td class="numeric">{{ g.members }}</td>
+          <td class="numeric">{% if g.cap is none %}<span class="text-secondary">&mdash;</span>{% else %}{{ g.gov_devs }}{% endif %}</td>
+          <td class="numeric">{% if g.cap is none %}<span class="text-secondary">&mdash;</span>{% else %}${{ '%.2f' | format(g.gov_spend_cents / 100) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if unattributed %}
+    <p class="text-secondary" style="padding: 12px 16px; margin: 0; font-size: 12px;">
+      {{ unattributed }} user{{ 's' if unattributed != 1 }} with a resolved cap {{ 'are' if unattributed != 1 else 'is' }} not
+      attributed to a single group's cap (user- or org-scoped winner, or an unattributable
+      row) and excluded from the Governed columns.
+    </p>
+    {% endif %}
+    {% else %}
+    <div class="empty-state">No groups yet: none appear in a spend-limit scope, and no user with recorded spend carries a group claim. Groups show up here as soon as either happens.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

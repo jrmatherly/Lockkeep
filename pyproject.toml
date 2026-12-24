@@ -1,0 +1,32 @@
+[project]
+name = "lockkeep"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "starlette==1.6.0",
+    "uvicorn[standard]==0.53.0",
+    "jinja2==3.1.6",
+    "httpx==0.28.1",
+    "python-multipart==0.0.32",
+    "itsdangerous==2.2.0",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.15.0",
+    "psycopg[binary,pool]==3.3.5",
+    "pyyaml==6.0.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+]
+
+# THIS FILE IS A CONSOLE IMAGE INPUT (the Dockerfile bind-mounts it), so an edit here rebuilds
+# the image's dependency layer. Lint, type and test config stays out: flake8 in .flake8 (it does not
+# read pyproject.toml), pytest in pytest.ini (which outranks this file and would silently win).
+#
+# The app is imported as the `app` package from the repo root; there is no build step and the
+# image copies app/ directly, so no build-system/backend is declared. uv treats this as a
+# non-packaged project and manages the environment only.
+[tool.uv]
+package = false

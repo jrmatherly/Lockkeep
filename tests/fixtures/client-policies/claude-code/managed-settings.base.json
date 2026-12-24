@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "parentSettingsBehavior": "merge",
+  "requiredMinimumVersion": "2.1.193",
+  "minimumVersion": "2.1.193",
+  "autoUpdatesChannel": "stable",
+  "wslInheritsWindowsSettings": true,
+  "companyAnnouncements": [
+    "Welcome to Claude Code at Example. All traffic routes through our enterprise AI Gateway (tools.example.com) — sign in once with your work account.",
+    "Security: never paste API keys, passwords, or customer PII into prompts, and review every suggested command before you run it.",
+    "Models: Opus / Sonnet / Haiku are pre-pinned (also: claude-fable-5). The /claude gateway path serves Anthropic-native models only; the model list is curated by policy — ask IT to add others."
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "cli": {
+    "drop_keys": [
+      "apiKeyHelper",
+      "wslInheritsWindowsSettings"
+    ],
+    "drop_env": [
+      "ANTHROPIC_BASE_URL",
+      "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+      "CLAUDE_CODE_ENABLE_TELEMETRY",
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "OTEL_LOGS_EXPORTER",
+      "OTEL_METRICS_EXPORTER"
+    ],
+    "set": {
+      "companyAnnouncements": [
+        "Welcome to Claude Code at Example. This device is connected to the Claude apps gateway — run /login and sign in once with your work account. All model traffic still routes through our enterprise AI Gateway.",
+        "Security: never paste API keys, passwords, or customer PII into prompts, and review every suggested command before you run it.",
+        "Models: Opus / Sonnet / Haiku are pre-pinned (also: claude-fable-5). The gateway serves Anthropic-native models only; the model list is curated by policy — ask IT to add others."
+      ],
+      "minimumVersion": "2.1.198",
+      "requiredMinimumVersion": "2.1.198"
+    },
+    "set_env": {
+      "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+      "DISABLE_LOGIN_COMMAND": "0",
+      "DISABLE_LOGOUT_COMMAND": "0",
+      "OTEL_RESOURCE_ATTRIBUTES": "deployment.channel=claude-gateway,deployment.lane=example,policy.version=v1,ai.tool=claude-code,ai.tool.vendor=anthropic"
+    }
+  },
+  "desktop": {
+    "set": {
+      "deploymentDisplayName": "Example Claude Gateway",
+      "deploymentDisplaySubtitle": "Support: #example-support",
+      "disableDeploymentModeChooser": true,
+      "isLocalDevMcpEnabled": false,
+      "modelDiscoveryEnabled": true
+    }
+  }
+}

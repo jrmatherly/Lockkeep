@@ -1,0 +1,127 @@
+# Gateway supervisor
+
+This image runs the Claude apps gateway under `supervisor.py`. The gateway is `claude gateway`, a
+closed program inside Anthropic's `claude` release. The supervisor gets `gateway.yaml` from the admin
+console, tries a published version on one replica first, and restores the previous config if the new
+one never becomes ready.
+
+## Environment
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `CONTROL_PLANE_URL` | yes | The console's address inside the cluster, such as `http://lockkeep.example:8080` |
+| `CONTROL_PLANE_TOKEN` | yes | The token for the supervisor routes under `/internal/config/`. Use the same value as in the console. The export routes refuse it |
+| `POD_NAME` | recommended | The name that the console shows for this replica. In Kubernetes, set it from `metadata.name` |
+| `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and there is no last-good file. See [Start-up](#start-up) |
+| `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
+| `POLL_SECONDS` | no | Default 30. The time between two polls of the console |
+| `READY_TIMEOUT_SECONDS` | no | Default 60, at most 130. The time that a config has to become ready |
+| `BOOT_RETRY_MAX_SECONDS` | no | Default 30. The longest wait between two attempts to get a first config |
+| `GATEWAY_PORT` | no | Default 8080. The port that the supervisor checks for readiness |
+| `GATEWAY_CONFIG_PATH` | no | Default `/tmp/gateway.yaml`. The file that the gateway reads |
+| `CLAUDE_BIN` | no | Default `/usr/local/bin/claude` |
+| Every `${NAME}` in your `gateway.yaml` | yes | The gateway fills these in. `grep -o '\${[A-Z_]*}'` over the rendered config lists them |
+
+Keep `POLL_SECONDS` at 30 if you raise `READY_TIMEOUT_SECONDS` toward 130. The console marks a replica
+as `stale` after 10 minutes without a poll, and a config that hangs can use most of that time.
+
+## Behavior
+
+### Start-up
+
+The supervisor asks the console for the active version, writes it to `GATEWAY_CONFIG_PATH`, starts the
+gateway and waits for `/readyz`. When it can't get a version, the log says what it does instead:
+
+| The console | The supervisor |
+|---|---|
+| Can't be reached, or answers with a 5xx | Starts from the last-good file. Without one, it tries again until the console answers |
+| Has no active version, or answers with a 4xx | Starts from the last-good file, then from `FALLBACK_CONFIG_PATH`. Without either, it tries again |
+
+While it tries again, the pod isn't ready, but it doesn't exit. An active or fallback config that never
+becomes ready makes the supervisor exit with the reason. A last-good config that never becomes ready
+doesn't.
+
+### Every poll
+
+1. The supervisor restarts the gateway if it stopped.
+2. It asks for a candidate. If the console offers one, it applies the candidate, waits until it is
+   ready, and reports `ok` or the last 40 lines of the gateway's error output. After a failure it
+   restores the previous config. A candidate with the text that already runs is `ok` without a restart, if
+   the gateway is ready.
+3. Without a candidate, it asks for the active version. If the content changed, it applies the version
+   after a random wait of 0 to 20 seconds. If only the version number changed, it takes the new number
+   without a restart.
+
+A change to `fleet.mcp` or `fleet.inference` doesn't change `gateway.yaml`, so no gateway restarts. A
+change to a `fleet.policy` key that the gateway serves does.
+
+The supervisor remembers its verdict on a candidate until the console accepts the report. A lost report
+is sent again, and the candidate isn't tried again.
+
+### Restarts and probes
+
+A restart replaces the gateway process inside the container. The pod's `restartCount` stays 0, so use the
+log or the **Gateway pods** table on the console's Gateway config page to see that a version arrived.
+
+A config that the gateway refuses makes it exit in under a second. A config that hangs keeps `/healthz`
+down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds, and longer if the previous config hangs too. Give
+the liveness probe enough failures to cover that, or Kubernetes kills the pod in the middle of a try.
+
+### Output
+
+The gateway writes everything to stderr, including its JSON log lines. The supervisor passes it on and
+writes its own lines, which start with `supervisor:`.
+
+### Stopping
+
+The supervisor passes SIGTERM to the gateway and waits up to 15 seconds before it kills it. An idle
+gateway stops at once. Since 2.1.303 the gateway lets open requests finish for up to 25 seconds
+(`CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS`), so the supervisor cuts a request that is still open after 15.
+
+### TLS
+
+Gateway 2.1.355 warns at start when an upstream or telemetry host "need[s] X25519 or P-256, which a later
+release of the gateway may no longer offer". It still connects. If a server or proxy closes these
+connections, set `CLAUDE_GATEWAY_KEY_EXCHANGES=X25519MLKEM768:X25519:P-256:P-384:MLKEM1024`, which is the
+gateway's own advice. The lasting fix is to turn on P-384 or X25519MLKEM768 on that host.
+
+## Recovery
+
+The log line `supervisor: no active version and no fallback` means that the console answers, but has no
+config to give. The pod waits and isn't ready.
+
+1. **Check the token.** If the log shows `HTTP 401` or `HTTP 403`, the two `CONTROL_PLANE_TOKEN` values
+   differ. Make them equal.
+2. **Restore the database.** If the database was lost, restore it from a backup. It holds the config
+   versions and the gateway's own tables.
+3. **Import an export.** Without a backup, use the git repository that `scripts/export-job.sh` writes.
+   It has one commit and one tag for each published version.
+   1. On **Gateway config**, paste `gateway.yaml` from the last commit, with its `managed:` block. Select
+      **Save draft**, then **Publish**.
+   2. Split `fleet.json` into two files. `mcp.json` has `catalog` and `grants` from its `mcp` part, and
+      `inference`. `policy.json` is its `policy` part.
+   3. On **Fleet lane**, import both files, then publish the new draft.
+
+The imported version has no policy section, so its `managed:` block is served as you pasted it. **Start
+with recommended settings** on **Managed policy** replaces that block. Copy what you want to keep first.
+
+## Limits
+
+Run at most two replicas. The replica that tried the candidate already runs it, so only one other replica
+restarts. With three, two can restart at the same time.
+
+A config that sets `disableBypassPermissionsMode` in `fleet.policy` needs gateway 2.1.303 or later.
+
+## Build
+
+```bash
+docker build -t gateway-supervisor:local gateway
+docker run --rm --read-only --tmpfs /tmp:rw --entrypoint /usr/local/bin/claude \
+	gateway-supervisor:local --version          # 2.1.355 (Claude Code)
+docker run --rm --read-only --tmpfs /tmp:rw gateway-supervisor:local
+#   KeyError: 'CONTROL_PLANE_URL'
+```
+
+To use another release, change `CLAUDE_VERSION` in the Dockerfile. The build checks the release's signed
+manifest against the pinned key fingerprint, and the program against the manifest. `dev/README.md`
+describes a local stack.

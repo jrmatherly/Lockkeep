@@ -1,0 +1,7 @@
+{% if not base %}
+{% if not error %}
+<div class="alert alert--info">There is no version to edit. Import a <span class="mono">gateway.yaml</span> on <a href="/config">Gateway config</a> first.</div>
+{% endif %}
+{% elif not active %}
+<div class="alert alert--info">Nothing is published yet. This page is based on v{{ base.id }}. Publish a version from <a href="/config">Gateway config</a> when it is ready.</div>
+{% endif %}

@@ -1,0 +1,359 @@
+"""Control-plane persistence: one JSON document per config version with a
+draft -> candidate -> active lifecycle, plus the audit trail
+(mutations only, actor oidc:<sub>). Rows are returned as dicts
+(psycopg dict_row) -- Jinja and callers read keys; no mirror dataclass.
+
+Migrations: psycopg 3 sends a PARAMETERLESS query with the simple protocol, so
+a migration file with several statements executes as one call.
+A parameterised multi-statement query fails --
+never add %s to a migration execute.
+
+`document` is `json`, not `jsonb`, so key order survives a read-back:
+typed edits re-render the document and export its fragments, and a reordered
+key is a content change. The `rendered` text is canonical: rollback copies it.
+"""
+
+from __future__ import annotations
+
+import logging
+import traceback
+from pathlib import Path
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Json, Jsonb
+from psycopg_pool import AsyncConnectionPool
+
+MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+
+# A superseded version is NOT directly re-publishable: its v<id> tag already exists in the
+# export repo (the tag set is the export cursor), so a second promotion would set a
+# second published_at that nothing exports. Rolling back copies it into a NEW id (routes.py),
+# which exports cleanly -- that is the sanctioned path.
+STATES_PUBLISHABLE = ["draft", "failed"]
+# What the export API means by "published": the set list_published lists AND the export
+# route serves. ONE literal for both surfaces -- as two, drift advertises ids whose
+# export 409s. Contract: docs/export-api-contract.md (additive-only vocabulary).
+STATES_PUBLISHED = ("active", "superseded")
+# A canary claim older than this is reclaimable: the pod that held it is gone
+# (k8s replaces pods under new names), and nothing else could ever report.
+STALE_CLAIM = "5 minutes"
+# pod_status windows. A live pod can go quiet between two active polls for
+# POLL_SECONDS + apply + POLL_SECONDS (+ a dead-child ready wait at the next tick): the
+# apply worst case is a candidate that hangs AND whose restore hangs, 2 x READY_TIMEOUT
+# + 31 s -- ~4.5 min at the supervisor's 30/60 defaults,
+# ~8 min at its 130 ceiling (gateway/supervisor.py main), PER candidate: back-to-back
+# publishes can extend it, and a canarying pod may briefly read `stale`. Past STALE_POD
+# a row is no longer evidence of what the fleet serves; /config says `stale` and stops
+# judging its sha. Pruning is a SEPARATE, longer window: a replica that serves but
+# cannot reach the console (401 after a token change, a network policy edit) stays Ready, and its
+# stale row on its last sha is the only place that shows it. Prune bounds clutter from
+# rolling updates (one orphan row per replica), nothing else.
+# If rolls get frequent enough that a day of orphans clutters
+# the table, PRUNE_POD is the knob -- never STALE_POD.
+STALE_POD = "10 minutes"
+PRUNE_POD = "24 hours"
+
+
+class StoreError(RuntimeError):
+    """A lifecycle transition the current state does not allow."""
+
+
+def error_text(e: Exception) -> str:
+    """What a page or the log may say about a database error: its class and SQLSTATE. The server's
+    own text can quote the document (DETAIL: Failing row contains ...). A failed connection has no
+    SQLSTATE, and its text says why."""
+    name, sqlstate = type(e).__name__, getattr(e, "sqlstate", None)
+    if sqlstate:
+        return f"{name} (SQLSTATE {sqlstate})"
+    return f"{name}: {e}" if isinstance(e, psycopg.OperationalError) else name
+
+
+def log_error(e: Exception, where: str = "") -> None:
+    """The error with its stack. Not logger.exception: that adds the server's own text."""
+    logging.getLogger("uvicorn.error").error(
+        "control plane database error%s: %s\n%s", where, error_text(e),
+        "".join(traceback.format_tb(e.__traceback__)))
+
+
+class Store:
+    def __init__(self, pool: AsyncConnectionPool):
+        self._pool = pool
+        # Filled by model.count_warnings. Here, because version IDs repeat between databases.
+        self.warning_counts: dict[tuple[int, str], int] = {}
+
+    @classmethod
+    async def open(cls, url: str) -> "Store":
+        # timeout bounds how long a request (or startup) waits for a connection
+        # when the DB is down -- 30 s default would trip the liveness probe.
+        pool = AsyncConnectionPool(
+            url, min_size=1, max_size=4, open=False, timeout=10,
+            kwargs={"row_factory": dict_row},
+        )
+        await pool.open()
+        store = cls(pool)
+        try:
+            await store._migrate()
+        except BaseException:
+            await pool.close()   # lifespan keeps the process up; do not leak the session
+            raise
+        return store
+
+    async def close(self) -> None:
+        await self._pool.close()
+
+    async def _migrate(self) -> None:
+        async with self._pool.connection() as conn:
+            # Not `CREATE SCHEMA IF NOT EXISTS`: Postgres checks CREATE-on-database
+            # BEFORE the existence short-circuit, so a role that only OWNS a
+            # pre-created schema (with no database-level CREATE) gets "permission
+            # denied". Test existence first; create only when it is really absent.
+            cur = await conn.execute(
+                "SELECT 1 FROM pg_namespace WHERE nspname = 'control_plane'"
+            )
+            # Check-then-create: two consoles booting at once against an absent schema
+            # would race; the loser's UniqueViolation/DuplicateSchema surfaces as
+            # store_error (the lifespan keeps the pod up with /config disabled until a
+            # restart). Unreachable with one console replica; IF NOT
+            # EXISTS has the same race.
+            if await cur.fetchone() is None:
+                await conn.execute("CREATE SCHEMA control_plane")
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS control_plane.schema_migrations "
+                "(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+            )
+            for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+                cur = await conn.execute(
+                    "SELECT 1 FROM control_plane.schema_migrations WHERE name = %s",
+                    (path.name,),
+                )
+                if await cur.fetchone():
+                    continue
+                try:
+                    await conn.execute(path.read_text())
+                except psycopg.Error as e:
+                    raise RuntimeError(f"migration {path.name} failed: {error_text(e)}") from e
+                await conn.execute(
+                    "INSERT INTO control_plane.schema_migrations (name) VALUES (%s)",
+                    (path.name,),
+                )
+
+    # ---- versions ----
+
+    async def create_version(
+        self, document: dict, rendered: str, rendered_sha: str, created_by: str, note: str
+    ) -> dict:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "INSERT INTO control_plane.config_versions "
+                "(created_by, note, state, document, rendered, rendered_sha) "
+                "VALUES (%s, %s, 'draft', %s, %s, %s) RETURNING *",
+                (created_by, note, Json(document), rendered, rendered_sha),
+            )
+            return await cur.fetchone()
+
+    async def get_version(self, version_id: int) -> dict | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM control_plane.config_versions WHERE id = %s", (version_id,)
+            )
+            return await cur.fetchone()
+
+    async def list_versions(self, limit: int | None = 50) -> list[dict]:
+        """The newest `limit` versions PLUS the active and candidate rows however old
+        (the /config pod check and the Cancel button need them), newest first.
+        limit=None = every version (Postgres reads LIMIT NULL as no limit)."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM control_plane.config_versions WHERE id IN ("
+                "SELECT id FROM control_plane.config_versions ORDER BY id DESC LIMIT %s"
+                ") OR state IN ('active', 'candidate') ORDER BY id DESC",
+                (limit,),
+            )
+            return await cur.fetchall()
+
+    async def count_versions(self) -> int:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) AS n FROM control_plane.config_versions")
+            return (await cur.fetchone())["n"]
+
+    async def get_active(self) -> dict | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM control_plane.config_versions WHERE state = 'active'"
+            )
+            return await cur.fetchone()
+
+    async def list_published(self) -> list[dict]:
+        """Every version that reached active, in publish order (a NULL published_at --
+        a row modified out of band -- sorts LAST, then by id). published_at is set once
+        at promotion; state_at is not usable for ordering (rewritten on supersession)
+        but is projected for callers that want the supersession time. rendered and
+        document are NOT projected: megabytes nothing downstream of the listing reads."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id, state, rendered_sha, published_at, state_at "
+                "FROM control_plane.config_versions "
+                "WHERE state = ANY(%s) ORDER BY published_at NULLS LAST, id",
+                (list(STATES_PUBLISHED),),
+            )
+            return await cur.fetchall()
+
+    # ---- pod status (written by supervisors on their active poll) ----
+
+    async def record_pod(
+        self, pod: str, current_sha: str | None, current_id: int | None
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO control_plane.pod_status (pod, current_sha, current_id, seen_at) "
+                "VALUES (%s, %s, %s, now()) ON CONFLICT (pod) DO UPDATE SET "
+                "current_sha = EXCLUDED.current_sha, current_id = EXCLUDED.current_id, "
+                "seen_at = now()",
+                (pod, current_sha, current_id),
+            )
+            # Write path only -- a read never mutates -- so when nothing polls, rows
+            # survive and list_pods' `stale` is what keeps the page truthful.
+            await conn.execute(
+                "DELETE FROM control_plane.pod_status "
+                f"WHERE seen_at < now() - interval '{PRUNE_POD}'"
+            )
+
+    async def list_pods(self) -> list[dict]:
+        async with self._pool.connection() as conn:
+            # `stale` on the DB's clock -- the one that wrote seen_at.
+            cur = await conn.execute(
+                f"SELECT *, seen_at < now() - interval '{STALE_POD}' AS stale "
+                "FROM control_plane.pod_status ORDER BY pod"
+            )
+            return await cur.fetchall()
+
+    async def submit_candidate(self, version_id: int) -> dict:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM control_plane.config_versions WHERE state = 'candidate'"
+            )
+            existing = await cur.fetchone()
+            if existing:
+                raise StoreError(
+                    f"version {existing['id']} is already the candidate; "
+                    "wait for its canary report or cancel it"
+                )
+            try:
+                cur = await conn.execute(
+                    "UPDATE control_plane.config_versions SET state = 'candidate', "
+                    "state_at = now(), canary_pod = NULL, failure = NULL "
+                    "WHERE id = %s AND state = ANY(%s) RETURNING *",
+                    (version_id, STATES_PUBLISHABLE),
+                )
+            except psycopg.errors.UniqueViolation:
+                raise StoreError("another version became the candidate first") from None
+            row = await cur.fetchone()
+            if not row:
+                raise StoreError(f"version {version_id} cannot be published from its state")
+            return row
+
+    async def claim_candidate(self, pod: str) -> dict | None:
+        """The first pod to ask owns the canary; every other pod sees nothing
+        until the report lands -- unless the claim is stale (the canary pod
+        died), in which case the next pod takes it over. Re-polls by the owner
+        refresh state_at, so a live canary is never stolen mid-run. A FRESH claim
+        (first claim, or a steal) writes a supervisor:<pod> canary_claim audit row
+        naming the previous holder, in the SAME transaction as the claim -- the
+        trail cannot lag the mutation; an owner re-poll (seconds apart, or its own
+        stale claim after a restart) writes nothing. The self-join reads the
+        pre-update canary_pod in the one statement. Two CONCURRENT polls from the
+        SAME pod can both read a NULL snapshot and both audit -- supervisors poll
+        sequentially, so that needs an anomalous sender; a duplicate row, never a
+        lost claim."""
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                cur = await conn.execute(
+                    "UPDATE control_plane.config_versions v "
+                    "SET canary_pod = %s, state_at = now() "
+                    "FROM control_plane.config_versions old "
+                    "WHERE old.id = v.id AND v.state = 'candidate' "
+                    "AND (v.canary_pod IS NULL OR v.canary_pod = %s "
+                    f"OR v.state_at < now() - interval '{STALE_CLAIM}') "
+                    "RETURNING v.*, old.canary_pod AS previous_pod",
+                    (pod, pod),
+                )
+                row = await cur.fetchone()
+                if row is not None and row["previous_pod"] != pod:
+                    await conn.execute(
+                        "INSERT INTO control_plane.audit_events "
+                        "(actor, action, version_id, detail) VALUES (%s, %s, %s, %s)",
+                        (f"supervisor:{pod}", "canary_claim", row["id"],
+                         Jsonb({"previous_pod": row["previous_pod"]})),
+                    )
+                return row
+
+    async def report_candidate(
+        self, version_id: int, pod: str, ok: bool, failure: str | None
+    ) -> dict:
+        async with self._pool.connection() as conn:
+            async with conn.transaction():
+                cur = await conn.execute(
+                    "SELECT * FROM control_plane.config_versions "
+                    "WHERE id = %s AND state = 'candidate' FOR UPDATE",
+                    (version_id,),
+                )
+                row = await cur.fetchone()
+                if not row:
+                    raise StoreError(f"version {version_id} is not the candidate")
+                if row["canary_pod"] != pod:
+                    raise StoreError(f"{pod} is not the canary for version {version_id}")
+                if ok:
+                    # Supersede first: the partial unique index allows one active.
+                    await conn.execute(
+                        "UPDATE control_plane.config_versions SET state = 'superseded', "
+                        "state_at = now() WHERE state = 'active'"
+                    )
+                    cur = await conn.execute(
+                        "UPDATE control_plane.config_versions SET state = 'active', "
+                        "state_at = now(), published_at = now() WHERE id = %s RETURNING *",
+                        (version_id,),
+                    )
+                else:
+                    cur = await conn.execute(
+                        "UPDATE control_plane.config_versions SET state = 'failed', "
+                        "failure = %s, state_at = now() WHERE id = %s RETURNING *",
+                        (failure or "unknown failure", version_id),
+                    )
+                return await cur.fetchone()
+
+    async def cancel_candidate(self, version_id: int) -> dict:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE control_plane.config_versions SET state = 'draft', "
+                "canary_pod = NULL, state_at = now() "
+                "WHERE id = %s AND state = 'candidate' RETURNING *",
+                (version_id,),
+            )
+            row = await cur.fetchone()
+            if not row:
+                raise StoreError(f"version {version_id} is not the candidate")
+            return row
+
+    # ---- audit ----
+
+    async def audit(self, actor: str, action: str, version_id: int | None, detail: dict) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO control_plane.audit_events (actor, action, version_id, detail) "
+                "VALUES (%s, %s, %s, %s)",
+                (actor, action, version_id, Jsonb(detail)),
+            )
+
+    async def list_audit(self, limit: int | None = 20) -> list[dict]:
+        # limit=None = every event (LIMIT NULL).
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM control_plane.audit_events ORDER BY id DESC LIMIT %s", (limit,)
+            )
+            return await cur.fetchall()
+
+    async def count_audit(self) -> int:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) AS n FROM control_plane.audit_events")
+            return (await cur.fetchone())["n"]

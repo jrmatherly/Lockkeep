@@ -1,0 +1,215 @@
+"""Form -> policy mapping for /config/policy. Typed sections cover the edits where a mistake
+is expensive and the shape is simple; everything else is a whole-object JSON editor.
+apply_section returns a NEW policy dict; the caller validates and versions it."""
+
+from __future__ import annotations
+
+import copy
+import json
+from typing import NamedTuple
+
+from app.control_plane import strict_json
+from app.control_plane.policy.fragments import PolicyError
+
+FAMILIES = ("opus", "sonnet", "haiku")
+
+
+class Section(NamedTuple):
+    title: str
+    kind: str          # "typed" | "json"
+    help: str
+    key: str | None    # policy key for json sections
+
+
+SECTIONS: dict[str, Section] = {
+    "base": Section("Announcements & floors", "typed",
+                    "the FRAGMENT's companyAnnouncements (one per line), version floors, update "
+                    "channel -- device channels only; the served values live in Gateway lane. A "
+                    "blank field removes the setting",
+                    None),
+    "model_pins": Section("Model pins", "typed",
+                          "One row per family; _NAME and _DESCRIPTION may not name "
+                          "another version than _MODEL. Leave a row blank to remove it. "
+                          "Without a [1m] suffix, OPUS/SONNET/CUSTOM need a served version "
+                          "floor of 2.1.323 or later",
+                          None),
+    "permissions": Section("Permissions", "typed",
+                           "ask / deny patterns, one per line -- the Claude Code CLI only. The "
+                           "Desktop Code tab does not fetch them: its deny "
+                           "rules come from managed settings on the device "
+                           "(disabledBuiltinTools on /config/fleet also "
+                           "binds it). The Cowork tab never reads these (its gate is "
+                           "builtinToolPolicy on /config/fleet)", None),
+    "mcp_allowlist": Section("MCP allowlist", "typed",
+                             "one per line: `url <pattern>` or `name <serverName>`", None),
+    "claude_md": Section("Org CLAUDE.md", "typed",
+                         "policy prose in any language, best kept to 40 lines; shipped without "
+                         "<!-- --> comments", None),
+    "lane": Section("Gateway lane", "typed",
+                    "what the SERVED block changes vs the fragments (floor, announcements, "
+                    "OTEL_RESOURCE_ATTRIBUTES). A blank floor or attributes field removes the "
+                    "override. fleet.policy decides the desktop block, and "
+                    "desktop rows need a fleet section", None),
+    "gateway_env": Section("10-gateway env (raw)", "json",
+                           "the shared env of the per-OS fragments", "gateway_env"),
+    "api_key_helper": Section("apiKeyHelper per OS (raw)", "json",
+                              "optional: linux, macos and windows, each with a path in the user's "
+                              "home folder", "api_key_helper"),
+    "security": Section("20-security (raw)", "json", "", "security"),
+    "mcp": Section("30-mcp (raw)", "json", "marketplaces and the full allowlist", "mcp"),
+    "otel": Section("40-otel (raw)", "json", "", "otel"),
+    "lanes": Section("Lanes (raw)", "json", "gateway + future lanes", "lanes"),
+}
+
+
+# What each typed form sends.
+FIELDS = {
+    "base": ("required_minimum_version", "minimum_version", "auto_updates_channel",
+             "company_announcements"),
+    "model_pins": tuple(f"{fam}_{part}" for fam in (*FAMILIES, "custom")
+                        for part in ("model", "name", "description")),
+    "permissions": ("ask", "deny"),
+    "mcp_allowlist": ("entries",),
+    "claude_md": ("text",),
+    "lane": ("required_minimum_version", "company_announcements", "resource_attributes"),
+}
+
+
+def _lines(text: str) -> list[str]:
+    return [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+
+def check_complete(form, fields) -> None:
+    """A page sends every field, blank ones too. Absent isn't blank: blank removes a setting."""
+    if missing := [f for f in fields if f not in form]:
+        raise PolicyError(f"the form has no {', '.join(missing)}, so nothing was saved. Reload "
+                          "the page and try again")
+
+
+def _set_or_remove(node: dict, values: dict[str, str]) -> None:
+    for key, value in values.items():
+        if value.strip():
+            node[key] = value.strip()
+        else:
+            node.pop(key, None)
+
+
+def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
+    if section not in SECTIONS:
+        raise PolicyError(f"unknown section; allowed: {', '.join(SECTIONS)}")
+    p = copy.deepcopy(policy)
+    spec = SECTIONS[section]
+    if spec.kind == "json":
+        try:
+            value = strict_json.loads(form.get("json", ""))
+        except json.JSONDecodeError as e:
+            raise PolicyError(f"{section}: not valid JSON ({e.msg} at line {e.lineno})") from None
+        if not isinstance(value, dict):
+            raise PolicyError(f"{section}: must be a JSON object")
+        p[spec.key] = value
+        return p
+    check_complete(form, FIELDS[section])
+    if section == "base":
+        b = p["base"]
+        _set_or_remove(b, {"requiredMinimumVersion": form["required_minimum_version"],
+                           "minimumVersion": form["minimum_version"],
+                           "autoUpdatesChannel": form["auto_updates_channel"]})
+        if ann := _lines(form["company_announcements"]):
+            b["companyAnnouncements"] = ann
+        else:
+            b.pop("companyAnnouncements", None)
+    elif section == "model_pins":
+        env = p["gateway_env"]
+        for fam in (*FAMILIES, "custom"):
+            key = "ANTHROPIC_CUSTOM_MODEL_OPTION" if fam == "custom" else \
+                f"ANTHROPIC_DEFAULT_{fam.upper()}_MODEL"
+            _set_or_remove(env, {key: form[f"{fam}_model"], f"{key}_NAME": form[f"{fam}_name"],
+                                 f"{key}_DESCRIPTION": form[f"{fam}_description"]})
+    elif section == "permissions":
+        perms = p["security"].setdefault("permissions", {})
+        perms["ask"] = _lines(form["ask"])
+        perms["deny"] = _lines(form["deny"])
+    elif section == "mcp_allowlist":
+        entries = []
+        for n, raw in enumerate(form["entries"].splitlines(), 1):
+            if not (ln := raw.strip()):
+                continue
+            kind, _, val = ln.partition(" ")
+            if kind == "url" and val:
+                entries.append({"serverUrl": val.strip()})
+            elif kind == "name" and val:
+                entries.append({"serverName": val.strip()})
+            else:
+                raise PolicyError(f"MCP allowlist: cannot parse line {n} "
+                                  "(use `url …` or `name …`)")
+        # An EMPTY box here is an OUTAGE, not a clear: an empty allowlist denies every MCP
+        # server on every managed device, and it validates clean. Unlike
+        # the lane's companyAnnouncements below, there is no fragment value to fall back to.
+        # The deliberate path is the `30-mcp (raw)` editor, which writes the object whole.
+        if not entries and (had := p["mcp"].get("allowedMcpServers")):
+            raise PolicyError(
+                f"MCP allowlist: refusing to clear all {len(had)} entries -- an empty "
+                "allowlist blocks every MCP server on every managed device. Use `30-mcp (raw)` "
+                "if that is the intent.")
+        p["mcp"]["allowedMcpServers"] = entries
+    elif section == "claude_md":
+        p["claude_md"] = form["text"].replace("\r\n", "\n")
+        if not p["claude_md"].endswith("\n"):
+            p["claude_md"] += "\n"
+    elif section == "lane":
+        lane = p.setdefault("lanes", {}).setdefault("gateway", {"cli": {}, "desktop": {}})
+        cli = lane.setdefault("cli", {})
+        cli.setdefault("set", {})
+        cli.setdefault("set_env", {})
+        floor = form["required_minimum_version"]
+        _set_or_remove(cli["set"], {"requiredMinimumVersion": floor, "minimumVersion": floor})
+        ann = _lines(form["company_announcements"])
+        # An empty textarea only clears an EXISTING override -- it never pins a lane that had
+        # no announcements override to [], which would shadow the fragment's list forever.
+        if ann or "companyAnnouncements" in cli["set"]:
+            cli["set"]["companyAnnouncements"] = ann
+        _set_or_remove(cli["set_env"],
+                       {"OTEL_RESOURCE_ATTRIBUTES": form["resource_attributes"]})
+    return p
+
+
+def section_form(policy: dict, section: str) -> dict:
+    """Current values for the typed forms (the template reads these)."""
+    env = policy["gateway_env"]
+    if section == "base":
+        b = policy["base"]
+        return {"required_minimum_version": b.get("requiredMinimumVersion", ""),
+                "minimum_version": b.get("minimumVersion", ""),
+                "auto_updates_channel": b.get("autoUpdatesChannel", ""),
+                "company_announcements": "\n".join(b.get("companyAnnouncements", []))}
+    if section == "model_pins":
+        out = {}
+        for fam in FAMILIES:
+            key = f"ANTHROPIC_DEFAULT_{fam.upper()}_MODEL"
+            out[f"{fam}_model"] = env.get(key, "")
+            out[f"{fam}_name"] = env.get(key + "_NAME", "")
+            out[f"{fam}_description"] = env.get(key + "_DESCRIPTION", "")
+        out["custom_model"] = env.get("ANTHROPIC_CUSTOM_MODEL_OPTION", "")
+        out["custom_name"] = env.get("ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", "")
+        out["custom_description"] = env.get("ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION", "")
+        return out
+    if section == "permissions":
+        perms = policy["security"].get("permissions", {})
+        return {"ask": "\n".join(perms.get("ask", [])), "deny": "\n".join(perms.get("deny", []))}
+    if section == "mcp_allowlist":
+        rows = []
+        for e in policy["mcp"].get("allowedMcpServers", []):
+            rows.append(f"url {e['serverUrl']}" if "serverUrl" in e else f"name {e['serverName']}")
+        return {"entries": "\n".join(rows)}
+    if section == "claude_md":
+        return {"text": policy["claude_md"]}
+    if section == "lane":
+        cli = policy.get("lanes", {}).get("gateway", {}).get("cli", {})
+        s = cli.get("set", {})
+        return {"required_minimum_version": s.get("requiredMinimumVersion", ""),
+                "company_announcements": "\n".join(s.get("companyAnnouncements", [])),
+                "resource_attributes": cli.get("set_env", {}).get("OTEL_RESOURCE_ATTRIBUTES", ""),
+                "drop_keys": ", ".join(cli.get("drop_keys", [])),
+                "drop_env": ", ".join(cli.get("drop_env", []))}
+    spec = SECTIONS[section]
+    return {"json": json.dumps(policy.get(spec.key, {}), indent=2, ensure_ascii=False)}

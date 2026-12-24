@@ -1,0 +1,75 @@
+{
+ "[\"00000000-0000-0000-0000-000000000000\"]": {
+  "managedMcpServers": [],
+  "mcp_servers": []
+ },
+ "[\"00000000-0000-4000-8000-000000000004\"]": {
+  "managedMcpServers": [
+   {
+    "name": "github",
+    "oauth": {
+     "clientId": "00000000-0000-4000-8000-000000000016",
+     "mode": "byo",
+     "scope": "offline_access api://00000000-0000-4000-8000-000000000013/access_as_user",
+     "tenantId": "00000000-0000-4000-8000-000000000006"
+    },
+    "transport": "http",
+    "url": "https://tools.example.com/github/mcp"
+   }
+  ],
+  "mcp_servers": [
+   {
+    "headers": {
+     "Authorization": "Bearer {{gateway_token}}"
+    },
+    "label": "GitHub",
+    "url": "https://tools.example.com/github/mcp"
+   }
+  ]
+ },
+ "[\"00000000-0000-4000-8000-000000000015\", \"00000000-0000-4000-8000-000000000004\"]": {
+  "managedMcpServers": [
+   {
+    "name": "learn",
+    "transport": "http",
+    "url": "https://learn.microsoft.com/api/mcp"
+   },
+   {
+    "name": "notion",
+    "oauth": {
+     "mode": "dcr"
+    },
+    "transport": "http",
+    "url": "https://mcp.notion.com/mcp"
+   },
+   {
+    "name": "github",
+    "oauth": {
+     "clientId": "00000000-0000-4000-8000-000000000016",
+     "mode": "byo",
+     "scope": "offline_access api://00000000-0000-4000-8000-000000000013/access_as_user",
+     "tenantId": "00000000-0000-4000-8000-000000000006"
+    },
+    "transport": "http",
+    "url": "https://tools.example.com/github/mcp"
+   }
+  ],
+  "mcp_servers": [
+   {
+    "label": "Microsoft Learn",
+    "url": "https://learn.microsoft.com/api/mcp"
+   },
+   {
+    "headers": {
+     "Authorization": "Bearer {{gateway_token}}"
+    },
+    "label": "GitHub",
+    "url": "https://tools.example.com/github/mcp"
+   }
+  ]
+ },
+ "[]": {
+  "managedMcpServers": [],
+  "mcp_servers": []
+ }
+}

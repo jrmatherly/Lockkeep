@@ -1,0 +1,34 @@
+# Hosts and IDs that leak_check.py accepts. An entry matches exactly.
+# "*.host" covers subdomains. Never write one for a vendor that puts the
+# customer's name in the subdomain, such as ServiceNow, Okta or SharePoint.
+anthropic.com
+github.com
+learn.microsoft.com
+users.noreply.github.com
+www.apache.org
+
+# Anthropic: Claude Code release downloads
+downloads.claude.ai
+# Anthropic: the Claude Code documentation
+code.claude.com
+# Anthropic: the Claude Desktop documentation
+claude.com
+# Astral: the uv documentation
+docs.astral.sh
+# pre-commit: the hook manager's site
+pre-commit.com
+# Python Software Foundation: the package index and its files
+pypi.org
+files.pythonhosted.org
+# SchemaStore: public JSON schemas
+json.schemastore.org
+# W3C: the SVG namespace
+www.w3.org
+# Google: the sign-in issuer, the same for every account
+accounts.google.com
+# Microsoft: the Entra sign-in host, the same for every tenant
+login.microsoftonline.com
+
+# Public MCP servers, one shared host per vendor
+# Notion
+mcp.notion.com

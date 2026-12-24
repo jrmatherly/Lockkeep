@@ -1,0 +1,5 @@
+# flake8 does not read pyproject.toml, so its settings are here.
+# PEP 8 allows a team to raise the line length to 99 characters.
+[flake8]
+max-line-length = 99
+extend-exclude = .venv

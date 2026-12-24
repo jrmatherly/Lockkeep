@@ -1,0 +1,33 @@
+# Local-only fallback for the gateway container. NOT a production config.
+listen:
+  host: 0.0.0.0
+  port: 8080
+  public_url: http://localhost:8091
+oidc:
+  # The gateway reads the issuer's discovery document when it starts, so this must be a real one.
+  # To sign in, use your own provider and client.
+  issuer: https://accounts.google.com
+  client_id: example-client-id
+  client_secret: ${GATEWAY_OIDC_CLIENT_SECRET}
+session:
+  jwt_secret: ${GATEWAY_JWT_SECRET}
+  ttl_hours: 8
+store:
+  postgres_url: ${GATEWAY_POSTGRES_URL}
+upstreams:
+  - provider: anthropic
+    # the binary appends /v1/messages
+    base_url: https://models.example.com
+    auth:
+      api_key: ${GATEWAY_UPSTREAM_KEY}
+admin:
+  admin_groups:
+    - 00000000-0000-4000-8000-000000000005   # ADMIN_GROUP in docker-compose.yml
+auto_include_builtin_models: false
+models:
+  - { id: claude-sonnet-5, label: "Sonnet 5", upstream_model: { anthropic: claude-sonnet-5 } }
+managed:
+  policies:
+    - match: {}
+      cli:
+        availableModels: [claude-sonnet-5]

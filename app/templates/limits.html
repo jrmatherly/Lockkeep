@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Spend limits - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Spend limits</h1>
+  <p class="page-header__description">Caps are enforced live by the gateway on every inference request. Changes here take effect immediately &mdash; no redeploy required.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+{% if success %}
+<div class="alert alert--success">{{ success }}</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header">
+    <h2 id="cap-form-heading">Create or replace a cap</h2>
+  </div>
+  <div class="container__body">
+    <form method="post" action="/spend/limits/create">
+      <div class="flex-row" style="align-items:flex-start; gap:24px;">
+        <div class="form-field" style="flex:1;">
+          <label for="scope_type">Scope</label>
+          <select id="scope_type" name="scope_type">
+            <option value="organization">Organization (fallback &mdash; users matched by no group or user cap)</option>
+            <option value="rbac_group">IdP group</option>
+            <option value="user">Individual user (OIDC sub)</option>
+          </select>
+        </div>
+        <div class="form-field" id="group-field" style="flex:1; display:none;">
+          <label for="rbac_group_id">Group ID</label>
+          <input type="text" id="rbac_group_id" name="rbac_group_id" placeholder="Group, as the sign-in token has it">
+          <div class="form-field__hint">The ID from the Groups page: a group name, or an object ID with Entra. It must match the sign-in token exactly.</div>
+        </div>
+        <div class="form-field" id="user-field" style="flex:1; display:none;">
+          <label for="user_id">User's OIDC sub</label>
+          <input type="text" id="user_id" name="user_id" placeholder="e.g. 00u00000000000example">
+          <div class="form-field__hint">Find this on the Effective spend page.</div>
+        </div>
+      </div>
+      <div class="flex-row" style="align-items:flex-start; gap:24px;">
+        <div class="form-field" style="flex:1;">
+          <label for="amount_dollars">Cap amount (USD)</label>
+          <input type="number" id="amount_dollars" name="amount_dollars" min="0" step="0.01" placeholder="e.g. 500.00" required>
+          <div class="form-field__hint">Stored as whole-number cents. Use 0 to block every request.</div>
+        </div>
+        <div class="form-field" style="flex:1;">
+          <label for="period">Period</label>
+          <select id="period" name="period">
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly" selected>Monthly</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn btn--primary" type="submit">Save cap</button>
+    </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header">
+    <h2>Configured caps</h2>
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if limits %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Scope</th>
+          <th>Period</th>
+          <th class="numeric">Amount</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for limit in limits %}
+        {# Human label for the confirm dialog and the scope cell #}
+        {% if limit.scope.type == 'organization' %}
+          {% set scope_label = 'organization-wide' %}
+        {% elif limit.scope.type == 'rbac_group' %}
+          {% set scope_label = group_name(limit.scope.rbac_group_id) %}
+        {% else %}
+          {% set scope_label = limit.scope.user_id %}
+        {% endif %}
+        <tr>
+          <td>
+            {% if limit.scope.type == 'organization' %}
+              <span class="badge badge--info">Organization</span>
+              <span class="text-secondary" style="font-size:12px;">fallback &mdash; applies only to users no group or user cap matches</span>
+            {% elif limit.scope.type == 'rbac_group' %}
+              <span class="badge badge--info">Group</span>
+              <span class="chip" title="{{ limit.scope.rbac_group_id }}">{{ group_name(limit.scope.rbac_group_id) }}</span>
+              <button class="copy-btn" type="button" data-copy="{{ limit.scope.rbac_group_id }}" title="Copy group ID" aria-label="Copy group ID"></button>
+            {% else %}
+              <span class="badge badge--info">User</span> <span class="mono">{{ limit.scope.user_id }}</span>
+              <button class="copy-btn" type="button" data-copy="{{ limit.scope.user_id }}" title="Copy user ID" aria-label="Copy user ID"></button>
+            {% endif %}
+          </td>
+          <td>{{ limit.period | capitalize }}</td>
+          <td class="numeric">
+            {% if limit.amount is none %}
+              <span class="text-secondary">Unlimited</span>
+            {% else %}
+              ${{ '%.2f' | format(limit.amount | int / 100) }}
+            {% endif %}
+          </td>
+          <td>
+            <div class="flex-row" style="justify-content:flex-end;">
+              {# Unlimited caps prefill an empty amount on purpose: the form's
+                 required attribute then forces a number, which is what
+                 "editing an unlimited cap" means. #}
+              <button class="btn btn--normal btn--small" type="button" data-edit-cap
+                data-scope-type="{{ limit.scope.type }}"
+                data-rbac-group-id="{{ limit.scope.rbac_group_id or '' }}"
+                data-user-id="{{ limit.scope.user_id or '' }}"
+                data-amount-dollars="{% if limit.amount is not none %}{{ '%.2f' | format(limit.amount | int / 100) }}{% endif %}"
+                data-period="{{ limit.period }}">Edit</button>
+              {# Confirm lives in console.js off data-confirm-scope: values
+                 here are admin-supplied (user_id, GROUP_NAMES), and inline
+                 handlers entity-decode before JS parses -- a quote would
+                 break the handler or worse. dataset reads are inert. #}
+              <form method="post" action="/spend/limits/{{ limit.id }}/delete" style="display:inline;"
+                data-confirm-scope="{{ scope_label }}">
+                <button class="btn btn--danger btn--small" type="submit">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No caps configured yet. Create one above &mdash; without any caps, user spend is unlimited.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

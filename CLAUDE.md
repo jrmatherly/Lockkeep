@@ -1,0 +1,62 @@
+# Guide for coding agents
+
+A web console for the Claude apps gateway, and the image that runs the gateway. The project is public. It
+isn't released yet.
+
+## The leak rule
+
+**No real organization may be recognizable from this repository.** That covers files, file names, commit
+messages, test data and pull requests.
+
+- Use `example.com` hosts, `Example` names, documentation IP ranges, and IDs that start with
+  `00000000-0000-4000-8000-`. Never paste a value from a real deployment, not even in a test.
+- `scripts/leak_check.py` refuses other hosts and IDs. Add to `scripts/leak_allow.txt` only a public vendor or
+  standards host, with a comment that says whose it is.
+- Never print the text that a check matched, and never commit with `--no-verify`.
+- State a reason as a fact about the software. Leave out who decided it, when, and for whom.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `app/main.py`, `app/gateway_client.py` | Sign-in, the spend pages, and the calls to the gateway |
+| `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
+| `app/control_plane/model.py` | Import, render and check of a whole document |
+| `app/control_plane/{catalog,mcp,fleet}.py`, `policy/` | One section of the document each |
+| `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
+| `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
+
+The `fleet` section of the document also has settings for the Office service, which isn't published yet.
+
+## Commands
+
+```bash
+uv sync --all-groups
+docker compose -f dev/docker-compose.yml up -d --wait postgres
+CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test \
+	.venv/bin/python -m pytest -q
+uvx flake8 app gateway tests scripts
+python3 scripts/leak_check.py --tree
+```
+
+**Only one pytest run at a time may use a database.** The tests empty its tables. A second run stops with a
+message. To run several at once, give each its own database. Without the variable, pytest skips the database
+tests, so read the count of skipped tests before you say that the suite passes.
+
+`dev/README.md` describes the whole stack.
+
+## Rules that the code depends on
+
+1. The console holds no gateway credential. Every call uses the signed-in admin's own token.
+2. Every config change is a version that one replica tries before the others get it. No page writes
+   to the gateway's config directly.
+3. A document never holds a secret, only `${NAME}` references. An error message never shows a value that
+   somebody typed, because it ends up in a URL and in logs.
+4. A refusal is for what is unsafe or can't work. A choice that is only less strict gets a warning.
+5. The audit log records changes with the person who made them. Reads leave no record.
+6. The console writes nothing to disk. One copy runs, because sign-ins in progress are in memory.
+7. Before you add a key to `PERMITTED_POLICY_KEYS` in `fleet.py`, run `scripts/lane-bootgate.sh` to see whether
+   the gateway accepts it. A new key also needs a release of the Office service, so say so in the pull request.
+8. Ask before you add a dependency.
+
+Write the failing test first. Python lines have at most 99 characters.

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Model catalog - Claude Gateway Admin{% endblock %}
+{% block content %}
+{% set v = "?version=" ~ base.id if base else "" %}
+<div class="page-header">
+  <h1>Model catalog</h1>
+  <p class="page-header__description"><strong>Reaches:</strong> every client on the gateway lane (the gateway's <span class="mono">/v1/models</span>) and the <strong>Claude Desktop model picker</strong> (<span class="mono">inferenceModels</span> in <span class="mono">/user/bootstrap</span> derives from this list). The M365 add-in has no model picker; Desktop through the Office service has its own list on <a href="/config/fleet#office-service-only">Fleet lane</a>.</p>
+  <p class="page-header__description">The <span class="mono">models</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). One row per model. The live served catalog is on <a href="/models">Served models</a>. Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+
+<div class="container">
+  <div class="container__header"><h2>Catalog</h2><span class="text-secondary">one row per model</span></div>
+  <div class="container__body">
+    <table class="data-table">
+      <thead><tr><th>Model</th><th>Label</th><th></th><th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="mono">{{ r.id }}</td>
+          <td>
+            <form method="post" action="/config/models/relabel{{ v }}" class="flex-row">
+              <input type="hidden" name="model_id" value="{{ r.id }}">
+              <input type="text" name="label" value="{{ r.label }}" required>
+              <button type="submit" class="btn btn--small">Relabel</button>
+            </form>
+          </td>
+          <td>
+            {% if not loop.first %}
+            <form method="post" action="/config/models/promote{{ v }}">
+              <input type="hidden" name="model_id" value="{{ r.id }}">
+              <button type="submit" class="btn btn--small">Make default</button>
+            </form>
+            {% endif %}
+          </td>
+          <td>
+            <form method="post" action="/config/models/remove{{ v }}" data-confirm="Remove {{ r.id }} from the catalog?">
+              <input type="hidden" name="model_id" value="{{ r.id }}">
+              <button type="submit" class="btn btn--danger btn--small">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4">Empty.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="alert alert--info">The first row is Claude Desktop's default model, in the picker and in new Code tab sessions. <strong>Make default</strong> moves a model to the top. A model someone already picked still wins for them, unless <span class="mono">alwaysStartWithDefaultModel</span> is on (<a href="/config/fleet">Fleet lane</a>).</div>
+    <div class="alert alert--info"><strong>This version may also store <span class="mono">[1m]</span> copies of some rows.</strong><br>This page hides them.<br>Every edit moves a copy with its row.<br>To drop them, import the YAML without them on <a href="/config">Gateway config</a>.</div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Add a model</h2><span class="text-secondary">writes one row</span></div>
+  <div class="container__body">
+    <div class="alert alert--info"><strong>There is no context size to set.</strong><br>The gateway tells Claude Desktop which models have a 1M window.<br>It cannot do that for a model newer than its own version; Claude Desktop gives that model the right window once Desktop knows it.</div>
+    <form method="post" action="/config/models/add{{ v }}" data-confirm="Add this model as a new draft?">
+      <div class="form-field">
+        <label for="model_id">Model id</label>
+        <input type="text" id="model_id" name="model_id" placeholder="claude-opus-6" required>
+        <span class="form-field__hint">The id the client sends, lowercase, without <span class="mono">[1m]</span>.</span>
+      </div>
+      <div class="form-field">
+        <label for="label">Label</label>
+        <input type="text" id="label" name="label" placeholder="Opus 6" required>
+        <span class="form-field__hint">What the picker shows.</span>
+      </div>
+      <button type="submit" class="btn btn--primary">Add model as a new draft</button>
+    </form>
+    <div class="alert alert--info">Claude Code's default models are a separate edit (<em>Make default</em> above changes Claude Desktop only): point them at a new model on <a href="/config/policy">Managed policy</a> (<span class="mono">Model pins</span>) &mdash; the catalog and the <span class="mono">cli.env</span> pins are validated together, so publish them as one chain.</div>
+  </div>
+</div>
+{% endblock %}

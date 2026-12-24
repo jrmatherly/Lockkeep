@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Served models - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Served models</h1>
+  <p class="page-header__description">The models the gateway currently serves, read live from the gateway's own <span class="mono">/v1/models</span>.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+
+<div class="alert alert--info">
+  This page is read-only &mdash; it shows the catalog the gateway is serving right now, from its
+  own <span class="mono">/v1/models</span>. To add, relabel or remove a model, use
+  <a href="/config/models">Model catalog</a>: the edit becomes a config version and is served once
+  a gateway pod canaries it.
+</div>
+
+<div class="container">
+  <div class="container__header">
+    <h2>Served models</h2>
+    {% if catalog %}<span class="text-secondary">{{ catalog | length }} served entries</span>{% endif %}
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if catalog %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th>ID</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for model in catalog %}
+        <tr>
+          <td>{{ model.label }}</td>
+          <td class="text-secondary mono">
+            {{ model.id }}
+            <button class="copy-btn" type="button" data-copy="{{ model.id }}" title="Copy model ID" aria-label="Copy model ID"></button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">Could not load the model catalog from the gateway.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

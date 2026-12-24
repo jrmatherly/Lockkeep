@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Config v{{ v.id }} - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Config v{{ v.id }} <span class="badge">{{ v.state }}</span></h1>
+  <p class="page-header__description">Created {{ v.created_at.strftime('%Y-%m-%d %H:%M') }} by <span class="mono">{{ v.created_by }}</span>{% if v.note %} &mdash; {{ v.note }}{% endif %}. SHA <span class="mono">{{ v.rendered_sha }}</span></p>
+</div>
+
+{% if v.failure %}
+<div class="alert alert--error">
+  Canary failed{% if v.canary_pod %} on {{ v.canary_pod }}{% endif %}. Gateway output:
+  <pre class="mono" style="margin-top:8px; white-space:pre-wrap;">{{ v.failure }}</pre>
+</div>
+{% endif %}
+
+{% if warnings %}
+<div class="container" id="warnings">
+  <div class="container__header">
+    <h2>Less strict than the defaults, or worth checking</h2>
+    <span class="badge badge--warning">{{ warnings | length }} {{ 'warning' if warnings | length == 1 else 'warnings' }}</span>
+  </div>
+  <div class="container__body">
+    <p>These settings are allowed. None of them stops a publish.</p>
+    <ul style="overflow-wrap:anywhere; padding-left:20px;">
+      {% for w in warnings %}
+      <li>{{ w }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header">
+    <h2>Diff against the active version</h2>
+  </div>
+  <div class="container__body">
+    {% if diff %}
+    <pre class="mono" style="overflow-x:auto;">{{ diff }}</pre>
+    {% elif active and active.id == v.id %}
+    <div class="empty-state">This is the active version.</div>
+    {% elif active %}
+    <div class="empty-state">Identical to the active version (v{{ active.id }}).</div>
+    {% else %}
+    <div class="empty-state">No active version to diff against.</div>
+    {% endif %}
+  </div>
+</div>
+
+{% if managed_diff or fragment_diff %}
+<div class="container">
+  <div class="container__header"><h2>Served <span class="mono">managed:</span> block diff</h2></div>
+  <div class="container__body">{% if managed_diff %}<pre class="mono" style="overflow-x:auto;">{{ managed_diff }}</pre>{% else %}<div class="empty-state">Identical.</div>{% endif %}</div>
+</div>
+<div class="container">
+  <div class="container__header"><h2>Fragment diff (the client-policies fragment tree)</h2></div>
+  <div class="container__body">{% if fragment_diff %}<pre class="mono" style="overflow-x:auto;">{{ fragment_diff }}</pre>{% else %}<div class="empty-state">Identical.</div>{% endif %}</div>
+</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header">
+    <h2>Rendered gateway.yaml</h2>
+    <button class="copy-btn" type="button" data-copy-target="#rendered-yaml" title="Copy YAML" aria-label="Copy YAML"></button>
+  </div>
+  <div class="container__body">
+    <pre id="rendered-yaml" class="mono" style="overflow-x:auto;">{{ v.rendered }}</pre>
+  </div>
+</div>
+{% if v.document.policy %}<p><a href="/config/versions/{{ v.id }}/export.tar">Download the fragment tree (tar)</a></p>{% endif %}
+<p><a href="/config">&larr; All versions</a></p>
+{% endblock %}

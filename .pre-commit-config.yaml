@@ -1,0 +1,25 @@
+# Install with: pre-commit install -t pre-commit -t commit-msg
+# Without the private rules file, set LEAK_CHECK_PUBLIC_ONLY=1 to run the public rules alone.
+repos:
+  - repo: local
+    hooks:
+      - id: leak-check
+        name: leak check (staged files)
+        entry: python3 scripts/leak_check.py --staged --require-private
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: gitleaks
+        name: gitleaks (staged files)
+        entry: gitleaks git --staged --redact
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+      - id: leak-check-message
+        name: leak check (commit message)
+        entry: python3 scripts/leak_check.py --require-private --message
+        language: system
+        always_run: true
+        stages: [commit-msg]

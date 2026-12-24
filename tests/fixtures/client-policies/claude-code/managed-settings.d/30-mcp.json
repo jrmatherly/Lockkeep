@@ -1,0 +1,27 @@
+{
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [
+    { "serverUrl": "https://tools.example.com/*" },
+    { "serverUrl": "https://mcp.notion.com/*" },
+    { "serverUrl": "https://learn.microsoft.com/api/mcp" },
+    { "serverName": "memory" },
+    { "serverName": "playwright" }
+  ],
+  "deniedMcpServers": [],
+  "strictKnownMarketplaces": [
+    { "source": "github", "repo": "anthropics/claude-plugins-official" },
+    {
+      "source": "git",
+      "url": "https://ai-registry.example.com/example-org/example-marketplace.git"
+    }
+  ],
+  "extraKnownMarketplaces": {
+    "example-marketplace": {
+      "source": {
+        "source": "git",
+        "url": "https://ai-registry.example.com/example-org/example-marketplace.git"
+      },
+      "autoUpdate": true
+    }
+  }
+}

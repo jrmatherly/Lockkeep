@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Gateway config - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Gateway config</h1>
+  <p class="page-header__description"><strong>Reaches:</strong> the gateway pods, and through what they serve, every client that signs in through the gateway (Claude Code CLI, Claude Desktop) &mdash; <span class="mono">upstreams</span>, <span class="mono">oidc</span>, <span class="mono">admin</span>, <span class="mono">access_control</span>, <span class="mono">session</span>, <span class="mono">telemetry</span> have no typed editor and are edited here by import. The other five Configuration pages each edit one section of this same document; their headers say which devices each reaches.</p>
+  <p class="page-header__description">Versioned <span class="mono">gateway.yaml</span>. Publishing hands a version to one gateway replica as a canary; only a replica that comes back ready promotes it, and the other replicas follow on their next poll. A publish that changes the text of <span class="mono">gateway.yaml</span> restarts each replica once &mdash; in-flight requests on that replica are dropped for a few seconds.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+{% if success %}
+<div class="alert alert--success">{{ success }}</div>
+{% endif %}
+
+{% if not configured and store_error %}
+<div class="alert alert--error">
+  The control plane database was unreachable when this console started, so versions, publishing, and the supervisor API are disabled. The console tries again every 15 seconds: <span class="mono">{{ store_error }}</span>
+</div>
+{% elif not configured %}
+<div class="alert alert--info">
+  The control plane is not configured on this deployment (no <span class="mono">CONTROL_PLANE_DATABASE_URL</span>). Versions, publishing, and the supervisor API are unavailable until you set it, together with <span class="mono">CONTROL_PLANE_TOKEN</span>.
+</div>
+{% else %}
+<div class="container">
+  <div class="container__header">
+    <h2>Import a gateway.yaml as a new draft</h2>
+  </div>
+  <div class="container__body">
+    <form method="post" action="/config/import">
+      <div class="form-field">
+        <label for="yaml">gateway.yaml</label>
+        <textarea id="yaml" name="yaml" rows="14" class="mono" required placeholder="listen:&#10;  public_url: https://..."></textarea>
+        <div class="form-field__hint">Secrets must be <span class="mono">${ENV_NAME}</span> references &mdash; a literal key is rejected. The document is stored as parsed YAML; comments are not preserved.</div>
+      </div>
+      <div class="form-field">
+        <label for="note">Note</label>
+        <input type="text" id="note" name="note" placeholder="What changed and why">
+      </div>
+      <button class="btn btn--primary" type="submit">Save draft</button>
+    </form>
+  </div>
+</div>
+
+<div class="container" id="versions">
+  <div class="container__header">
+    <h2>Versions</h2>
+    {% if versions %}<span class="text-secondary">{{ versions | length }} shown{% if versions_total > versions | length %} of {{ versions_total }} &middot; <a href="/config?versions=all&changes={{ 'all' if all_changes }}#versions">Show all</a>{% elif all_versions and versions_total > rows_shown %} &middot; <a href="/config?changes={{ 'all' if all_changes }}#versions">Show latest {{ rows_shown }}</a>{% endif %}</span>{% endif %}
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if versions %}
+    <table class="data-table">
+      <thead>
+        <tr><th>Version</th><th>State</th><th>Created</th><th>By</th><th>Note</th><th>SHA</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for v in versions %}
+        <tr>
+          <td><a href="/config/versions/{{ v.id }}">v{{ v.id }}</a></td>
+          <td>
+            {% if v.state == 'active' %}<span class="badge badge--success">active</span>
+            {% elif v.state == 'candidate' %}<span class="badge badge--info">candidate{% if v.canary_pod %} &middot; {{ v.canary_pod }}{% endif %}</span>
+            {% elif v.state == 'failed' %}<span class="badge badge--error">failed</span>
+            {% else %}<span class="badge">{{ v.state }}</span>{% endif %}
+          </td>
+          <td class="text-secondary">{{ v.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td class="text-secondary mono">{{ v.created_by }}</td>
+          <td>{{ v.note }}</td>
+          <td class="text-secondary mono">{{ v.rendered_sha[:12] }}</td>
+          <td>
+            {% set count = v.warnings ~ (' warning' if v.warnings == 1 else ' warnings') %}
+            {% if v.state in ('draft', 'failed') %}
+            <form method="post" action="/config/versions/{{ v.id }}/publish" style="display:inline;" data-confirm="Publish v{{ v.id }}? One gateway replica tries it first, and restarts if gateway.yaml changed.{% if v.warnings %} This version has {{ count }}, listed on its page.{% endif %}">
+              <button class="btn btn--primary" type="submit">Publish</button>
+            </form>
+            {% if v.warnings %}<a href="/config/versions/{{ v.id }}#warnings">{{ count }}</a>{% endif %}
+            {% endif %}
+            {% if v.state == 'candidate' %}
+            <form method="post" action="/config/versions/{{ v.id }}/cancel" style="display:inline;" data-confirm="Cancel the canary for v{{ v.id }}? It returns to draft.">
+              <button class="btn" type="submit">Cancel</button>
+            </form>
+            {% endif %}
+            {% if v.state in ('active', 'superseded') %}
+            <form method="post" action="/config/versions/{{ v.id }}/rollback" style="display:inline;" data-confirm="Roll back to v{{ v.id }}? A copy becomes the candidate.{% if not v.document.policy %} This version has no policy section — /config/policy control is dropped until a policy version is active again.{% endif %}{% if v.warnings %} This version has {{ count }}, listed on its page.{% endif %}">
+              <button class="btn" type="submit">Roll back to this</button>
+            </form>
+            {% if v.warnings %}<a href="/config/versions/{{ v.id }}#warnings">{{ count }}</a>{% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No versions yet. Import the current gateway.yaml above to create v1.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header">
+    <h2>Gateway pods</h2>
+    <span class="text-secondary">What each replica serves, by the control plane's sha (reported on its poll); <span class="mono">unversioned</span> = no sha yet (booting, last-good, or the mounted fallback); <span class="mono">stale</span> = no poll for {{ stale_pod }} (rolled, crashed, or serving but unable to reach the console &mdash; its last sha is shown; the row is forgotten {{ prune_pod }} later, on the next poll)</span>
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if pods %}
+    <table class="data-table">
+      <thead><tr><th>Pod</th><th>Serving</th><th>State</th><th>Last poll</th></tr></thead>
+      <tbody>
+        {% for p in pods %}
+        <tr>
+          <td class="mono">{{ p.pod }}</td>
+          <td class="mono">{% if p.current_id %}<a href="/config/versions/{{ p.current_id }}">v{{ p.current_id }}</a> {% endif %}{{ (p.current_sha or '')[:12] }}</td>
+          <td><span class="badge badge--{{ 'success' if p.served == 'active' else 'warning' }}">{{ p.served }}</span></td>
+          <td class="text-secondary">{{ p.seen_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No gateway pod has polled yet.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="container" id="changes">
+  <div class="container__header">
+    <h2>Recent changes</h2>
+    <span class="text-secondary">Mutations only &mdash; reads are never recorded{% if audit %} &middot; {{ audit | length }} shown{% if changes_total > audit | length %} of {{ changes_total }} &middot; <a href="/config?changes=all&versions={{ 'all' if all_versions }}#changes">Show all</a>{% elif all_changes and changes_total > rows_shown %} &middot; <a href="/config?versions={{ 'all' if all_versions }}#changes">Show latest {{ rows_shown }}</a>{% endif %}{% endif %}</span>
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if audit %}
+    <table class="data-table">
+      <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Version</th><th>Detail</th></tr></thead>
+      <tbody>
+        {% for e in audit %}
+        <tr>
+          <td class="text-secondary">{{ e.at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td class="mono">{{ e.actor }}</td>
+          <td>{{ e.action }}</td>
+          <td>{% if e.version_id %}<a href="/config/versions/{{ e.version_id }}">v{{ e.version_id }}</a>{% endif %}</td>
+          <td class="text-secondary">{% for k, val in e.detail.items() if val %}{{ k }}: {{ val }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No changes recorded yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

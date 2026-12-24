@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Managed policy - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Managed policy</h1>
+  <p class="page-header__description"><strong>Reaches:</strong> the Claude Code CLI, through the gateway's <span class="mono">/managed/settings</span> &mdash; every section below except <em>Gateway lane</em>'s desktop keys, which reach Claude Desktop (Code and Cowork tabs) through <span class="mono">/user/bootstrap</span>. The Desktop <strong>Code tab does not fetch this</strong>: its <span class="mono">disableBypassPermissionsMode</span> setting and its <span class="mono">deny</span> rules come from managed settings on the device, or from the Desktop keys on <a href="/config/fleet">Fleet lane</a>, so a <em>Permissions</em> edit here doesn't reach it. The Cowork tab has <strong>no Claude Code layer</strong>: the <em>Permissions</em> rules here never apply to it &mdash; its gates are the Desktop bootstrap keys on <a href="/config/fleet">Fleet lane</a>. The M365 add-in reads none of this page.</p>
+  <p class="page-header__description">Authored here as the <span class="mono">policy</span> section of the config document. Each save creates a new <strong>draft</strong> version of the whole document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}); publish it from <a href="/config">Gateway config</a>. The served <span class="mono">managed:</span> block and the client-policies fragment tree are both rendered from this &mdash; the version view shows all three diffs.</p>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+{% if not policy %}
+{% if base and active and active.document.policy %}
+<div class="alert alert--info">v{{ base.id }} has <strong>no policy section</strong>, but the active version does. Edit <a href="/config/policy?version={{ active.id }}">v{{ active.id }}</a> instead.</div>
+{% elif base %}
+{% set replaces = 'managed' in base.document.gateway %}
+<div class="container">
+  <div class="container__header"><h2>Start with recommended settings</h2></div>
+  <div class="container__body">
+    <p>The base version has <strong>no policy section</strong> yet, so there is nothing to edit here. This adds one to a new draft. You can change every setting, and nothing is served until you publish.</p>
+    <ul>
+      <li><strong>Claude Code</strong> (terminal and editors): no bypass permissions mode, Claude's file tools can't read common credential files, and a short CLAUDE.md for your organization.</li>
+      <li><strong>MCP servers in Claude Code</strong>: only those you allow under <em>MCP allowlist</em>. The list starts empty, so servers that people already use stop loading until you add them there. A few built-in ones, such as the IDE's own, aren't covered.</li>
+      {% if base.document.fleet %}
+      <li><strong>Claude Desktop</strong>: your settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> are kept, and the gateway starts to serve them to Claude Desktop when you publish. Bypass permissions mode is turned off there, unless you already set it.</li>
+      {% else %}
+      <li><strong>Claude Desktop</strong>: can use this gateway, with no bypass permissions mode, and Claude asks before it starts a subagent.</li>
+      {% endif %}
+    </ul>
+    {% if replaces %}
+    <div class="alert alert--error">This replaces the hand-written <span class="mono">managed</span> block in v{{ base.id }}, with all its settings and group policies. To keep any of them, copy them from <a href="/config/versions/{{ base.id }}">v{{ base.id }}</a> first.</div>
+    {% endif %}
+    <form method="post" action="/config/policy/start?version={{ base.id }}" data-confirm="Add the recommended settings as a new draft?{% if replaces %} This replaces the hand-written managed block.{% endif %}">
+      <button class="btn btn--primary" type="submit">Start with recommended settings</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% else %}
+{% for name, s in sections.items() %}
+<div class="container">
+  <div class="container__header"><h2>{{ s.title }}</h2>{% if s.help %}<span class="text-secondary">{{ s.help }}</span>{% endif %}</div>
+  <div class="container__body">
+    <form method="post" action="/config/policy/{{ name }}{% if base %}?version={{ base.id }}{% endif %}" data-confirm="Save '{{ s.title }}' as a new draft version?">
+      {% set f = forms[name] %}
+      {% if name == 'base' %}
+        <div class="form-field"><label for="b-rmv">requiredMinimumVersion</label><input id="b-rmv" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
+        <div class="form-field"><label for="b-mv">minimumVersion</label><input id="b-mv" name="minimum_version" value="{{ f.minimum_version }}"></div>
+        <div class="form-field"><label for="b-ch">autoUpdatesChannel</label><input id="b-ch" name="auto_updates_channel" value="{{ f.auto_updates_channel }}"></div>
+        <div class="form-field"><label for="b-ann">companyAnnouncements (one per line)</label><textarea id="b-ann" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
+      {% elif name == 'model_pins' %}
+        {% for fam in ['opus', 'sonnet', 'haiku', 'custom'] %}
+        <div class="form-field form-field--wide"><label for="mp-{{ fam }}">{{ fam }} &mdash; model / name / description</label>
+          <input id="mp-{{ fam }}" name="{{ fam }}_model" value="{{ f[fam ~ '_model'] }}" class="mono">
+          <input name="{{ fam }}_name" value="{{ f[fam ~ '_name'] }}" aria-label="{{ fam }} name">
+          <input name="{{ fam }}_description" value="{{ f[fam ~ '_description'] }}" aria-label="{{ fam }} description"></div>
+        {% endfor %}
+      {% elif name == 'permissions' %}
+        <div class="form-field"><label for="p-ask">ask (one per line)</label><textarea id="p-ask" name="ask" rows="8" class="mono">{{ f.ask }}</textarea></div>
+        <div class="form-field"><label for="p-deny">deny (one per line)</label><textarea id="p-deny" name="deny" rows="8" class="mono">{{ f.deny }}</textarea></div>
+      {% elif name == 'mcp_allowlist' %}
+        <div class="form-field"><label for="m-e">entries</label><textarea id="m-e" name="entries" rows="10" class="mono">{{ f.entries }}</textarea></div>
+      {% elif name == 'claude_md' %}
+        <div class="form-field"><label for="c-t">CLAUDE.md source (comments are stripped when shipped)</label><textarea id="c-t" name="text" rows="24" class="mono">{{ f.text }}</textarea></div>
+      {% elif name == 'lane' %}
+        <div class="form-field"><label for="l-f">served version floor (requiredMinimumVersion = minimumVersion)</label><input id="l-f" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
+        <div class="form-field"><label for="l-a">served companyAnnouncements (one per line)</label><textarea id="l-a" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
+        <div class="form-field form-field--wide"><label for="l-r">served OTEL_RESOURCE_ATTRIBUTES</label><input id="l-r" name="resource_attributes" value="{{ f.resource_attributes }}" class="mono"></div>
+        <div class="form-field__hint">Dropped from the served block (read-only, edit under Lanes (raw)): keys <span class="mono">{{ f.drop_keys }}</span>; env <span class="mono">{{ f.drop_env }}</span></div>
+      {% else %}
+        <div class="form-field"><label for="j-{{ name }}">JSON</label><textarea id="j-{{ name }}" name="json" rows="16" class="mono">{{ f.json }}</textarea></div>
+      {% endif %}
+      <button class="btn btn--primary" type="submit">Save as draft</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

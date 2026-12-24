@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Audit log - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Audit log</h1>
+  <p class="page-header__description">Every spend-limit change, newest first, as recorded by the gateway itself.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header">
+    <h2>Recorded changes</h2>
+    <input class="table-filter" type="search" placeholder="Filter entries" data-table-filter="#audit-table" aria-label="Filter audit entries">
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if entries %}
+    <table class="data-table" id="audit-table">
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Actor</th>
+          <th>Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in entries %}
+        <tr>
+          {# Exact timestamps on purpose: this is the audit trail. #}
+          <td class="text-secondary mono" style="font-size:12px; white-space:nowrap;">{{ entry.created_at }}</td>
+          <td class="mono" style="font-size:12px;">{{ entry.actor }}</td>
+          <td>
+            <div>
+              <span class="badge badge--info">{{ entry.summary.action | capitalize }}</span>
+              {% if entry.summary.scope_type == 'rbac_group' %}
+                <span class="chip">{{ entry.summary.scope_label }}</span>
+              {% elif entry.summary.scope_type == 'user' %}
+                <span class="mono">{{ entry.summary.scope_label }}</span>
+              {% else %}
+                {{ entry.summary.scope_label }}
+              {% endif %}
+              &middot; {{ entry.summary.amount }}{% if entry.summary.period %} / {{ entry.summary.period }}{% endif %}
+            </div>
+            <details class="raw-json">
+              <summary>Raw entry</summary>
+              {% if entry.before %}<pre>before: {{ entry.before | tojson(indent=2) }}</pre>{% endif %}
+              {% if entry.after %}<pre>after: {{ entry.after | tojson(indent=2) }}</pre>{% endif %}
+            </details>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No admin actions recorded yet.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example.com",
+    "OTEL_RESOURCE_ATTRIBUTES": "deployment.channel=claude-gateway,deployment.lane=example,policy.version=v1,ai.tool=claude-code,ai.tool.vendor=anthropic",
+    "OTEL_METRICS_INCLUDE_VERSION": "true"
+  }
+}

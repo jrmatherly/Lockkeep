@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Effective spend - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Effective spend</h1>
+  <p class="page-header__description">Resolved spend cap and period-to-date spend per user, as reported by the gateway's own admin API. The highlighted group is the one whose cap governs that user; unmarked rows are governed by an org- or user-scoped cap.</p>
+</div>
+
+{% if error %}
+<div class="alert alert--error">{{ error }}</div>
+{% endif %}
+
+{# KPI cards cover the rows fetched below (limit=100), hence "shown". #}
+<div class="stat-grid">
+  <div class="stat-card">
+    <div class="stat-card__label">{{ period | capitalize }} spend (shown)</div>
+    <div class="stat-card__value">${{ '%.2f' | format(kpis.total_dollars) }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__label">Users shown</div>
+    <div class="stat-card__value">{{ kpis.developers }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__label">Over cap</div>
+    <div class="stat-card__value {% if kpis.over %}stat-card__value--error{% endif %}">{{ kpis.over }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__label">Near cap (&ge;80%)</div>
+    <div class="stat-card__value {% if kpis.near %}stat-card__value--warning{% endif %}">{{ kpis.near }}</div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header">
+    <h2>Users with recorded spend</h2>
+    <form method="get" action="/spend/dashboard" class="flex-row">
+      <input type="text" name="q" placeholder="Search email, name, or user ID" value="{{ q or '' }}">
+      <select name="period">
+        <option value="daily" {% if period == 'daily' %}selected{% endif %}>Daily</option>
+        <option value="weekly" {% if period == 'weekly' %}selected{% endif %}>Weekly</option>
+        <option value="monthly" {% if period == 'monthly' %}selected{% endif %}>Monthly</option>
+      </select>
+      <select name="sort">
+        <option value="" {% if not sort %}selected{% endif %}>Default order</option>
+        <option value="spend_desc" {% if sort == 'spend_desc' %}selected{% endif %}>Highest spend first</option>
+      </select>
+      <button class="btn btn--normal" type="submit">Apply</button>
+    </form>
+  </div>
+  <div class="container__body" style="padding:0;">
+    {% if rows %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Groups</th>
+          <th>Period</th>
+          <th class="numeric">Spend to date</th>
+          <th class="numeric">Cap</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set row_id = row.scope.user_id or row.scope.rbac_group_id %}
+        <tr>
+          <td>
+            <div>{% set actor = row.actor or {} %}{{ actor.name or actor.email_address or 'Unknown' }}</div>
+            <div class="text-secondary mono" style="font-size:12px;">
+              {{ row_id or '—' }}
+              {% if row_id %}<button class="copy-btn" type="button" data-copy="{{ row_id }}" title="Copy ID" aria-label="Copy ID"></button>{% endif %}
+            </div>
+          </td>
+          <td>
+            {% for g in row.groups or [] %}
+              {% if g == row.governing_gid %}
+                <span class="chip chip--governing" title="{{ g }} — this group's cap governs this user">{{ group_name(g) }}</span>
+              {% else %}
+                <span class="chip" title="{{ g }}">{{ group_name(g) }}</span>
+              {% endif %}
+            {% else %}
+              <span class="text-secondary">&mdash;</span>
+            {% endfor %}
+          </td>
+          <td>{{ row.period | capitalize }}</td>
+          <td class="numeric">${{ '%.2f' | format((row.period_to_date_spend | float) / 100) }}</td>
+          <td class="numeric">
+            {% set spend_dollars = (row.period_to_date_spend | float) / 100 %}
+            {% set cap_dollars = (row.amount | float / 100) if row.amount is not none else none %}
+            {% if cap_dollars is none %}
+              <span class="text-secondary">Unlimited</span>
+            {% else %}
+              ${{ '%.2f' | format(cap_dollars) }}
+              {% if cap_dollars > 0 %}
+                {% set pct = 100 if spend_dollars >= cap_dollars else ((spend_dollars / cap_dollars) * 100) | round %}
+                <div aria-hidden="true" class="meter {% if spend_dollars >= cap_dollars %}meter--error{% elif spend_dollars >= cap_dollars * 0.8 %}meter--warning{% endif %}"><span style="width:{{ pct }}%"></span></div>
+              {% endif %}
+            {% endif %}
+          </td>
+          <td>
+            {% if cap_dollars is not none and spend_dollars >= cap_dollars %}
+              <span class="badge badge--error">Over cap</span>
+            {% elif cap_dollars is not none and spend_dollars >= (cap_dollars * 0.8) %}
+              <span class="badge badge--warning">Near cap</span>
+            {% else %}
+              <span class="badge badge--success">OK</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">No spend recorded yet for this period. Users appear here after their first inference request through the gateway.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

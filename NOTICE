@@ -1,0 +1,8 @@
+Lockkeep
+Copyright 2026 jrmatherly
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Part of the console derives from aws-samples/sample-claude-apps-gateway-on-aws
+(https://github.com/aws-samples/sample-claude-apps-gateway-on-aws), licensed
+under MIT No Attribution (MIT-0). See licenses/MIT-0-aws-sample.txt.

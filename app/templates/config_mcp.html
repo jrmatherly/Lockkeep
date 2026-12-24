@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}MCP catalog - Claude Gateway Admin{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>MCP catalog &amp; grants</h1>
+  <p class="page-header__description"><strong>Reaches:</strong> Claude Desktop &mdash; the Code and Cowork tabs &mdash; through the gateway's <span class="mono">/user/bootstrap</span>. NOT the M365 add-in: it has its own catalog and UNION grants on <a href="/config/fleet">Fleet lane</a>.</p>
+  <p class="page-header__description">Authored here as the <span class="mono">mcp</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). The gateway serves these itself from <span class="mono">desktop.managedMcpServers</span> and picks the <strong>first matching policy in document order</strong> &mdash; never a union. Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+{% if base and not mcp %}
+<div class="alert alert--info">No MCP catalog on this version. Save a catalog below to create one.</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header"><h2>Catalog</h2><span class="text-secondary">what a granted device may connect to</span></div>
+  <div class="container__body">
+    <table class="data-table">
+      <thead><tr><th>Name</th><th>Kind</th><th>Target</th><th>Auth</th><th>Granted to</th></tr></thead>
+      <tbody>
+      {% for name, e in (mcp.catalog if mcp else {}).items() %}
+        <tr>
+          <td class="mono">{{ name }}</td>
+          <td>{{ "connector" if e.server else e.transport }}</td>
+          <td class="mono">{{ e.server or e.url }}</td>
+          <td>{{ e.oauth.mode if e.oauth else "none" }}</td>
+          <td>{{ granted_to.get(name, []) | join(", ") or "—" }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5">Empty.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if ungranted %}
+    <div class="alert alert--info">Staged, not granted to any group: <span class="mono">{{ ungranted | join(", ") }}</span>. These reach no device until a grant names them.</div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Grants</h2><span class="text-secondary">precedence order &mdash; first match wins</span></div>
+  <div class="container__body">
+    <p>The gateway applies the <strong>first match wins</strong> rule in this order and never combines two grants. A user in several granted groups receives the topmost grant's servers alone.</p>
+    <table class="data-table">
+      <thead><tr><th>#</th><th>Group</th><th>Servers</th></tr></thead>
+      <tbody>
+      {% for g in (mcp.grants if mcp else []) %}
+        <tr><td>{{ loop.index }}</td><td>{{ g.note or "—" }} <span class="mono">{{ g.group }}</span></td><td class="mono">{{ g.servers | join(", ") }}</td></tr>
+      {% else %}
+        <tr><td colspan="3">No grants. No device receives a managed MCP server.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Effective for a user</h2><span class="text-secondary">which single grant wins</span></div>
+  <div class="container__body">
+    <form method="get" action="/config/mcp">
+      {% if base %}<input type="hidden" name="version" value="{{ base.id }}">{% endif %}
+      <div class="form-field form-field--wide">
+        <label for="groups">Groups (one per line)</label>
+        <textarea id="groups" name="groups" rows="3" class="mono">{{ picked | join("\n") }}</textarea>
+        <span class="form-field__hint">Grantable groups (the gateway's <span class="mono">oidc.allowed_groups</span>): {{ allowed_groups | join(", ") or ("any, because the config sets no sign-in groups" if base else "none") }}</span>
+      </div>
+      <button type="submit" class="btn btn--primary">Resolve</button>
+    </form>
+    {% if picked %}
+      {% if resolved %}
+      <div class="alert alert--success">Wins: <strong>{{ resolved.note or resolved.group }}</strong> &rarr; <span class="mono">{{ resolved.servers | join(", ") }}</span></div>
+      {% else %}
+      <div class="alert alert--info">No grant matches &mdash; this user receives no managed MCP servers.</div>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Edit</h2><span class="text-secondary">each save creates a draft</span></div>
+  <div class="container__body">
+    {# ?version= makes saves CHAIN: the grants form posts against the draft the catalog
+       save just produced, so grants can reference catalog entries that are not published
+       yet. Without it every save re-bases and the pair can never land together. #}
+    {% set v = "?version=" ~ base.id if base else "" %}
+    <form method="post" action="/config/mcp/catalog{{ v }}" data-confirm="Save the catalog as a new draft version?">
+      <div class="form-field form-field--wide">
+        <label for="catalog">Catalog (JSON)</label>
+        <textarea id="catalog" name="catalog" rows="14" class="mono">{{ (mcp.catalog if mcp else {}) | tojson(indent=2) }}</textarea>
+        <span class="form-field__hint">Remote entries need <span class="mono">transport</span> (http/sse) + an https <span class="mono">url</span>; connectors need <span class="mono">server</span> plus their required ids. <span class="mono">stdio</span> is refused because it runs a command on the device, and <span class="mono">headers</span> because every granted device would receive the value.</span>
+      </div>
+      <button type="submit" class="btn btn--primary">Save catalog as a new draft</button>
+    </form>
+    <form method="post" action="/config/mcp/grants{{ v }}" data-confirm="Save the grants as a new draft version?">
+      <div class="form-field form-field--wide">
+        <label for="grants">Grants (JSON list &mdash; order is precedence)</label>
+        <textarea id="grants" name="grants" rows="10" class="mono">{{ (mcp.grants if mcp else []) | tojson(indent=2) }}</textarea>
+        <span class="form-field__hint">A grant may name only a group that the gateway signs in, and a group may appear once.</span>
+      </div>
+      <button type="submit" class="btn btn--primary">Save grants as a new draft</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+# The console image needs only these. A new folder stays out of the build context by itself.
+*
+!app/
+!pyproject.toml
+!uv.lock
+**/__pycache__/
+**/.DS_Store

@@ -1,0 +1,27 @@
+listen:
+  host: 0.0.0.0
+  port: 8080
+  public_url: https://gateway.example.com
+
+oidc:
+  issuer: https://idp.example.com/realms/main
+  client_id: claude-gateway
+  client_secret: ${OIDC_CLIENT_SECRET}
+
+session:
+  jwt_secret: ${GATEWAY_JWT_SECRET}
+  ttl_hours: 8
+
+store:
+  postgres_url: ${GATEWAY_POSTGRES_URL}
+
+upstreams:
+  - provider: anthropic
+    auth:
+      api_key: ${ANTHROPIC_API_KEY}
+  - provider: bedrock
+    region: us-east-1
+    auth: {}
+
+admin:
+  admin_groups: [authors]

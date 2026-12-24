@@ -1,0 +1,73 @@
+# Local stack: Postgres (shared by the console's control_plane schema, the gateway
+# binary's own tables, and the pytest suite's cp_test database), the console, and
+# the gateway image under its supervisor. Ports: console 8090 (8080 is
+# often taken on the host), gateway 8091, Postgres 5434. See dev/README.md.
+#   docker compose -f dev/docker-compose.yml up --build -d
+#   export CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: claude_gateway
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql   # postgres:18 PGDATA is /var/lib/postgresql/18/docker (verified)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  console:
+    build: ..
+    environment:
+      SESSION_SECRET_KEY: dev-session-secret-dev-session-secret
+      ADMIN_GROUP: 00000000-0000-4000-8000-000000000005
+      GATEWAY_BASE_URL: http://gateway:8080
+      PUBLIC_URL: http://localhost:8090
+      CONTROL_PLANE_DATABASE_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
+      CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
+      CONTROL_PLANE_EXPORT_TOKEN: dev-export-token-dev-export-token-00000
+    ports:
+      - "8090:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gateway:
+    build: ../gateway
+    read_only: true
+    environment:
+      CONTROL_PLANE_URL: http://console:8080
+      CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
+      POD_NAME: gateway-local
+      FALLBACK_CONFIG_PATH: /etc/claude/gateway.yaml
+      LAST_GOOD_PATH: /tmp/last-good.yaml
+      BOOT_RETRY_MAX_SECONDS: "10"
+      POLL_SECONDS: "10"
+      # One line per ${REF} in dev/gateway.dev.yaml + tests/fixtures/gateway.full.yaml
+      # (grep -o '\${[A-Z_]*}' over both, sorted -u). Dev values only.
+      GATEWAY_POSTGRES_URL: postgresql://postgres:dev@postgres:5432/claude_gateway
+      GATEWAY_JWT_SECRET: dev-jwt-secret-at-least-32-bytes-long-000
+      GATEWAY_OIDC_CLIENT_SECRET: dev
+      GATEWAY_UPSTREAM_KEY: ${GATEWAY_UPSTREAM_KEY:-dev}
+      UPSTREAM_API_KEY: dev
+      GATEWAY_ADMIN_WRITE_KEY: dev-admin-write-key-32-bytes-minimum-000
+      OIDC_CLIENT_SECRET: dev
+    volumes:
+      - ./gateway.dev.yaml:/etc/claude/gateway.yaml:ro
+      # a named volume, not tmpfs: docker restart empties a tmpfs, a k8s emptyDir survives a
+      # container restart -- the volume is the closer analogue (still the only writable path
+      # under read_only)
+      - gateway-tmp:/tmp
+    ports:
+      - "8091:8080"
+    depends_on:
+      console:
+        condition: service_started
+
+volumes:
+  gateway-tmp: {}

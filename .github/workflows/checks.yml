@@ -1,0 +1,97 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  leaks:
+    name: Private names and hosts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the script reads every commit
+          persist-credentials: false
+      # A log is public, so the script names a file, a line and a rule, never the text.
+      - name: Check every file and every commit
+        env:
+          PRIVATE_LEAK_RULES: ${{ secrets.PRIVATE_LEAK_RULES }}
+          PRIVATE_LEAK_RULES_FILE: ${{ runner.temp }}/private-leaks.txt
+          # A fork doesn't have the secret, so its main runs the public rules alone.
+          REQUIRED: >-
+            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
+            && !github.event.repository.fork }}
+        run: |
+          private=()
+          if [ -n "$PRIVATE_LEAK_RULES" ]; then
+            (umask 077; printf '%s\n' "$PRIVATE_LEAK_RULES" > "$PRIVATE_LEAK_RULES_FILE")
+          elif [ "$REQUIRED" = true ]; then
+            echo "::error::PRIVATE_LEAK_RULES is missing. Add it as a repository secret."
+          else
+            echo "::notice::The private rules were skipped, because this run can't read the secret."
+          fi
+          if [ "$REQUIRED" = true ]; then private=(--require-private); fi
+          unset PRIVATE_LEAK_RULES
+          status=0
+          python3 scripts/leak_check.py --tree "${private[@]}" || status=1
+          python3 scripts/leak_check.py --log "${private[@]}" || status=1
+          rm -f "$PRIVATE_LEAK_RULES_FILE"
+          exit "$status"
+
+  gitleaks:
+    name: Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: 8.30.1
+      SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        working-directory: ${{ runner.temp }}
+        run: |
+          file="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${file}"
+          echo "${SHA256}  ${file}" | sha256sum --check
+          tar -xzf "$file" gitleaks
+      - run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner'
+
+  console:
+    name: Console
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: dev
+          POSTGRES_DB: cp_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1"
+          --health-interval 2s
+          --health-retries 30
+    env:
+      CONTROL_PLANE_TEST_DATABASE_URL: postgresql://postgres:dev@localhost:5432/cp_test
+      UV_PYTHON: "3.12" # the version in the Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx flake8@7.5.0 app gateway tests scripts
+      - run: uv sync --locked --all-groups
+      - run: uv run --locked pytest -q

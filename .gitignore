@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.env*
+.venv/
+.pytest_cache/
+.ruff_cache/
+.codegraph/
+.DS_Store
+# Local agent settings, plans, specs, notes and scratch files
+.claude/
+.remember/
+.scratchpad/
+.serena/
+.superpowers/
+docs/superpowers/
+# Output of scripts/desktop-parity
+.out/

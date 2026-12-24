@@ -1,0 +1,352 @@
+{% extends "base.html" %}
+{% block title %}Fleet lane - Claude Gateway Admin{% endblock %}
+{% block content %}
+{% set v = "?version=" ~ base.id if base else "" %}
+{% set template = "Bearer {{gateway_token}}" %}
+{# the keys the gateway serves to Desktop; only the Office service serves the others #}
+{% set both_keys = lane_reach | dictsort | selectattr(1, 'equalto', 'both') | map(attribute=0) | list %}
+<div class="page-header">
+  <h1>Fleet lane</h1>
+  <p class="page-header__description"><strong>Reaches three kinds of client.</strong> <strong>(A) Claude Desktop through the gateway</strong> &mdash; the Code and Cowork tabs &mdash; at the gateway's <span class="mono">/user/bootstrap</span>: only the policy keys badged <span class="badge badge--success">Both lanes</span> below; the MCP and Inference cards on this page never reach it (its MCP servers are on <a href="/config/mcp">MCP catalog</a>, its model picker on <a href="/config/models">Model catalog</a>). <strong>(B) The M365 add-in</strong> &mdash; at the Office service's <span class="mono">/bootstrap</span>: the MCP catalog and grants, and the inference <span class="mono">gateway_url</span> (or <span class="mono">addin_gateway_url</span> when set). Nothing else on this page reaches it. <strong>(C) Claude Desktop through the Office service</strong>, for devices whose bootstrap URL is its <span class="mono">/cowork-bootstrap</span> instead of the gateway: everything on this page except <span class="mono">addin_gateway_url</span>. Only this client reads the last section and the OIDC fields under Inference. The Office service is <span class="mono">claude-office-bootstrap</span>. It isn't published yet.</p>
+  <p class="page-header__description">The <span class="mono">fleet</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>. A change to a <em>Both lanes</em> key is a gateway canary; the Office service picks up anything else on its next poll, with no restart.</p>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+{% if not fleet %}
+{% if base %}
+
+<div class="container">
+  <div class="container__header"><h2>Import the fleet lane</h2><span class="text-secondary">from the Office service's two files</span></div>
+  <div class="container__body">
+    <div class="alert alert--info">This version carries no <span class="mono">fleet</span> section. Paste the Office service's <span class="mono">mcp.json</span> (catalog + grants + inference) and <span class="mono">policy.json</span> (the Desktop policy keys, or <span class="mono">{}</span> for none), and the section is created as a draft. The typed editors below appear once it exists.</div>
+    <form method="post" action="/config/fleet/import{{ v }}" data-confirm="Import the fleet lane from these two files as a new draft?">
+      <div class="form-field form-field--wide">
+        <label for="mcp_json">mcp.json</label>
+        <textarea id="mcp_json" name="mcp_json" class="mono" rows="12" required></textarea>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="policy_json">policy.json</label>
+        <textarea id="policy_json" name="policy_json" class="mono" rows="12" required></textarea>
+      </div>
+      <button type="submit" class="btn btn--primary">Import as a new draft</button>
+    </form>
+  </div>
+</div>
+
+{% endif %}
+{% else %}
+
+<div class="container">
+  <div class="container__header"><h2>Effective for a user</h2><span class="text-secondary">what the Office service sends: <span class="mono">addin</span> to the M365 add-in, <span class="mono">cowork</span> to Claude Desktop. For Desktop through the gateway, use <a href="/config/mcp">MCP catalog</a></span></div>
+  <div class="container__body">
+    <form method="get" action="/config/fleet">
+      {% if base %}<input type="hidden" name="version" value="{{ base.id }}">{% endif %}
+      <div class="form-field form-field--wide">
+        <label for="groups">Groups (one per line)</label>
+        <textarea id="groups" name="groups" rows="3" class="mono">{{ picked | join("\n") }}</textarea>
+        <datalist id="known-groups">{% for g in known_groups %}<option value="{{ g }}">{{ group_name(g) }}</option>{% endfor %}</datalist>
+        <span class="form-field__hint">Grants are a <strong>union</strong> across the user's groups, in first-seen order (unlike the gateway lane's first-match).</span>
+      </div>
+      <button type="submit" class="btn btn--primary">Resolve</button>
+    </form>
+    {% if picked %}
+      {% if resolved and resolved.granted %}
+      <div class="alert alert--success">Granted: <span class="mono">{{ resolved.granted | join(", ") }}</span> &mdash; <span class="mono">cowork</span> = the <span class="mono">managedMcpServers</span> list, <span class="mono">addin</span> = the <span class="mono">mcp_servers</span> list.</div>
+      <pre class="mono" style="overflow-x:auto;">{{ resolved_json }}</pre>
+      {% else %}
+      <div class="alert alert--info">No grant matches &mdash; a user in these groups receives no MCP servers in the M365 add-in.</div>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Desktop bootstrap policy</h2><span class="text-secondary">the keys the gateway serves to Claude Desktop (Code and Cowork tabs); the M365 add-in reads none of them. Only the Office service serves the {{ permitted_keys | reject('in', both_keys) | list | length }} keys that the gateway refuses, which are in the last section</span></div>
+  <div class="container__body">
+    <input class="table-filter" type="search" placeholder="Filter keys" data-table-filter="[data-policy-table]" aria-label="Filter Desktop policy keys">
+    <p class="text-secondary" data-table-filter-empty hidden>No key matches. Keys the gateway refuses are in <a href="#office-service-only">the last section</a>.</p>
+    {% for title, groups in policy_sections %}
+    {% set section_keys = groups | map(attribute=1) | sum(start=[]) %}
+    <details class="raw-json" open>
+      <summary>{{ title }} ({{ section_keys | select('in', policy_json) | list | length }} of {{ section_keys | length }} set)</summary>
+      <table class="data-table" data-policy-table>
+        <thead><tr><th>Key</th><th>Lane</th><th>Value (JSON)</th><th></th></tr></thead>
+        <tbody>
+        {% for label, keys in groups %}
+          <tr class="data-table__group"><th colspan="4" scope="colgroup">{{ label }}</th></tr>
+          {% for key in keys %}
+          <tr>
+            <td class="mono">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
+            <td>
+              {# fails CLOSED, like fleet.lane_reach() itself: an unclassified key must not claim both lanes #}
+              {% set reach = lane_reach.get(key, 'not yet tested with the gateway') %}
+              {% if reach == 'both' %}
+                <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop (Code and Cowork tabs)">Both lanes</span>
+              {% else %}
+                <span class="badge badge--warning" title="The gateway refuses this key, so only Claude Desktop through the Office service receives it">Office service only</span>
+                <span class="mono text-secondary">{{ reach }}</span>
+              {% endif %}
+              {% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}
+            </td>
+            <td>
+              <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
+                <input type="hidden" name="key" value="{{ key }}">
+                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
+                <button type="submit" class="btn btn--small">Save</button>
+              </form>
+            </td>
+            <td>
+              {% if key in policy_json %}
+              <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
+                <input type="hidden" name="key" value="{{ key }}">
+                <button type="submit" class="btn btn--danger btn--small">Remove</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    {% endfor %}
+    <div class="alert alert--info">Values are JSON: <span class="mono">false</span>, <span class="mono">72</span>, <span class="mono">"text"</span>, <span class="mono">{...}</span>. No key is required. A key marked <span class="badge">not set</span> is <em>unset</em> on every device, never inherited: Claude Desktop uses the vendor default. Saving one adds it to the document. Remove deletes a key from the next draft, so devices go back to that default. <strong>Three keys to know about:</strong> with <span class="mono">userPluginUploadsEnabled</span> and <span class="mono">userPluginMarketplacesEnabled</span> unset, Desktop users on the gateway <strong>can</strong> add their own plugins and marketplaces (the vendor default is on); only Desktop through the Office service gets that service's built-in <span class="mono">false</span>. <span class="mono">disableDeploymentModeChooser</span> can also be set on <a href="/config/policy">Managed policy</a> (Gateway lane). If it is set there, a save here is refused. In <span class="mono">autoModeRules</span>, start each list with <span class="mono">"$defaults"</span>: a list without it can replace the built-in rules. The console offers a fixed set of keys. <span class="mono">updateViaUpdatesHost</span> reads the update feed from <span class="mono">releases.claude.com</span> instead of <span class="mono">api.anthropic.com</span>, for networks that block that host. <strong>Two things this page cannot show you:</strong> an <span class="mono">ask</span> entry in <span class="mono">builtinToolPolicy</span> prompts in EVERY permission mode on the device, <span class="mono">autoModeEnabled</span> included, and on a FILE tool it <em>blocks</em> rather than prompts in the Desktop Cowork tab &mdash; so an entry here is a hard interruption, and it is still not enforcement: the model can route around a blocked tool through the shell. And a tool may appear in BOTH <span class="mono">disabledBuiltinTools</span> and <span class="mono">builtinToolPolicy</span>; that is permitted and not refused. It is tested on a device for ONE case: <span class="mono">"Read": "allow"</span> with scoped <span class="mono">Read(**/&hellip;)</span> entries in <span class="mono">disabledBuiltinTools</span> &mdash; in the Desktop Code tab the deny wins where it matches and other reads still work; the same entries do <strong>not</strong> bind a Cowork task, against the vendor's wording. Every other overlap (an <span class="mono">ask</span> entry, a bare tool name in both) is <em>untested</em>, so do not add one. The <span class="mono">inferenceModelPricing*</span> keys turn on a cost <em>estimate</em> on the Desktop Usage page &mdash; it is for visibility, never an invoice and never a spend control; the gateway's own spend limits are the control.</div>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>MCP catalog</h2><span class="text-secondary">the servers for the M365 add-in, and for Desktop through the Office service. Desktop through the gateway has <a href="/config/mcp">its own catalog</a>, because the add-in needs a headers template and the gateway must not send headers to devices</span></div>
+  <div class="container__body">
+    <table class="data-table">
+      <thead><tr><th>Name</th><th>URL / connector</th><th>Label</th><th>OAuth</th><th>Headers</th><th>toolPolicy</th><th></th></tr></thead>
+      <tbody>
+      {% for name, e in fleet.mcp.catalog.items() %}
+        <tr>
+          <td class="mono">{{ name }}</td>
+          <td class="mono">{{ e.url or ("connector: " ~ e.server) }}</td>
+          <td>{{ e.label }}</td>
+          <td class="mono">{{ e.oauth if e.oauth is defined else "—" }}</td>
+          <td class="mono">{{ "gateway_token template" if e.headers else "—" }}</td>
+          <td class="mono">{{ e.toolPolicy | tojson if e.toolPolicy is defined else "—" }}</td>
+          <td>
+            <form method="post" action="/config/fleet/catalog/remove{{ v }}" data-confirm="Remove {{ name }} from the fleet catalog?">
+              <input type="hidden" name="name" value="{{ name }}">
+              <button type="submit" class="btn btn--danger btn--small">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7">Empty.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <h3>Add or replace an entry</h3>
+    <form method="post" action="/config/fleet/catalog{{ v }}" data-confirm="Save this catalog entry as a new draft?">
+      <div class="form-field">
+        <label for="cat_name">Name</label>
+        <input type="text" id="cat_name" name="name" placeholder="slack" required>
+        <span class="form-field__hint">Lowercase <span class="mono">[a-z0-9_-]</span>; an existing name is replaced whole.</span>
+      </div>
+      <div class="form-field">
+        <label for="cat_label">Label</label>
+        <input type="text" id="cat_label" name="label" placeholder="Slack" required>
+      </div>
+      <div class="form-field">
+        <label>Kind</label>
+        <label><input type="radio" name="kind" value="url" checked> Remote server (url)</label>
+        <label><input type="radio" name="kind" value="server"> Built-in connector (server)</label>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="cat_url">URL (remote)</label>
+        <input type="text" id="cat_url" name="url" placeholder="https://mcp.example.com/mcp" class="mono">
+        <span class="form-field__hint"><span class="mono">https://</span> only, never loopback.</span>
+      </div>
+      <div class="form-field">
+        <label for="cat_oauth">OAuth (remote)</label>
+        <select id="cat_oauth" name="oauth">
+          <option value="">none</option>
+          <option value="dcr">dcr &mdash; the client discovers the server's AS (vendor servers)</option>
+          <option value="true">true &mdash; Entra, from the inference OIDC block (servers that accept your Entra tokens)</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label><input type="checkbox" name="headers_template"> Add-in headers: <span class="mono">Authorization: {{ template }}</span></label>
+        <span class="form-field__hint">The only permitted headers value &mdash; the add-in substitutes the user's own token. Without it the add-in skips an OAuth entry (only Desktop would receive it).</span>
+      </div>
+      <div class="form-field">
+        <label for="cat_server">Connector (built-in)</label>
+        <select id="cat_server" name="server">
+          <option value="microsoft365">microsoft365</option>
+          <option value="websearch">websearch</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="cat_client_id">clientId (microsoft365)</label>
+        <input type="text" id="cat_client_id" name="client_id" class="mono">
+      </div>
+      <div class="form-field">
+        <label for="cat_tenant_id">tenantId (microsoft365)</label>
+        <input type="text" id="cat_tenant_id" name="tenant_id" class="mono">
+      </div>
+      <div class="form-field">
+        <label for="cat_scope">scope</label>
+        <input type="text" id="cat_scope" name="scope" class="mono">
+      </div>
+      <div class="form-field">
+        <label for="cat_azure_cloud">azureCloud</label>
+        <input type="text" id="cat_azure_cloud" name="azure_cloud" class="mono">
+      </div>
+      <div class="form-field">
+        <label for="cat_provider">provider (websearch)</label>
+        <input type="text" id="cat_provider" name="provider" class="mono">
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="cat_tool_policy">toolPolicy (JSON, optional)</label>
+        <input type="text" id="cat_tool_policy" name="tool_policy" class="mono">
+      </div>
+      <button type="submit" class="btn btn--primary">Save entry as a new draft</button>
+    </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Grants</h2><span class="text-secondary">which catalog entries each group receives &mdash; a UNION across the user's groups</span></div>
+  <div class="container__body">
+    <table class="data-table">
+      <thead><tr><th>Group</th><th>Granted entries</th><th></th></tr></thead>
+      <tbody>
+      {# by display name: a UNION has no precedence, unlike /config/mcp's ordered grants #}
+      {% set grant_rows = [] %}{% for gid in fleet.mcp.grants %}{% set _ = grant_rows.append((group_name(gid) | lower, gid)) %}{% endfor %}
+      {% for _, gid in grant_rows | sort %}{% set names = fleet.mcp.grants[gid] %}
+        <tr>
+          <td>
+            <div>{{ group_name(gid) }}</div>
+            <span class="mono text-secondary">{{ gid }}</span>
+            <button class="copy-btn" type="button" data-copy="{{ gid }}" title="Copy group ID" aria-label="Copy group ID"></button>
+          </td>
+          <td colspan="2">
+            <form method="post" action="/config/fleet/grants{{ v }}" class="flex-row">
+              <input type="hidden" name="group" value="{{ gid }}">
+              {% for name in fleet.mcp.catalog %}
+              <label><input type="checkbox" name="names" value="{{ name }}"{% if name in names %} checked{% endif %}> <span class="mono">{{ name }}</span></label>
+              {% endfor %}
+              <button type="submit" class="btn btn--small">Save</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3">No grants &mdash; no group receives any MCP server.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="alert alert--info">Saving a group with no boxes ticked removes its grant. An entry still granted to a group cannot be removed from the catalog.</div>
+    <h3>Grant to another group</h3>
+    <form method="post" action="/config/fleet/grants{{ v }}">
+      <div class="form-field form-field--wide">
+        <label for="grant_group">Group</label>
+        <input type="text" id="grant_group" name="group" class="mono" list="known-groups" required>
+      </div>
+      <div class="form-field">
+        {% for name in fleet.mcp.catalog %}
+        <label><input type="checkbox" name="names" value="{{ name }}"> <span class="mono">{{ name }}</span></label>
+        {% endfor %}
+      </div>
+      <button type="submit" class="btn btn--primary">Save grant as a new draft</button>
+    </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Inference</h2><span class="text-secondary">the M365 add-in reads <span class="mono">gateway_url</span> (or <span class="mono">addin_gateway_url</span> when set) + <span class="mono">gateway_audience</span> only. Desktop through the gateway reads none of this: its model picker comes from <a href="/config/models">Model catalog</a></span></div>
+  <div class="container__body">
+    {# ONE form: the route refuses a form that lacks a field, so the Desktop-only
+       fields stay inside it (grouped, not split off). #}
+    <form method="post" action="/config/fleet/inference{{ v }}" data-confirm="Save the inference block as a new draft?">
+      <div class="form-field form-field--wide">
+        <label for="inf_gateway_url">gateway_url</label>
+        <input type="text" id="inf_gateway_url" name="gateway_url" value="{{ fleet.inference.gateway_url or '' }}" class="mono">
+        <span class="form-field__hint">Empty = no inference block is served.</span>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="inf_gateway_audience">gateway_audience</label>
+        <input type="text" id="inf_gateway_audience" name="gateway_audience" value="{{ fleet.inference.gateway_audience or '' }}" class="mono">
+        <span class="form-field__hint"><span class="mono">gateway_url</span> (or <span class="mono">addin_gateway_url</span> when set) applies to the add-in only when its token is for this audience.</span>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="inf_addin_gateway_url">addin_gateway_url</label>
+        <input type="text" id="inf_addin_gateway_url" name="addin_gateway_url" value="{{ fleet.inference.addin_gateway_url or '' }}" class="mono">
+        <span class="form-field__hint">Optional. The M365 add-in ONLY (audience-matched tokens on <span class="mono">/bootstrap</span>); Desktop never reads it. Empty = the add-in shares <span class="mono">gateway_url</span>.</span>
+      </div>
+      <fieldset class="fieldset--quiet">
+        <legend class="text-secondary">Desktop through the Office service only &mdash; the add-in ignores these</legend>
+        <div class="form-field form-field--wide">
+          <label for="inf_oidc_issuer">oidc_issuer</label>
+          <input type="text" id="inf_oidc_issuer" name="oidc_issuer" value="{{ fleet.inference.oidc_issuer or '' }}" class="mono">
+          <span class="form-field__hint">An <span class="mono">https://</span> URL. Broker sign-in and catalog entries with <span class="mono">oauth: true</span> need Entra's <span class="mono">https://login.microsoftonline.com/&lt;tenant&gt;/v2.0</span>.</span>
+        </div>
+        <div class="form-field form-field--wide">
+          <label for="inf_oidc_client_id">oidc_client_id</label>
+          <input type="text" id="inf_oidc_client_id" name="oidc_client_id" value="{{ fleet.inference.oidc_client_id or '' }}" class="mono">
+        </div>
+        <div class="form-field form-field--wide">
+          <label for="inf_oidc_scopes">oidc_scopes</label>
+          <input type="text" id="inf_oidc_scopes" name="oidc_scopes" value="{{ fleet.inference.oidc_scopes or '' }}" class="mono">
+        </div>
+        <div class="form-field">
+          <label><input type="checkbox" name="model_discovery"{% if fleet.inference.model_discovery %} checked{% endif %}> model_discovery</label>
+          <span class="form-field__hint">Off with an empty model list serves no models at all &mdash; refused.</span>
+        </div>
+      </fieldset>
+      <button type="submit" class="btn btn--primary">Save inference as a new draft</button>
+    </form>
+  </div>
+</div>
+
+<div class="container" id="office-service-only">
+  <div class="container__header"><h2>Desktop through the Office service only</h2><span class="text-secondary">served only at <span class="mono">/cowork-bootstrap</span>. Nothing here reaches the M365 add-in or a Desktop that uses the gateway</span></div>
+  <div class="container__body">
+    <details class="raw-json">
+      <summary>Policy keys the gateway refuses ({{ permitted_keys | reject('in', both_keys) | list | length }}) and the model list</summary>
+      <table class="data-table">
+        <thead><tr><th>Key</th><th>Why the gateway refuses it</th><th>Value (JSON)</th><th></th></tr></thead>
+        <tbody>
+        {% for key in permitted_keys if key not in both_keys %}
+          <tr>
+            <td class="mono">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% endif %}</td>
+            <td><span class="mono text-secondary">{{ lane_reach.get(key, 'not yet tested with the gateway') }}</span>{% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}</td>
+            <td>
+              <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
+                <input type="hidden" name="key" value="{{ key }}">
+                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
+                <button type="submit" class="btn btn--small">Save</button>
+              </form>
+            </td>
+            <td>
+              {% if key in policy_json %}
+              <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
+                <input type="hidden" name="key" value="{{ key }}">
+                <button type="submit" class="btn btn--danger btn--small">Remove</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <div class="alert alert--info">Three of these (<span class="mono">otlpEndpoint</span>, <span class="mono">otlpProtocol</span>, <span class="mono">otlpResourceAttributes</span>) reach only Desktop through the Office service. For Desktop on the gateway, the gateway relays OTLP itself (<span class="mono">telemetry.forward_to</span> on Gateway config).</div>
+      <h3>Models</h3>
+      <form method="post" action="/config/fleet/models{{ v }}" data-confirm="Save the model list as a new draft?">
+        <div class="form-field form-field--wide">
+          <label for="models_json">models (JSON list)</label>
+          <textarea id="models_json" name="models_json" class="mono" rows="10">{{ models_json }}</textarea>
+          <span class="form-field__hint">Bare ids or <span class="mono">{"name", "supports1m", "prefer1m", ...}</span> rows. Never a <span class="mono">[1m]</span> suffix here &mdash; Cowork validates ids against the Anthropic catalog server-side; <span class="mono">prefer1m</span> selects the 1M context. The picker of a Desktop on the gateway comes from <a href="/config/models">Model catalog</a>.</span>
+        </div>
+        <button type="submit" class="btn btn--primary">Save models as a new draft</button>
+      </form>
+    </details>
+  </div>
+</div>
+
+{% endif %}
+{% endblock %}
