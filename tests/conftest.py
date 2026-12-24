@@ -4,6 +4,7 @@ imports; DB-backed tests run only when CONTROL_PLANE_TEST_DATABASE_URL is set
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -13,7 +14,6 @@ import pytest
 from itsdangerous import TimestampSigner
 
 os.environ.setdefault("SESSION_SECRET_KEY", "test-session-secret")
-os.environ.setdefault("ADMIN_GROUP", "11111111-2222-3333-4444-555555555555")
 os.environ.setdefault("GATEWAY_BASE_URL", "https://gateway.example.com")
 
 TEST_DB = os.environ.get("CONTROL_PLANE_TEST_DATABASE_URL", "")
@@ -26,7 +26,7 @@ requires_db = pytest.mark.skipif(
     not TEST_DB, reason="set CONTROL_PLANE_TEST_DATABASE_URL to run DB-backed tests"
 )
 
-ADMIN_GROUP = os.environ["ADMIN_GROUP"]
+ADMIN_GROUP = "11111111-2222-3333-4444-555555555555"
 
 
 def gateway_token(claims: dict) -> str:
@@ -48,6 +48,13 @@ def session_cookie(claims: dict) -> str:
 
 def admin_claims() -> dict:
     return {"sub": "admin-sub-1", "email": "admin@example.test", "groups": [ADMIN_GROUP]}
+
+
+@pytest.fixture(autouse=True)
+def _test_admin_is_admin(monkeypatch):
+    """Every start of the app and every accepted version sets the groups again, from documents
+    that don't name the test admin's group. test_admin_gate.py uses the real function."""
+    monkeypatch.setattr("app.auth.admin_groups_of", lambda document: [ADMIN_GROUP])
 
 
 # One fixed key, any value. Session-level advisory locks release when the connection
@@ -86,7 +93,7 @@ def _exclusive_test_db():
 
 @pytest.fixture
 def truncate_db():
-    """Empty the control-plane tables before a DB test.
+    """Empty the control-plane tables before a DB test, and leave a finished setup.
 
     RESTART IDENTITY is load-bearing: tests assert ABSOLUTE version ids (`Version 1`,
     `[(2, "superseded"), (1, "active")]`), which is why a concurrent runner shows up as
@@ -97,15 +104,16 @@ def truncate_db():
         pytest.skip("no test database")
     import psycopg
 
+    from app.control_plane.store import Store
+
+    async def migrate():
+        await (await Store.open(TEST_DB)).close()
+
+    # First, because a new database has no tables yet, and its setup would start unfinished.
+    asyncio.run(migrate())
     with psycopg.connect(TEST_DB, autocommit=True) as conn:
-        conn.execute("CREATE SCHEMA IF NOT EXISTS control_plane")
-        conn.execute(
-            "DO $$ BEGIN "
-            "IF to_regclass('control_plane.config_versions') IS NOT NULL THEN "
-            "TRUNCATE control_plane.config_versions, control_plane.audit_events "
-            "RESTART IDENTITY; END IF; "
-            # Separate block: a pre-003 database still truncates the first two.
-            "IF to_regclass('control_plane.pod_status') IS NOT NULL THEN "
-            "TRUNCATE control_plane.pod_status; END IF; END $$"
-        )
+        conn.execute("TRUNCATE control_plane.config_versions, control_plane.audit_events, "
+                     "control_plane.pod_status RESTART IDENTITY")
+        conn.execute("UPDATE control_plane.setup SET answers = '{}', completed_at = now(), "
+                     "completed_by = NULL, reopened_with = NULL, proven_sign_in = NULL")
     yield

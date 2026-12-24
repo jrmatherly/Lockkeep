@@ -39,7 +39,7 @@
           <td>
             <span class="chip" title="{{ gid }}">{{ group_name(gid) }}</span>
             {% if gid in admin_gate %}
-              <span class="badge badge--info" title="One of the groups that gate access to this admin console (ADMIN_GROUP). It is not a spend tier.">Console admin gate</span>
+              <span class="badge badge--info" title="One of the groups that gate access to this admin console (admin.admin_groups). It is not a spend tier.">Console admin gate</span>
               {% if g.cap is not none %}
                 <span class="badge badge--warning" title="A spend cap is scoped to one of the console's admin-gate groups — likely unintended; admin access and LLM spend tiers are separate concerns.">Cap on admin gate</span>
               {% endif %}

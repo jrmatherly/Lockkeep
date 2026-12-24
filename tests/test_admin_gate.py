@@ -1,0 +1,161 @@
+"""Who is an admin: the groups come from the active version. The other test files replace
+`admin_groups_of` (conftest.py), and this one uses the real function."""
+import asyncio
+import logging
+import time
+import types
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import auth, main
+from app.auth import admin_groups_of as real_admin_groups_of
+from app.control_plane.store import Store
+from tests.conftest import TEST_DB, requires_db, session_cookie
+
+AUTH = {"Authorization": "Bearer test-supervisor-token"}
+
+
+@pytest.fixture(autouse=True)
+def _real_groups(_test_admin_is_admin, monkeypatch):
+    monkeypatch.setattr(auth, "admin_groups_of", real_admin_groups_of)
+
+
+def document(groups) -> dict:
+    return {"gateway": {"admin": {"admin_groups": groups}}}
+
+
+def member_of(c: TestClient, *groups: str) -> TestClient:
+    c.cookies.set("session", session_cookie({"sub": "u", "groups": list(groups)}))
+    return c
+
+
+def is_admin(c: TestClient, *groups: str) -> bool:
+    location = member_of(c, *groups).get("/", follow_redirects=False).headers["location"]
+    assert location in ("/spend/dashboard", "/not-authorized")
+    allowed = location == "/spend/dashboard"
+    assert (c.get("/config", follow_redirects=False).status_code == 200) == allowed
+    return allowed
+
+
+def candidate(doc: dict) -> int:
+    """Store the document as a version that the replica `p` is trying."""
+    async def go():
+        s = await Store.open(TEST_DB)
+        try:
+            v = await s.create_version(doc, "x", "sha", "oidc:t", "")
+            await s.submit_candidate(v["id"])
+            await s.claim_candidate("p")
+            return v["id"]
+        finally:
+            await s.close()
+    return asyncio.run(go())
+
+
+def report(c: TestClient, version_id: int, ok: bool) -> None:
+    r = c.post(f"/internal/config/{version_id}/report", json={"pod": "p", "ok": ok}, headers=AUTH)
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("doc, groups", [
+    (document(["Example Admins", "authors"]), ["Example Admins", "authors"]),
+    (document(["authors", "${ADMINS}", "x-${ADMINS}", "", 7, None, ["authors"]]), ["authors"]),
+    (document("authors"), []),
+    (document(None), []),
+    ({"gateway": {"admin": ["authors"]}}, []),
+    ({"gateway": {"admin": None}}, []),
+    ({"gateway": "authors"}, []),
+    ({}, []),
+])
+def test_the_groups_of_a_document(doc, groups):
+    assert real_admin_groups_of(doc) == groups
+
+
+def test_without_a_database_the_gateway_decides(monkeypatch):
+    asked = []
+
+    async def answer(self, request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"data": []})
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    monkeypatch.setattr(main.settings, "control_plane_database_url", "")
+    with TestClient(main.app) as c:
+        member_of(c, "any-group")
+        assert c.get("/spend/dashboard", follow_redirects=False).status_code == 200
+        assert asked
+        assert c.get("/groups", follow_redirects=False).status_code == 200
+        assert "not configured" in c.get("/config", follow_redirects=False).text
+
+
+@requires_db
+def test_a_new_database_lets_nobody_in(truncate_db, caplog):
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        with TestClient(main.app) as c:
+            assert not is_admin(c, "authors")
+            assert c.get("/spend/dashboard", follow_redirects=False).status_code == 303
+    assert "nobody can use the console" in caplog.text
+
+
+@requires_db
+def test_an_accepted_version_changes_the_groups_at_once(truncate_db):
+    with TestClient(main.app) as c:
+        report(c, candidate(document(["Authors", "second"])), ok=True)
+        assert is_admin(c, "Authors") and is_admin(c, "other", "second")
+        assert not is_admin(c, "authors")             # the case counts, as in the gateway
+        assert not is_admin(c)
+
+        report(c, candidate(document(["next"])), ok=False)
+        assert is_admin(c, "Authors") and not is_admin(c, "next")
+
+        report(c, candidate(document(["next"])), ok=True)
+        assert is_admin(c, "next") and not is_admin(c, "Authors")
+    with TestClient(main.app) as c:                    # a restart reads the same list
+        assert is_admin(c, "next") and not is_admin(c, "Authors")
+
+
+@requires_db
+def test_a_malformed_admin_section_lets_nobody_in(truncate_db):
+    with TestClient(main.app) as c:
+        report(c, candidate({"gateway": {"admin": "authors"}}), ok=True)
+        assert not is_admin(c, "authors")
+    with TestClient(main.app) as c:
+        assert not is_admin(c, "authors")
+
+
+def test_nobody_gets_in_until_the_database_answers(monkeypatch):
+    """Not even after the connection opens, until the groups are read."""
+    calls = {"open": 0, "read": 0, "closed": 0}
+    up = False
+
+    async def get_active():
+        calls["read"] += 1
+        if calls["read"] == 1:
+            raise RuntimeError("connection lost")
+        return {"document": document(["authors"])}
+
+    async def close():
+        calls["closed"] += 1
+
+    async def open_(url):
+        calls["open"] += 1
+        if not up:
+            raise RuntimeError("connection refused")
+        return types.SimpleNamespace(get_active=get_active, close=close)
+
+    monkeypatch.setattr(main.settings, "control_plane_database_url", "postgresql://down")
+    monkeypatch.setattr(main, "STORE_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(Store, "open", staticmethod(open_))
+    auth.set_admin_groups(["authors"])                 # left by an earlier start
+    with TestClient(main.app) as c:
+        member_of(c, "authors")
+        for path in ("/config", "/spend/dashboard"):
+            r = c.get(path, follow_redirects=False)
+            assert (r.status_code, r.headers["location"]) == (303, "/signin")
+        up = True
+        deadline = time.time() + 5
+        while c.app.state.store is None and time.time() < deadline:
+            time.sleep(0.02)
+        assert calls["read"] == 2 and calls["closed"] == 1     # the first pool isn't leaked
+        r = c.get("/", follow_redirects=False)
+        assert r.headers["location"] == "/spend/dashboard"

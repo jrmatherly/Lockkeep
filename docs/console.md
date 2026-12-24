@@ -5,17 +5,20 @@ with your token. For the pages under **Configuration**, see [Which configuration
 
 ## Who can sign in
 
-You need to be in a group that both of these name:
+You need to be in a group that `admin.admin_groups` in `gateway.yaml` names. The gateway checks it for the
+spend pages, and the console checks the same list in the active version for all its pages. A new list counts
+as soon as its version is active.
 
-- `admin.admin_groups` in `gateway.yaml`. The gateway uses it for the spend pages.
-- `ADMIN_GROUP` in the console's environment. The console uses it to decide who may use its pages. Separate
-  several groups with commas.
+Write each group exactly as your identity provider puts it in the token, in the same case. That is a name for
+most providers, and an object ID for Microsoft Entra ID. Write the group itself, because the console ignores
+an entry with a `${NAME}` reference.
 
-Set both to the same list. Write each group exactly as your identity provider puts it in the token. That is a
-name for most providers, and an object ID for Microsoft Entra ID.
+**The console's check is the only one on the configuration pages**, because they work on the console's own
+database. Anybody in one of these groups can change what every device gets.
 
-**`ADMIN_GROUP` is the only check on the configuration pages**, because they work on the console's own
-database. Anybody in that group can change what every device gets.
+While no version is active, as on a new database, the console has no list and sends everybody to **Not
+authorized**. A console that runs without a database lets everybody who signs in open its pages. The gateway
+then decides what they see, and there are no configuration pages to change anything.
 
 Many providers list only direct membership in the token. If a member of a nested group lands on **Not
 authorized**, add that person to the group directly, or have the provider send nested groups too.
@@ -78,8 +81,8 @@ endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
 2. Select **Open verification page**, and check that both pages show the same code.
 3. Sign in with your identity provider. The console page continues by itself.
 
-A session lasts 8 hours, or until the gateway's token ends if that is sooner. If you remove someone from the
-admin group, an open session keeps its access until then. Keep the console on a private network.
+A session lasts as long as the gateway's token, which `session.ttl_hours` in `gateway.yaml` sets. If your
+identity provider removes someone from an admin group, an open session keeps its access until then. Keep the console on a private network.
 
 ## The pages
 

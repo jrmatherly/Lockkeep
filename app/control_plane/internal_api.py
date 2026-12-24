@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from psycopg import OperationalError
 from pydantic import BaseModel, Field
 
+from app.auth import use_admin_groups_of
 from app.config import settings
 from app.control_plane.model import document_fleet, redact
 from app.control_plane.policy.export import tar_bytes, version_bundle
@@ -167,6 +168,8 @@ async def report_candidate(request: Request, version_id: int, report: Report):
         v = await store.report_candidate(version_id, report.pod, report.ok, failure)
     except StoreError as e:
         raise HTTPException(status_code=409, detail=str(e)) from None
+    if report.ok:       # before the audit row, whose error must not leave the old groups
+        use_admin_groups_of(v["document"])
     await store.audit(
         f"supervisor:{report.pod}",
         "canary_ok" if report.ok else "canary_failed",

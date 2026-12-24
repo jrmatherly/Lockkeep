@@ -27,11 +27,14 @@ import psycopg
 
 from app.auth import (
     TokenTooLarge,
+    admin_groups,
     clear_session,
     get_signed_in_admin,
     install_session_middleware,
     require_admin,
+    set_admin_groups,
     store_gateway_token,
+    use_admin_groups_of,
 )
 from app.config import settings
 from app.control_plane.internal_api import _db_error
@@ -46,50 +49,48 @@ STORE_RETRY_SECONDS = 15   # background re-open cadence while the store is down
 
 async def _open_store(app: FastAPI) -> bool:
     try:
-        app.state.store = await Store.open(settings.control_plane_database_url)
+        store = await Store.open(settings.control_plane_database_url)
+        try:
+            active = await store.get_active()
+        except BaseException:
+            await store.close()
+            raise
+        use_admin_groups_of(active and active["document"])
+        app.state.store = store
         app.state.store_error = None
         return True
     except Exception as e:  # noqa: BLE001 -- any DB/pool failure degrades the same way
         app.state.store_error = f"{type(e).__name__}: {e}"
         logging.getLogger("uvicorn.error").error(
-            "control plane database unavailable; /config disabled: %s", app.state.store_error
+            "control plane database unavailable; nobody can use the console: %s",
+            app.state.store_error,
         )
         return False
 
 
 async def _retry_store(app: FastAPI) -> None:
-    # A console that starts before its database must not stay "healthy" with /config
-    # disabled until a manual restart. Keep trying; /readyz says not-ready meanwhile.
+    # A console that starts before its database must not stay "healthy" with every page
+    # closed until a manual restart. Keep trying; /readyz says not-ready meanwhile.
     while app.state.store is None:
         await asyncio.sleep(STORE_RETRY_SECONDS)
         if await _open_store(app):
-            logging.getLogger("uvicorn.error").info(
-                "control plane database reachable; /config enabled"
-            )
+            logging.getLogger("uvicorn.error").info("control plane database reachable")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # The control plane is optional (config.py). A DB that
-    # is configured but unreachable does not stop the PROCESS: spend pages keep serving,
-    # /config says WHY (store_error), /readyz says not-ready, and the store is re-opened in
-    # the background. Whether "not-ready" also takes the pod out of the Service
-    # depends on your readiness probe.
+    # is configured but unreachable does not stop the PROCESS: the log says why,
+    # /readyz says not-ready, and the store is re-opened in the background. Until then the
+    # admin groups are unknown, so nobody is an admin. Whether "not-ready" also takes the
+    # pod out of the Service depends on your readiness probe. A database that goes away
+    # later changes nothing here, because the groups are in memory.
     app.state.store = None
     app.state.store_error = None
     app.state.store_retry = None
+    set_admin_groups([] if settings.control_plane_database_url else None)
     if settings.control_plane_database_url and not await _open_store(app):
         app.state.store_retry = asyncio.create_task(_retry_store(app))
-    # The gate is not validated at boot (config.py), so make its resolved shape visible:
-    # an empty list boots healthy, /readyz stays green, and every sign-in lands on
-    # /not-authorized -- the log is the only place that says why.
-    if settings.admin_groups:
-        logging.getLogger("uvicorn.error").info(
-            "console admin gate: %d group(s)", len(settings.admin_groups))
-    else:
-        logging.getLogger("uvicorn.error").warning(
-            "ADMIN_GROUP resolves to an EMPTY list (%r); no signed-in user can be a console "
-            "admin -- every sign-in lands on /not-authorized", settings.admin_group)
     yield
     if app.state.store_retry is not None:
         app.state.store_retry.cancel()
@@ -604,10 +605,10 @@ async def groups_page(request: Request):
         groups=groups,
         unattributed=unattributed,
         error=error,
-        # The console's own admin-gate groups (ADMIN_GROUP, comma-separated). Each
-        # appears in claims like any group, but their ROLE is console access, not a
-        # spend tier -- the template badges each, and warns if a cap is scoped to one.
-        admin_gate=settings.admin_groups,
+        # The admin groups of the active version. Each appears in claims like any group, but
+        # their ROLE is console access, not a spend tier -- the template badges each, and
+        # warns if a cap is scoped to one.
+        admin_gate=admin_groups(),
     )
 
 

@@ -12,7 +12,12 @@ admin.admin_groups, so a forged/expired token still fails at the gateway. The
 exception is the control plane's /config/* writes (app/control_plane/routes.py),
 which mutate the console's own database and never round-trip to the gateway --
 there require_admin is the only gate (the token is still gateway-issued and the
-cookie signed; the exposure is <= 8 h membership staleness).
+cookie signed; somebody who leaves an admin group stays an admin until the token ends).
+
+The admin groups are `admin.admin_groups` of the active config version, so the console
+and the gateway use one list. They are kept in memory and set again when the store opens
+and when a version becomes active. Without a database the console has no list, no
+/config page can change anything, and the gateway decides.
 
 `groups` is the gateway's own claim. The gateway reads the groups from the
 identity provider as its `oidc` section says (groups_claim, groups_jsonpath,
@@ -26,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -35,9 +41,11 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import settings
 
-# The admin groups come from settings (every value of the gateway's admin.admin_groups),
-# read per call so a test can point settings at a different list. On the /config pages this
-# is the real check; on the others the gateway enforces its own.
+# None: no database, so the gateway decides. Empty until the app starts, so nobody is an admin.
+_admin_groups: list[str] | None = []
+
+# For a gateway token that doesn't say when it ends.
+DEFAULT_SESSION_SECONDS = 8 * 60 * 60
 
 # Session dict key name, not a credential -- Bandit's B105 heuristic flags
 # any string literal assigned to a "*token*"-named variable regardless of
@@ -54,9 +62,43 @@ class TokenTooLarge(Exception):
     """The session cookie for this token would be longer than a browser takes."""
 
 
+def admin_groups_of(document: dict) -> list[str]:
+    """The groups that `gateway.admin.admin_groups` names, or [] when it is malformed. A
+    `${NAME}` reference is left out, because only the gateway knows its value."""
+    node: Any = document
+    for key in ("gateway", "admin", "admin_groups"):
+        node = node.get(key) if isinstance(node, dict) else None
+    if not isinstance(node, list):
+        return []
+    return [g for g in node if isinstance(g, str) and g and "${" not in g]
+
+
+def admin_groups() -> list[str]:
+    """The list for display. Empty when the console doesn't know the groups."""
+    return _admin_groups or []
+
+
+def set_admin_groups(groups: list[str] | None) -> None:
+    global _admin_groups
+    _admin_groups = groups
+
+
+def use_admin_groups_of(document: dict | None) -> None:
+    """Take the groups of the active version. None: no version is active, so nobody is an admin."""
+    groups = admin_groups_of(document or {})
+    set_admin_groups(groups)
+    log = logging.getLogger("uvicorn.error")
+    if groups:
+        log.info("console admin gate: %d group(s)", len(groups))
+    else:
+        # /readyz stays green, so only the log says why every sign-in lands on /not-authorized.
+        log.warning("no active version that names an admin group; nobody can use the console")
+
+
 def _session_options() -> dict[str, Any]:
+    # No max_age: gateway_token_expires_at ends the session with the gateway's token.
     return {"secret_key": settings.session_secret_key,
-            "max_age": settings.session_ttl_seconds,
+            "max_age": None,
             "same_site": "lax",
             "https_only": settings.public_url.startswith("https://")}
 
@@ -69,8 +111,7 @@ def _cookie_bytes(session: dict[str, Any]) -> int:
     """The length of the cookie that SessionMiddleware sends for this session."""
     m = SessionMiddleware(None, **_session_options())
     value = m.signer.sign(base64.b64encode(json.dumps(session).encode())).decode()
-    return len(f"{m.session_cookie}={value}; path={m.path}; Max-Age={m.max_age}; "
-               f"{m.security_flags}")
+    return len(f"{m.session_cookie}={value}; path={m.path}; {m.security_flags}")
 
 
 def _b64url_decode(segment: str) -> bytes:
@@ -101,10 +142,12 @@ class SignedInAdmin:
 
     @property
     def is_admin(self) -> bool:
+        if _admin_groups is None:
+            return True
         # Strings only: a non-list claim never matches, and a non-string entry is skipped
         # rather than raising on every page.
         groups = self.groups if isinstance(self.groups, list) else []
-        return bool(set(settings.admin_groups) & {g for g in groups if isinstance(g, str)})
+        return bool(set(_admin_groups) & {g for g in groups if isinstance(g, str)})
 
 
 def _admin(claims: dict[str, Any], token: str) -> SignedInAdmin:
@@ -129,7 +172,7 @@ def get_signed_in_admin(request: Request) -> SignedInAdmin | None:
 
 def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
     claims = decode_jwt_payload_unverified(token)
-    exp = claims.get("exp", time.time() + settings.session_ttl_seconds)
+    exp = claims.get("exp", time.time() + DEFAULT_SESSION_SECONDS)
     # Only the token, not its claims beside it: a second copy fills the cookie twice as fast.
     session = {SESSION_KEY_TOKEN: token, SESSION_KEY_EXPIRES_AT: exp}
     if _cookie_bytes(session) > COOKIE_MAX_BYTES:

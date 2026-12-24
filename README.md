@@ -47,7 +47,6 @@ Follow [Run the whole stack on your machine](dev/README.md). You need Docker and
 | Variable | Required | Meaning |
 |---|---|---|
 | `GATEWAY_BASE_URL` | yes | The gateway's address |
-| `ADMIN_GROUP` | yes | The groups that may use the console, separated by commas |
 | `SESSION_SECRET_KEY` | yes | A long random value that signs the session cookie |
 | `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only |
 | `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |

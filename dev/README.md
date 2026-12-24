@@ -27,21 +27,16 @@ step, and exits with 0 only if every step passes.
 
 Nothing is published yet, so the gateway starts from `dev/gateway.dev.yaml`.
 
+**A new database has no active version, so the console knows no admin group and sends everybody to Not
+authorized.** The script stops there, with `FAILED land on the console: /not-authorized`. The steps below that
+use the console's pages, and the export, need a database with an active version that names your group.
+
 ## Sign in
 
 Open `http://localhost:8090`, select **Sign in through the gateway**, and then **Open verification page**.
 Compare the code and select **This matches my device — continue**. Dex doesn't ask for a password: it signs
-everybody in as the same test person, in the group `authors`. That is an admin group in `docker-compose.yml`
-(`ADMIN_GROUP`) and in `gateway.dev.yaml` (`admin_groups`).
-
-To see what somebody else gets, start the console with another admin group. The script then stops at
-`/not-authorized`. The last command puts the group back.
-
-```bash
-ADMIN_GROUP=Authors docker compose -f dev/docker-compose.yml up -d console
-.venv/bin/python dev/check_signin.py      # FAILED land on the console: /not-authorized
-docker compose -f dev/docker-compose.yml up -d console
-```
+everybody in as the same test person, in the group `authors`. `gateway.dev.yaml` names it under
+`admin_groups`. The console uses that list once a version with it is active.
 
 ## Publish a version
 
@@ -144,8 +139,7 @@ The script runs as user 65534 because `ssh` needs a user that exists in the imag
 2. In `dev/gateway.dev.yaml`, set `issuer` and `client_id`, and set `client_secret` to
    `${OIDC_CLIENT_SECRET}`. Set your own group under `admin_groups`, and the `scopes` that your provider
    knows.
-3. In a file outside this repository, set `OIDC_CLIENT_SECRET` to the client's secret and `ADMIN_GROUP` to
-   your group, one `NAME=value` on each line.
+3. In a file outside this repository, write `OIDC_CLIENT_SECRET=` and the client's secret on one line.
 4. Start again with an empty database, because a published version replaces `gateway.dev.yaml`:
 
 ```bash

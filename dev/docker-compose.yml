@@ -26,7 +26,6 @@ services:
     build: ..
     environment:
       SESSION_SECRET_KEY: dev-session-secret-dev-session-secret
-      ADMIN_GROUP: ${ADMIN_GROUP:-authors}
       GATEWAY_BASE_URL: http://gateway:8080
       PUBLIC_URL: http://localhost:8090
       CONTROL_PLANE_DATABASE_URL: postgresql://postgres:dev@postgres:5432/claude_gateway

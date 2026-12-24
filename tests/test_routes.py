@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import set_admin_groups
 from app.gateway_client import GatewayClient, GatewayError, GatewayUnreachable
 from app.main import app
 from tests.conftest import (ADMIN_GROUP, admin_claims, gateway_token, requires_db,
@@ -362,11 +363,14 @@ def test_store_open_is_retried_in_the_background(monkeypatch):
     async def close():
         pass
 
+    async def get_active():
+        return None
+
     async def flaky_open(url):
         calls["n"] += 1
         if calls["n"] < 3:
             raise RuntimeError(f"attempt {calls['n']} refused")
-        return types.SimpleNamespace(close=close, opened=True)
+        return types.SimpleNamespace(close=close, get_active=get_active, opened=True)
 
     monkeypatch.setattr(m.settings, "control_plane_database_url", "postgresql://flaky")
     monkeypatch.setattr(m, "STORE_RETRY_SECONDS", 0.01)
@@ -635,6 +639,7 @@ def test_saving_the_ids_repairs_a_stored_map_that_is_not_a_mapping(truncate_db):
 def test_a_token_without_groups_is_not_an_admin():
     claims = {k: v for k, v in admin_claims().items() if k != "groups"}
     with TestClient(app) as c:
+        set_admin_groups([ADMIN_GROUP])
         c.cookies.set("session", session_cookie(claims))
         r = c.get("/config", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/signin"
@@ -804,13 +809,12 @@ def test_a_catalog_edit_still_runs_validate_document_not_only_the_text_validator
     assert len(_store_run(lambda s: s.list_versions())) == before
 
 
-def test_a_member_of_the_second_admin_group_is_a_console_admin(monkeypatch):
-    # Console admins == gateway admins: any GUID in ADMIN_GROUP gates the UI, not only [0].
+def test_a_member_of_the_second_admin_group_is_a_console_admin():
+    # Console admins == gateway admins: any group in the list gates the UI, not only [0].
     # Negative control (a group in neither) stays refused -- same session shape.
-    from app.config import settings
     first, second = "11111111-2222-3333-4444-555555555555", "00000000-0000-4000-8000-000000000005"
-    monkeypatch.setattr(settings, "admin_group", f"{first},{second}")
     with TestClient(app) as c:
+        set_admin_groups([first, second])      # after the start, which sets them too
         c.cookies.set("session", session_cookie(
             {"sub": "u2", "email": "second@example.test", "groups": [second]}))
         assert c.get("/config", follow_redirects=False).status_code == 200
@@ -819,32 +823,18 @@ def test_a_member_of_the_second_admin_group_is_a_console_admin(monkeypatch):
         assert c.get("/config", follow_redirects=False).headers["location"] == "/signin"
 
 
-def test_index_routes_each_admin_group_member_to_the_dashboard(monkeypatch):
+def test_index_routes_each_admin_group_member_to_the_dashboard():
     # Both list positions reach the dashboard (a [0]-only OR a [-1]-only regression fails
     # one of them); an empty groups claim is the first assertion of the /not-authorized
     # redirect anywhere in the suite. No DB needed: index() never touches the store.
-    from app.config import settings
     first, second = "11111111-2222-3333-4444-555555555555", "00000000-0000-4000-8000-000000000005"
-    monkeypatch.setattr(settings, "admin_group", f"{first},{second}")
     with TestClient(app) as c:
+        set_admin_groups([first, second])
         for g in (first, second):
             c.cookies.set("session", session_cookie({"sub": g, "groups": [g]}))
             assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
         c.cookies.set("session", session_cookie({"sub": "u", "groups": []}))
         assert c.get("/", follow_redirects=False).headers["location"] == "/not-authorized"
-
-
-def test_an_empty_admin_group_is_logged_at_boot_not_silent(monkeypatch, caplog):
-    # ADMIN_GROUP="," boots healthy and locks everyone out by design (no validator --
-    # the documented `ADMIN_GROUP=y` smoke must keep booting); the log is the one place
-    # that says why every sign-in lands on /not-authorized.
-    import logging
-    from app.config import settings
-    monkeypatch.setattr(settings, "admin_group", ",")
-    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
-        with TestClient(app):
-            pass
-    assert "ADMIN_GROUP resolves to an EMPTY list" in caplog.text
 
 
 @requires_db
@@ -1309,6 +1299,18 @@ def test_an_admin_in_many_groups_can_sign_in(monkeypatch):
         assert r.json() == {"status": "complete", "redirect": "/spend/dashboard"}
         assert len(r.headers["set-cookie"]) <= 4096      # this client has no limit, a browser has
         assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
+
+
+@pytest.mark.parametrize("claims, hours", [({}, 8), ({"exp": time.time() + 24 * 3600}, 24)])
+def test_a_session_ends_with_the_gateways_token(monkeypatch, claims, hours):
+    """A token that doesn't say when it ends counts as 8 hours."""
+    now = time.time()
+    with client() as c:
+        r = sign_in(c, monkeypatch, {**admin_claims(), **claims})
+        assert "max-age" not in r.headers["set-cookie"].lower()
+        for later, page in ((hours - 0.1, "/spend/dashboard"), (hours + 0.1, "/signin")):
+            monkeypatch.setattr(time, "time", lambda: now + later * 3600)
+            assert c.get("/", follow_redirects=False).headers["location"] == page
 
 
 def test_a_sign_in_whose_cookie_a_browser_would_drop_says_why(monkeypatch):

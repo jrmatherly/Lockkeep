@@ -22,7 +22,7 @@ upstreams:
       api_key: ${GATEWAY_UPSTREAM_KEY}
 admin:
   admin_groups:
-    - authors   # ADMIN_GROUP in docker-compose.yml
+    - authors   # the group of the test person in dev/dex.yaml
 auto_include_builtin_models: false
 models:
   - { id: claude-sonnet-5, label: "Sonnet 5", upstream_model: { anthropic: claude-sonnet-5 } }
