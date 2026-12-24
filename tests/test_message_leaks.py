@@ -1,9 +1,12 @@
 """A message may land in a redirect URL, and a key or a value may be a pasted secret. So no
 message or warning of the policy, mcp, fleet and site checks shows text from the document."""
 
+import asyncio
 import copy
 import json
+import socket
 
+import httpx
 import pytest
 
 from app.control_plane.fleet import (fleet_warnings, import_fleet, remove_catalog_entry,
@@ -16,6 +19,7 @@ from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.policy.sections import apply_section
 from app.control_plane.policy.validate import policy_warnings, validate_policy
 from app.control_plane.secret_files import SecretFiles
+from app.control_plane.setup_checks import address_warning, discovery_problem
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError,
                                               build_document, check_step)
 from app.control_plane.site import validate_site
@@ -226,6 +230,41 @@ def test_no_message_about_a_setup_answer_shows_what_was_typed(m):
         check_step(m, {}, {})
     _assert_clean(str(e.value), "step")
     assert seen > 200
+
+
+@pytest.mark.parametrize("m", MARKERS)
+def test_no_setup_check_shows_an_address_or_an_answer(m):
+    url = f"https://{m}.example.com/{m}"
+    good = {"issuer": url, "token_endpoint": m}
+    answers = [httpx.ConnectError(m), httpx.ReadTimeout(m), httpx.ReadError(m),
+               httpx.Response(200, text=m), httpx.Response(200, json={**good, "issuer": m}),
+               httpx.Response(200, json={**good, "issuer": f"{url}/"}),
+               httpx.Response(200, json={"issuer": url, m: m}),
+               *(httpx.Response(status, text=m, headers={"location": url},
+                                extensions={"reason_phrase": m.encode()})
+                 for status in (302, 404, 500))]
+
+    def answering(answer):
+        def handle(request):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return httpx.MockTransport(handle)
+
+    async def fails(host):
+        raise socket.gaierror(8, m)
+
+    async def public(host):
+        return ["203.0.113.7"]
+    calls = [discovery_problem(url, answering(answer)) for answer in answers]
+    for bad in (m, f"http://{m}", f"https://a:{m}@example.com", f"{url}?{m}", f"{url}#{m}"):
+        calls.append(discovery_problem(bad, answering(httpx.Response(200, json=good))))
+    calls += [address_warning(url, fails), address_warning(url, public), address_warning(m)]
+    for i, call in enumerate(calls):
+        message = asyncio.run(call)
+        assert message, i
+        _assert_clean(message, i)
+        assert "203.0.113.7" not in message
 
 
 def test_the_loose_documents_have_every_warning():
