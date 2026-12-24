@@ -85,9 +85,9 @@ admin group, an open session keeps its access until then. Keep the console on a 
 
 | Page | What it shows |
 |---|---|
-| **Effective spend** | For each user, the cap that applies and the spend so far. The highlighted group is the one whose cap applies |
-| **Spend limits** | Every cap. You can add and delete caps here |
-| **Audit log** | Every change to a cap, with the person who made it. Reading a page isn't recorded |
+| **Effective spend** | For the first 100 users with recorded spend, the cap that applies and the spend so far. The highlighted group is the one whose cap applies |
+| **Spend limits** | The first 200 caps. You can add and delete caps here |
+| **Audit log** | The last 100 changes to caps, with the person who made each one. Reading a page isn't recorded |
 | **Groups** | The groups that appear in a cap or in a user's token, with their members and spend. It reads the first 200 caps and 100 users, so a group that is missing may still exist |
 | **Served models** | The models that the gateway serves now |
 
@@ -105,8 +105,8 @@ organization's. For a user in several groups it takes the lowest group cap, or t
 
 ## What a blocked user sees
 
-The gateway refuses the request, says that the spend limit is reached, and gives the reset date. It adds the
-text of `admin.blocked_message`, so write one that tells people what to do:
+The gateway refuses the request, says that the spend limit is reached, and gives the reset date if the cap is
+above $0. It adds the text of `admin.blocked_message`, so write one that tells people what to do:
 
 ```yaml
 admin:

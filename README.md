@@ -87,9 +87,9 @@ GitHub adds when it merges a pull request may have any address.
 - [AWS's governance sample](https://github.com/aws-samples/sample-governance-for-claude-apps-gateway-on-aws)
   has an admin console for the gateway on AWS.
 - [Anthropic's Enterprise Admin Console](https://claude.com/docs/third-party/claude-desktop/admin-console)
-  manages Claude Desktop settings. Anthropic hosts it, and it doesn't run a gateway.
+  manages Claude Desktop and Claude Code settings. Anthropic hosts it, and it doesn't run a gateway.
 
-This project runs on any platform that runs containers, and it also covers Claude Code and spend caps.
+This project runs on any platform that runs containers.
 
 ## License
 

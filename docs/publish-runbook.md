@@ -43,10 +43,10 @@ Being ready means that the gateway started. Check these yourself after a publish
 ## When people get the change
 
 - **Claude Code** gets it the next time it fetches its settings.
-- **Claude Desktop** keeps its settings until it restarts. `configRecheckIntervalMinutes` and
+- **Claude Desktop** keeps most of its settings until it restarts. `configRecheckIntervalMinutes` and
   `relaunchEnforcementHours` on Fleet lane decide how soon that is.
-- **The Office service** picks up a new version on its next poll, 60 seconds by default.
-- Someone who doesn't sign in through the gateway gets none of it.
+- **The Office service** picks up a new version on its next poll.
+- Someone who uses neither the gateway nor the Office service gets none of it.
 
 ## Order of changes
 
@@ -61,7 +61,7 @@ while the active version needs the newer one.
 | The console | The gateway keeps running. A replica that restarts uses its last good config |
 | The console's database | The configuration pages show the error, and the spend pages work. A console that starts without its database also answers "not ready" at `/readyz` until it can connect, so a readiness probe on that path keeps it out of service |
 | The gateway's database | The gateway isn't ready until the database is back |
-| The console has no active version | A new gateway pod waits. See [Recovery](../gateway/README.md#recovery) |
+| The console has no active version | A new gateway pod without a fallback config waits. See [Recovery](../gateway/README.md#recovery) |
 
 Back up the database. As a second copy, run `scripts/export-job.sh` on a schedule. It writes every published
 version to a git repository.

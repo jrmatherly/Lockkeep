@@ -149,8 +149,8 @@ you want to keep first.
 
 The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.
 
-- The **Permissions** rules reach Claude Code only. Claude Desktop's Code tab doesn't fetch them, and the
-  Cowork tab has no Claude Code settings.
+- The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
+  such as `WebFetch`, also turns that tool off in Claude Desktop.
 - While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
@@ -197,7 +197,7 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 - **`disabledBuiltinTools`**: rules such as `Read(**/.env)` work in the Code tab. In a Cowork task they may
   not stop a read, so test this on your version.
 - **`mcpToolTimeoutSec`** also limits every shell command in Cowork.
-- **`disableBypassPermissionsMode`** needs gateway 2.1.303 or later.
+- **`disableBypassPermissionsMode`** needs gateway 2.1.281 or later.
 
 ## Served config
 

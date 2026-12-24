@@ -55,8 +55,8 @@
     function (form) {
       form.addEventListener("submit", function (ev) {
         var ok = window.confirm(
-          "Delete the " + form.dataset.confirmScope + " cap? The gateway " +
-          "then re-allows unlimited spend for this scope."
+          "Delete the " + form.dataset.confirmScope + " cap? The " +
+          "next cap that covers these people then applies, or none if there isn't one."
         );
         if (!ok) ev.preventDefault();
       });

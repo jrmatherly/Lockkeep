@@ -12,7 +12,7 @@ one never becomes ready.
 | `CONTROL_PLANE_URL` | yes | The console's address inside the cluster, such as `http://lockkeep.example:8080` |
 | `CONTROL_PLANE_TOKEN` | yes | The token for the supervisor routes under `/internal/config/`. Use the same value as in the console. The export routes refuse it |
 | `POD_NAME` | recommended | The name that the console shows for this replica. In Kubernetes, set it from `metadata.name` |
-| `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and there is no last-good file. See [Start-up](#start-up) |
+| `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and no last-good file works. See [Start-up](#start-up) |
 | `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
 | `POLL_SECONDS` | no | Default 30. The time between two polls of the console |
 | `READY_TIMEOUT_SECONDS` | no | Default 60, at most 130. The time that a config has to become ready |
@@ -20,7 +20,7 @@ one never becomes ready.
 | `GATEWAY_PORT` | no | Default 8080. The port that the supervisor checks for readiness |
 | `GATEWAY_CONFIG_PATH` | no | Default `/tmp/gateway.yaml`. The file that the gateway reads |
 | `CLAUDE_BIN` | no | Default `/usr/local/bin/claude` |
-| Every `${NAME}` in your `gateway.yaml` | yes | The gateway fills these in. `grep -o '\${[A-Z_]*}'` over the rendered config lists them |
+| Every `${NAME}` in your `gateway.yaml` | yes | The gateway fills these in. `grep -oE '\$\{\w+\}'` over the rendered config lists them |
 
 Keep `POLL_SECONDS` at 30 if you raise `READY_TIMEOUT_SECONDS` toward 130. The console marks a replica
 as `stale` after 10 minutes without a poll, and a config that hangs can use most of that time.
@@ -75,7 +75,7 @@ writes its own lines, which start with `supervisor:`.
 ### Stopping
 
 The supervisor passes SIGTERM to the gateway and waits up to 15 seconds before it kills it. An idle
-gateway stops at once. Since 2.1.303 the gateway lets open requests finish for up to 25 seconds
+gateway stops at once. The gateway lets open requests finish for up to 25 seconds
 (`CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS`), so the supervisor cuts a request that is still open after 15.
 
 ### TLS
@@ -112,8 +112,6 @@ with recommended settings** on **Managed policy** replaces that block. Copy what
 
 Run at most two replicas. The replica that tried the candidate already runs it, so only one other replica
 restarts. With three, two can restart at the same time.
-
-A config that sets `disableBypassPermissionsMode` in `fleet.policy` needs gateway 2.1.303 or later.
 
 ## Build
 
