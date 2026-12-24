@@ -57,7 +57,8 @@ MCP_REFUSED_KEYS = frozenset({"headers", "headersHelper", "envHelper", "command"
 AUTO_MODE_MODEL = "claude-sonnet-5"
 HAIKU = "claude-haiku-4-5"                       # a 200K model
 SUFFIX = "[1m]"
-# Before this Claude Code, an ID without the suffix can get a 200K window.
+# Before this Claude Code, an ID that it doesn't recognize gets a 200K window without the suffix.
+# The Opus and Fable IDs that it knows have had 1M since 2.1.287, but a pin can name any ID.
 BARE_DEFAULT_FLOOR = (2, 1, 323)
 
 SHA40 = re.compile(r"[0-9a-f]{40}")

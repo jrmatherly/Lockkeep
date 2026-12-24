@@ -7,8 +7,7 @@ DIR/schema-snippets.json (key -> its minified schema expression).
 
 With --sections it prints the KEY_SECTION literal of app/control_plane/fleet_sections.py instead,
 for the keys the console permits. That mode imports the console, so run it from the repo root as:
-  PYTHONPATH=. SESSION_SECRET_KEY=x ADMIN_GROUP=y .venv/bin/python \
-    scripts/desktop-parity/extract_registry.py ASAR --sections
+  PYTHONPATH=. .venv/bin/python scripts/desktop-parity/extract_registry.py ASAR --sections
 """
 import argparse
 import datetime
