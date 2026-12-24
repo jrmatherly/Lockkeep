@@ -7,10 +7,12 @@
 # Prints the binary's whole output (all of it is stderr), then a VERDICT line; [log] keeps a copy.
 # Needs the dev compose stack up (dev_default network + the postgres service).
 set -u
-IMG=$1; CFG=$2; OUT=$(mktemp)
-# A relative -v source makes docker create an EMPTY NAMED VOLUME at the mount point
-# (/etc/claude/c.yaml becomes a directory) -- the binary then fails to read a config that exists.
-[[ $CFG == /* ]] || CFG=$PWD/$CFG
+IMG=$1; CFG=$2; OUT=$(mktemp); COPY=$(mktemp)
+# In this container localhost:5556 isn't the stack's Dex, so the copy that boots gets an issuer that
+# answers. The issuer isn't what this tests.
+sed 's#http://localhost:5556/dex#https://accounts.google.com#' "$CFG" >"$COPY" ||
+  { rm -f "$OUT" "$COPY"; echo "VERDICT: HARNESS FAILED -- can't read $CFG"; exit 2; }
+chmod 644 "$COPY"   # mktemp makes it 600, and the container runs as another user
 timeout 45 docker run --rm --network dev_default \
   -e GATEWAY_POSTGRES_URL=postgresql://postgres:dev@postgres:5432/claude_gateway \
   -e GATEWAY_JWT_SECRET=dev-jwt-secret-at-least-32-bytes-long-000 \
@@ -18,8 +20,9 @@ timeout 45 docker run --rm --network dev_default \
   -e UPSTREAM_API_KEY=dev -e OIDC_CLIENT_SECRET=dev \
   -e OTHER_UPSTREAM_KEY=dev \
   -e GATEWAY_ADMIN_WRITE_KEY=dev-admin-write-key-32-bytes-minimum-000 \
-  -v "$CFG":/etc/claude/c.yaml:ro --entrypoint /usr/local/bin/claude \
+  -v "$COPY":/etc/claude/c.yaml:ro --entrypoint /usr/local/bin/claude \
   "$IMG" gateway --config /etc/claude/c.yaml >"$OUT" 2>&1
+rm -f "$COPY"
 echo "--- gateway output ($IMG, $CFG) ---"; cat "$OUT"; echo "--- end ---"
 [[ -n ${3:-} ]] && cp "$OUT" "$3"
 # A successful boot LISTENS FOREVER, so the timeout above is the exit path, not an error.

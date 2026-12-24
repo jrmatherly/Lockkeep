@@ -4,11 +4,11 @@ listen:
   port: 8080
   public_url: http://localhost:8091
 oidc:
-  # The gateway reads the issuer's discovery document when it starts, so this must be a real one.
-  # To sign in, use your own provider and client.
-  issuer: https://accounts.google.com
+  # Dex from docker-compose.yml. The gateway reads the issuer's discovery document when it starts.
+  issuer: http://localhost:5556/dex
   client_id: example-client-id
   client_secret: ${GATEWAY_OIDC_CLIENT_SECRET}
+  scopes: [openid, profile, email, offline_access, groups]
 session:
   jwt_secret: ${GATEWAY_JWT_SECRET}
   ttl_hours: 8
@@ -22,7 +22,7 @@ upstreams:
       api_key: ${GATEWAY_UPSTREAM_KEY}
 admin:
   admin_groups:
-    - 00000000-0000-4000-8000-000000000005   # ADMIN_GROUP in docker-compose.yml
+    - authors   # ADMIN_GROUP in docker-compose.yml
 auto_include_builtin_models: false
 models:
   - { id: claude-sonnet-5, label: "Sonnet 5", upstream_model: { anthropic: claude-sonnet-5 } }

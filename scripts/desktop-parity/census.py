@@ -56,6 +56,8 @@ def boot(img: str, desktop: dict, name: str, while_up=None):
     """Boot the dev config with this desktop block. Returns (log, while_up() if it listened)."""
     doc = yaml.safe_load(Path(DEV_CONFIG).read_text())
     doc["managed"]["policies"][0]["desktop"] = desktop
+    # In this container localhost:5556 isn't the stack's Dex. The issuer isn't what this tests.
+    doc["oidc"]["issuer"] = "https://accounts.google.com"
     env = [x for k, v in ENV.items() for x in ("-e", f"{k}={v}")]
     with tempfile.TemporaryDirectory(dir=Path.cwd() / ".out") as tmp:
         cfg = Path(tmp) / "c.yaml"

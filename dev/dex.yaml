@@ -1,0 +1,19 @@
+# The sign-in provider of the local stack. NOT a production config: it signs everybody in as the same
+# built-in test person, in the group `authors`, without asking for a password.
+issuer: http://localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+connectors:
+  - type: mockCallback
+    id: mock
+    name: Example
+staticClients:
+  - id: example-client-id
+    secret: dev   # GATEWAY_OIDC_CLIENT_SECRET in docker-compose.yml
+    name: gateway
+    redirectURIs:
+      - http://localhost:8091/oauth/callback
