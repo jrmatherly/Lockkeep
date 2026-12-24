@@ -105,7 +105,7 @@ async def lifespan(app: FastAPI):
         await app.state.store.close()
 
 
-app = FastAPI(title="Claude Gateway Admin Console", lifespan=lifespan)
+app = FastAPI(title="Lockkeep", lifespan=lifespan)
 install_session_middleware(app)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")

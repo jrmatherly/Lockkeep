@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in - Claude Gateway Admin</title>
+  <title>Sign in - Lockkeep</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/cloudscape.css?v={{ static_v }}">
 </head>
 <body>
   <div class="signin-wrapper">
     <div class="signin-card">
-      <h1>&#9670; Claude Gateway Admin</h1>
+      <h1>&#9670; Lockkeep</h1>
       <p class="text-secondary">Sign in with your organization's identity provider to manage spend limits.</p>
       {% if error %}<div class="alert alert--error" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/signin/start">

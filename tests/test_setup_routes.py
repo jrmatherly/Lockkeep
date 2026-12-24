@@ -754,12 +754,26 @@ def test_without_a_folder_the_page_lists_the_variables(first_run, monkeypatch):
         assert "postgresql://&lt;user&gt;:" in template and "<" not in template
         # Too short for the gateway, so nobody runs with the example.
         assert len(values["GATEWAY_JWT_SECRET"]) < 32 and "at least 32" in page
-        assert page.count("quickstart sets") == 2            # in the text and in the template
+        assert "install.sh" in page and "quickstart sets" in template
         # Every variable of the document is there.
         document = json.dumps(build_document(answers()))
         assert set(re.findall(r"\$\{([A-Z_]+)\}", document)) == names
         r = save(c, "sign_in", paste_client_secret=KEY)
         assert r.status_code == 422 and "SECRETS_DIR" in r.text
+
+
+@requires_db
+def test_the_list_of_providers_shows_the_address_of_a_proxy(first_run):
+    """A forgotten address would send the proxy's key to Anthropic."""
+    def rows(c) -> str:
+        return c.get("/setup/providers").text.split("Your providers")[1].split("</ol>")[0]
+
+    with client() as c:
+        unlock(c)
+        save(c, "providers", base_url="")
+        assert "Anthropic's own API" in html.unescape(rows(c))
+        save(c, "providers", base_url="https://models.example.com")
+        assert "https://models.example.com" in rows(c) and "own API" not in rows(c)
 
 
 @requires_db
@@ -779,7 +793,8 @@ def test_the_secrets_step_leads_to_the_field_of_a_missing_key(first_run):
         save(c, "providers", paste_api_key=KEY)
         page = c.get("/setup/secrets").text
         assert "Nothing is missing" in page
-        # Nobody can paste these two, so the page names them here too.
+        # Nobody can paste these two. Whoever used install.sh has nothing left to do.
+        assert "If you didn't start Lockkeep with" in page
         assert "GATEWAY_JWT_SECRET" in page and "GATEWAY_POSTGRES_URL" in page
 
 

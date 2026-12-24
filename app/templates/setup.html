@@ -171,7 +171,7 @@
     <ol class="setup-rows">
       {% for p in providers %}
       <li>
-        <div>{{ loop.index }}. <strong class="mono">{{ p.name }}</strong><br><span class="text-secondary">{{ provider_names[p.provider] }}. {{ auth_choices.get((p.provider, p.auth), "") }}.</span></div>
+        <div>{{ loop.index }}. <strong class="mono">{{ p.name }}</strong><br><span class="text-secondary">{{ provider_names[p.provider] }}. {{ auth_choices.get((p.provider, p.auth), "") }}.{% if p.provider == "anthropic" %} {% if p.base_url %}Address: <span class="mono">{{ p.base_url }}</span>{% else %}Anthropic's own API.{% endif %}{% endif %}</span></div>
         <div class="setup-actions">
           {% if not loop.first %}
           <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--normal btn--small" aria-label="Move {{ p.name }} up">Move up</button></form>
@@ -336,7 +336,7 @@ stringData:
   {% else %}
   <p>Nothing is missing.</p>
   {% endif %}
-  <p>The gateway also needs two variables that you can't paste here and that the quickstart sets for you: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database.</p>
+  <p>If you didn't start Lockkeep with <span class="mono">install.sh</span>, the gateway also needs two variables that you can't paste here: <span class="mono">GATEWAY_JWT_SECRET</span>, at least 32 random characters that sign its own tokens, and <span class="mono">GATEWAY_POSTGRES_URL</span>, the address of its PostgreSQL database.</p>
   <form method="post" action="/setup/secrets"><button type="submit" class="btn btn--primary">Continue</button></form>
 </div></div>
 {% endif %}

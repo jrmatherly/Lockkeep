@@ -71,3 +71,10 @@ def test_the_script_url_is_versioned_like_the_stylesheet():
     both = b"".join(Path(p).read_bytes() for p in ("app/static/css/cloudscape.css",
                                                    "app/static/js/console.js"))
     assert templates.env.globals["static_v"] == hashlib.sha256(both).hexdigest()[:12]
+
+
+def test_every_page_has_the_name_of_the_project():
+    pages = {t.name: t.read_text() for t in TEMPLATES}
+    assert not [name for name, text in pages.items() if "Gateway Admin" in text]
+    titles = {name: re.findall("<title>(.*)</title>", text) for name, text in pages.items()}
+    assert not [name for name, found in titles.items() if found and "Lockkeep" not in found[0]]
