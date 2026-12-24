@@ -1,6 +1,5 @@
 import asyncio
 import gzip
-import json
 import socket
 import ssl
 
@@ -44,8 +43,9 @@ PROBLEMS = {
                        "gives another address as its own"),
     "issuer isn't text": (httpx.Response(200, json=document(issuer=[ISSUER])),
                           "gives another address as its own"),
-    "a slash more": (httpx.Response(200, json=document(issuer=f"{ISSUER}/")),
-                     "Add a slash"),
+    "compressed": (httpx.Response(200, headers={"content-encoding": "gzip"},
+                                  stream=httpx.ByteStream(gzip.compress(b"{}"))),
+                   "compressed"),
     "404": (httpx.Response(404), "HTTP 404"),
     "500": (httpx.Response(500), "HTTP 500"),
     "HTML": (httpx.Response(200, html="<html></html>"), "isn't a discovery document"),
@@ -55,6 +55,7 @@ PROBLEMS = {
     "a timeout": (httpx.ReadTimeout("slow"), "within 5 seconds"),
     "TLS": (tls_error(), "certificate"),
     "no connection": (httpx.ConnectError("refused"), "couldn't connect"),
+    "a proxy that refuses": (httpx.ProxyError("403 Forbidden"), "network between them"),
     "a broken answer": (httpx.RemoteProtocolError("broken"), "couldn't read"),
 }
 
@@ -76,20 +77,56 @@ def test_each_problem_has_its_sentence(case):
 
 
 def test_the_problems_differ():
-    alike = {"another issuer", "issuer isn't text"}, {"HTML", "a list", "deep"}
+    alike = ({"another issuer", "issuer isn't text"}, {"HTML", "a list", "deep"},
+             {"no connection", "a proxy that refuses"})
     sentences = {problem(answer) for answer, _ in PROBLEMS.values()}
     assert len(sentences) == len(PROBLEMS) - sum(len(cases) - 1 for cases in alike)
 
 
-def test_a_slash_that_only_the_console_has_gets_its_own_sentence():
+@pytest.mark.parametrize("typed, found", [
+    (f"{ISSUER}/", ISSUER), (ISSUER, f"{ISSUER}/"),
+    ("https://ID.example.com/a", "https://id.example.com/a"),
+    ("https://id.example.com/a", "HTTPS://Id.Example.com:443/a"),
+    ("https://id.example.com:443", "https://id.example.com/"),
+    ("http://localhost:80/a", "http://localhost/a")])
+def test_another_way_to_write_the_same_issuer_is_no_problem(typed, found):
+    assert problem(httpx.Response(200, json=document(issuer=found)), typed) is None
+    # The check goes on.
+    assert "no token_endpoint" in problem(httpx.Response(200, json={"issuer": found}), typed)
+
+
+@pytest.mark.parametrize("found", [
+    "https://id.example.com/A", "https://id.example.com:80/a", "https://id.example.com:8443/a",
+    "http://id.example.com/a", "https://id.example.com/a?b", "https://id.example.com", "a"])
+def test_another_path_port_or_scheme_is_another_issuer(found):
+    answer = httpx.Response(200, json=document(issuer=found))
+    assert "gives another address" in problem(answer, "https://id.example.com/a")
+
+
+def test_a_typed_slash_does_not_double_in_the_request():
     asked = []
 
     def handle(request):
         asked.append(request.url.path)
         return httpx.Response(200, json=document())
-    found = asyncio.run(discovery_problem(f"{ISSUER}/", httpx.MockTransport(handle)))
-    assert "Remove the slash" in found
+    assert asyncio.run(discovery_problem(f"{ISSUER}/", httpx.MockTransport(handle))) is None
     assert asked == ["/realms/example/.well-known/openid-configuration"]
+
+
+@pytest.mark.parametrize("name, value", [
+    ("HTTPS_PROXY", "ftp://proxy.example.com"), ("HTTPS_PROXY", "http://proxy.example.com:x"),
+    ("SSL_CERT_FILE", "/nowhere/ca.pem")])
+def test_a_setting_that_the_console_cannot_use_has_its_sentence(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    found = asyncio.run(discovery_problem(ISSUER))        # fails before any request
+    assert "proxy or certificate setting" in found and value not in found
+
+
+def test_a_socks_proxy_without_its_package_has_that_sentence(monkeypatch):
+    def fails(**kw):
+        raise ImportError("no socksio")
+    monkeypatch.setattr(httpx, "AsyncClient", fails)
+    assert "proxy or certificate setting" in asyncio.run(discovery_problem(ISSUER))
 
 
 def test_a_redirect_is_not_followed():
@@ -119,11 +156,14 @@ def test_only_the_first_256_kb_are_read():
     assert body.sent <= 5
 
 
-def test_a_compressed_answer_is_not_unpacked():
-    body = gzip.compress(json.dumps(document()).encode())
-    found = problem(httpx.Response(200, headers={"content-encoding": "gzip"},
-                                   stream=Chunks(body, 1)))
-    assert "isn't a discovery document" in found
+def test_an_answer_that_says_it_is_not_compressed_is_read():
+    answer = httpx.Response(200, json=document(), headers={"content-encoding": "identity"})
+    assert problem(answer) is None
+
+
+def test_the_status_of_a_compressed_answer_comes_first():
+    assert "HTTP 404" in problem(httpx.Response(404, headers={"content-encoding": "gzip"},
+                                                stream=httpx.ByteStream(b"x")))
 
 
 def test_the_time_limit_is_for_the_whole_answer(monkeypatch):
@@ -159,8 +199,13 @@ def test_a_private_address_gives_no_warning(address):
     PUBLIC, "172.32.0.1", "100.128.0.1", "198.18.0.1", "0.0.0.0", "2001:db8::1",
     f"::ffff:{PUBLIC}"])
 def test_any_public_address_gives_a_warning(address):
-    assert "public address" in warning(address)
-    assert "public address" in warning("10.0.0.1", address)
+    assert "isn't private" in warning(address)
+    assert "isn't private" in warning("10.0.0.1", address)
+
+
+def test_the_warning_says_who_can_use_the_managed_setting():
+    found = warning(PUBLIC)
+    assert "gatewayInternalNetworks" in found and "IPv4" in found and "computer" in found
 
 
 def test_a_typed_address_needs_no_lookup():

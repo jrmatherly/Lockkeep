@@ -238,7 +238,8 @@ def test_no_setup_check_shows_an_address_or_an_answer(m):
     good = {"issuer": url, "token_endpoint": m}
     answers = [httpx.ConnectError(m), httpx.ReadTimeout(m), httpx.ReadError(m),
                httpx.Response(200, text=m), httpx.Response(200, json={**good, "issuer": m}),
-               httpx.Response(200, json={**good, "issuer": f"{url}/"}),
+               httpx.Response(200, headers={"content-encoding": m}, text=m),
+               httpx.ProxyError(m),
                httpx.Response(200, json={"issuer": url, m: m}),
                *(httpx.Response(status, text=m, headers={"location": url},
                                 extensions={"reason_phrase": m.encode()})
