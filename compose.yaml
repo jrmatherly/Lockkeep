@@ -38,6 +38,7 @@ services:
       CONTROL_PLANE_DATABASE_URL: "postgresql://postgres:${POSTGRES_PASSWORD:?run ./install.sh, which creates .env}@postgres:5432/claude_gateway"
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?run ./install.sh, which creates .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?run ./install.sh, which creates .env}
+      SETUP_REOPEN: ${SETUP_REOPEN:-}
       GATEWAY_BASE_URL: http://gateway:8080
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8090}
       SECRETS_DIR: /secrets

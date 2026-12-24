@@ -26,6 +26,7 @@ from fastapi.templating import Jinja2Templates
 import psycopg
 
 from app.auth import (
+    SignedInAdmin,
     TokenTooLarge,
     admin_groups,
     clear_session,
@@ -40,12 +41,14 @@ from app.config import settings
 from app.control_plane.internal_api import _db_error, setup_error_page
 from app.control_plane.internal_api import router as internal_router
 from app.control_plane.routes import router as config_router
-from app.control_plane.setup_routes import open_setup, setup_state, setup_unlocked
+from app.control_plane.setup_routes import (
+    open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
-from app.control_plane.store import Store
+from app.control_plane.store import Store, log_error
 from app.gateway_client import GatewayClient, GatewayError
 
 
+log = logging.getLogger("uvicorn.error")
 STORE_RETRY_SECONDS = 15   # background re-open cadence while the store is down
 
 
@@ -54,18 +57,17 @@ async def _open_store(app: FastAPI) -> bool:
         store = await Store.open(settings.control_plane_database_url)
         try:
             active = await store.get_active()
-            setup = await store.get_setup()
+            await open_setup(app, store, active)
         except BaseException:
             await store.close()
             raise
         use_admin_groups_of(active and active["document"], at_start=True)
-        open_setup(app, setup)
         app.state.store = store
         app.state.store_error = None
         return True
     except Exception as e:  # noqa: BLE001 -- any DB/pool failure degrades the same way
         app.state.store_error = f"{type(e).__name__}: {e}"
-        logging.getLogger("uvicorn.error").error(
+        log.error(
             "control plane database unavailable; nobody can use the console: %s",
             app.state.store_error,
         )
@@ -78,7 +80,7 @@ async def _retry_store(app: FastAPI) -> None:
     while app.state.store is None:
         await asyncio.sleep(STORE_RETRY_SECONDS)
         if await _open_store(app):
-            logging.getLogger("uvicorn.error").info("control plane database reachable")
+            log.info("control plane database reachable")
 
 
 @asynccontextmanager
@@ -189,10 +191,47 @@ async def signin_page(request: Request):
     return templates.TemplateResponse(request, "signin.html", {})
 
 
+def _admin_session(request: Request) -> dict | None:
+    """The session of an admin who can use the configuration pages, or None."""
+    return dict(request.session) if app.state.store and require_admin(request) else None
+
+
+async def _settled_version() -> int | None:
+    """The version that a sign-in from now on goes through, when every replica runs it."""
+    try:
+        version = await app.state.store.settled_version() if app.state.store else None
+    except psycopg.Error as e:
+        log_error(e, " before a sign-in")
+        return None
+    return version and version["id"]
+
+
+async def _prove_sign_in(admin: SignedInAdmin, version_id: int | None) -> None:
+    """Remember that the sign-in of this version lets an admin in, unless that is known. Raises a
+    GatewayError when the gateway doesn't take the person as an admin."""
+    store = app.state.store
+    if store is None or version_id is None:
+        return
+    try:
+        active, setup = await store.get_active(), await store.get_setup()
+        if active is None or active["id"] != version_id:
+            return
+        digest = sign_in_digest(active["document"])
+        if digest == setup["proven_sign_in"]:
+            return
+        await GatewayClient(bearer_token=admin.token).list_spend_limits(limit=1)
+        await store.set_proven_sign_in(digest)
+    except psycopg.Error as e:
+        log_error(e, " after a sign-in")
+
+
 @app.post("/signin/start")
 async def signin_start(request: Request):
     client = GatewayClient()
     in_setup = setup_unlocked(request)
+    # An admin who is signed in tests the sign-in, and needs a way back when the test fails.
+    is_test = not in_setup and _admin_session(request) is not None
+    version = await _settled_version()
     try:
         device = await client.start_device_authorization()
     except GatewayError as e:
@@ -201,11 +240,10 @@ async def signin_start(request: Request):
             why = ("the gateway has had too many sign-ins from this console. Wait up to 10 "
                    "minutes, then try again.")
         return templates.TemplateResponse(request, "signin.html", {
-            "error": f"Could not start sign-in: {why}", "in_setup": in_setup})
-    _pending_devices[device.device_code] = {"device": device}
-    return templates.TemplateResponse(
-        request, "device_code.html", {"device": device, "admin": None, "in_setup": in_setup}
-    )
+            "error": f"Could not start sign-in: {why}", "in_setup": in_setup, "is_test": is_test})
+    _pending_devices[device.device_code] = {"device": device, "version": version}
+    return templates.TemplateResponse(request, "device_code.html", {
+        "device": device, "admin": None, "in_setup": in_setup, "is_test": is_test})
 
 
 @app.post("/signin/poll")
@@ -231,7 +269,8 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    _pending_devices.pop(device_code, None)
+    pending = _pending_devices.pop(device_code, None) or {}
+    before = _admin_session(request)
     try:
         admin = store_gateway_token(request, result["access_token"])
     except ValueError:
@@ -243,6 +282,27 @@ async def signin_poll(request: Request):
             "groups. Your identity provider can limit the groups that it sends.")})
     if setup_unlocked(request):                  # it also explains a wrong group
         return JSONResponse({"status": "complete", "redirect": "/setup/proof"})
+    problem, is_refused = None, not admin.is_admin
+    if is_refused:
+        problem = "The sign-in works, but none of the admin groups is in it."
+    else:
+        try:
+            await _prove_sign_in(admin, pending.get("version"))
+        except GatewayError as e:
+            log.warning("a new sign-in isn't proven, because the gateway didn't take it as an "
+                        "admin: %s", e.message)
+            is_refused = e.status_code in (401, 403)
+            problem = ("The sign-in works, but the gateway "
+                       f"{'refused it as an admin' if is_refused else 'gave no answer after it'}: "
+                       f"{e.message}")
+    if before is not None:
+        if is_refused:                           # the old session can still roll back
+            request.session.clear()
+            request.session.update(before)
+            problem += (" You are still signed in as before, so don't sign out. Roll back to a "
+                        "version whose sign-in worked, or correct the groups, then test again.")
+        done = f"error={quote(problem)}" if problem else "success=The sign-in works"
+        return JSONResponse({"status": "complete", "redirect": f"/config?{done}"})
     if not admin.is_admin:
         return JSONResponse({"status": "complete", "redirect": "/not-authorized"})
     return JSONResponse({"status": "complete", "redirect": "/spend/dashboard"})

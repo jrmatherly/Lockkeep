@@ -1,7 +1,7 @@
 {% extends "setup_base.html" %}
 {% block content %}
 <div class="page-header">
-  <h1>Set up this console</h1>
+  <h1>{% if repair %}Repair the sign-in{% else %}Set up this console{% endif %}</h1>
   <p class="page-header__description">Enter the setup code first. It shows that you may change this server.</p>
 </div>
 <div class="container">

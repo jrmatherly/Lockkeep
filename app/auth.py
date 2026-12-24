@@ -68,11 +68,12 @@ class TokenTooLarge(Exception):
     """The session cookie for this token would be longer than a browser takes."""
 
 
-def _stored_groups(document: dict) -> list[str]:
-    """What `gateway.admin.admin_groups` holds, or [] when it is malformed."""
+def _stored_groups(document: dict, section: str = "admin",
+                   key: str = "admin_groups") -> list[str]:
+    """What this list in a section of `gateway` holds, or [] when it is malformed."""
     node: Any = document
-    for key in ("gateway", "admin", "admin_groups"):
-        node = node.get(key) if isinstance(node, dict) else None
+    for name in ("gateway", section, key):
+        node = node.get(name) if isinstance(node, dict) else None
     return [g for g in node if isinstance(g, str) and g] if isinstance(node, list) else []
 
 
@@ -80,6 +81,32 @@ def admin_groups_of(document: dict) -> list[str]:
     """The groups that `gateway.admin.admin_groups` names. A `${NAME}` reference is left out,
     because only the gateway knows its value."""
     return [g for g in _stored_groups(document) if "${" not in g]
+
+
+MOVE_ON = ("To move to another group or provider, list the old and the new group together, "
+           "publish that and sign in through the new settings. Then remove the old one")
+
+
+def lockout_problem(document: dict, groups: list[str]) -> str | None:
+    """Why a person with these groups couldn't use the console any more after this version, or
+    None. The text ends up in a URL, so it names the setting and no group."""
+    mine = {g for g in groups if isinstance(g, str)} if isinstance(groups, list) else set()
+    admins = _stored_groups(document)
+    if any("${" in g for g in admins):
+        return ("admin.admin_groups has a ${NAME} reference, and only the gateway knows its "
+                "value, so write the group names out")
+    if not mine & set(admins):
+        return ("admin.admin_groups has none of your groups, so this version would lock you out "
+                f"of the console. {MOVE_ON}")
+    allowed = _stored_groups(document, "oidc", "allowed_groups")
+    if allowed and not mine & set(allowed):
+        if any("${" in g for g in allowed):
+            return ("oidc.allowed_groups has a ${NAME} reference and none of your groups, so the "
+                    "console can't tell whether you could sign in again. Add one of your groups, "
+                    "or write the group names out")
+        return ("oidc.allowed_groups has none of your groups, so the gateway would refuse your "
+                f"next sign-in. {MOVE_ON}")
+    return None
 
 
 def admin_groups() -> list[str]:

@@ -26,7 +26,8 @@ def client() -> TestClient:
 
 def signed_in() -> TestClient:
     c = TestClient(app)
-    c.cookies.set("session", session_cookie(admin_claims()))
+    # The domain of the client's own address, so that a new session replaces this one.
+    c.cookies.set("session", session_cookie(admin_claims()), domain="testserver.local")
     return c
 
 
@@ -1394,3 +1395,373 @@ def test_an_error_without_text_shows_only_its_name(monkeypatch):
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
     with signed_in() as c:
         assert "reach the gateway (ConnectError). Check" in html.unescape(c.get("/models").text)
+
+
+# ---- a change that would lock the admin out ----
+
+def _states() -> list[tuple]:
+    return [(v["id"], v["state"]) for v in _store_run(lambda s: s.list_versions())]
+
+
+def _run_version(c: TestClient, version: int, *pods: str) -> None:
+    """The first replica tries the version, and then each one says that it runs it."""
+    tried = c.get("/internal/config/candidate", params={"pod": pods[0]}, headers=AUTH).json()
+    assert tried["id"] == version
+    c.post(f"/internal/config/{version}/report", json={"pod": pods[0], "ok": True}, headers=AUTH)
+    for pod in pods:
+        _polls(c, pod, tried["sha256"])
+
+
+def _polls(c: TestClient, pod: str, sha: str) -> None:
+    c.get("/internal/config/active", params={"pod": pod, "current_sha": sha}, headers=AUTH)
+
+
+def _publish(c: TestClient, old: str = "", new: str = "", pods=("p",)) -> int:
+    """Import the small config with one change, publish it, and have the replicas run it."""
+    c.post("/config/import", data={"yaml": MINIMAL.read_text().replace(old, new), "note": ""})
+    version = _states()[0][0]
+    r = c.post(f"/config/versions/{version}/publish", follow_redirects=False)
+    assert "success=" in r.headers["location"], unquote(r.headers["location"])
+    _run_version(c, version, *pods)
+    return version
+
+
+ALLOW = "client_secret: ${OIDC_CLIENT_SECRET}"
+LOCKOUTS = [
+    ("[authors]", "[typed-group]", "admin.admin_groups has none of your groups"),
+    ("[authors]", "[authors, '${ADMINS}']", "write the group names out"),
+    (ALLOW, f"{ALLOW}\n  allowed_groups: [typed-group]",
+     "oidc.allowed_groups has none of your groups")]
+
+
+@requires_db
+@pytest.mark.parametrize("old, new, reason", LOCKOUTS)
+def test_a_publish_that_locks_its_admin_out_changes_nothing(truncate_db, old, new, reason):
+    with signed_in() as c:
+        c.post("/config/import", data={"yaml": MINIMAL.read_text().replace(old, new), "note": ""})
+        r = c.post("/config/versions/1/publish", follow_redirects=False)
+        location = unquote(r.headers["location"])
+        assert location.startswith("/config?error=") and reason in location
+        assert "typed-group" not in location and "ADMINS" not in location
+        assert "alert--error" in c.get(r.headers["location"]).text
+    assert _states() == [(1, "draft")]
+    assert [e["action"] for e in _store_run(lambda s: s.list_audit())] == ["import"]
+
+
+@requires_db
+@pytest.mark.parametrize("old, new, reason", LOCKOUTS)
+def test_a_rollback_that_locks_its_admin_out_leaves_no_draft(truncate_db, old, new, reason):
+    import yaml as _yaml
+    text = MINIMAL.read_text().replace(old, new)
+    _store_run(lambda s: s.create_version(
+        {"gateway": _yaml.safe_load(text)}, text, "sha", "oidc:tester", ""))
+    with signed_in() as c:
+        r = c.post("/config/versions/1/rollback", follow_redirects=False)
+        location = unquote(r.headers["location"])
+        assert "Rollback to v1 refused" in location and reason in location
+        assert "typed-group" not in location
+    assert _states() == [(1, "draft")] and _store_run(lambda s: s.list_audit()) == []
+
+
+@requires_db
+def test_a_publish_that_keeps_one_way_in_for_its_admin_passes(truncate_db):
+    with signed_in() as c:
+        _publish(c, "[authors]", "[new-provider-admins, authors]")
+        _publish(c, ALLOW, f"{ALLOW}\n  allowed_groups: [{ADMIN_GROUP}]")
+    assert _states() == [(2, "active"), (1, "superseded")]
+
+
+# ---- a sign-in that nobody has tried yet ----
+
+UNTESTED = "Nobody has signed in"
+NEW_CLIENT = ("client_id: claude-gateway", "client_id: another-client")
+
+
+@pytest.fixture
+def signs_in(truncate_db, monkeypatch):
+    """A gateway that signs `claims` in, and answers its admin API with the status `answer`."""
+    from app.gateway_client import DeviceAuthorization
+    fake = types.SimpleNamespace(claims={**admin_claims(), "sub": "again"}, answer=200, asked=0)
+
+    async def start(self):
+        url = "https://gateway.example.com/device"
+        return DeviceAuthorization("device", "ABCD", url, url, 600, 5)
+
+    async def token(self, device_code):
+        return {"access_token": gateway_token(fake.claims)}
+
+    async def limits(self, limit):
+        fake.asked += 1
+        if fake.answer != 200:
+            raise GatewayError(fake.answer, "x", "not <allowed>", None)
+        return {"data": []}
+
+    async def nothing_else(self, request):
+        raise httpx.ConnectError("no network in a test")
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", nothing_else)
+    monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
+    monkeypatch.setattr(GatewayClient, "poll_token", token)
+    monkeypatch.setattr(GatewayClient, "list_spend_limits", limits)
+    return fake
+
+
+def _start(c: TestClient) -> str:
+    r = c.post("/signin/start")
+    assert r.status_code == 200 and "ABCD" in r.text
+    return r.text
+
+
+def _finish(c: TestClient) -> str:
+    r = c.post("/signin/poll", json={"device_code": "device"}).json()
+    assert r["status"] == "complete"
+    return unquote(r["redirect"])
+
+
+def _proven() -> str | None:
+    return _store_run(lambda s: s.get_setup())["proven_sign_in"]
+
+
+def _who(c: TestClient) -> str:
+    import base64
+    import json
+
+    from app.auth import decode_jwt_payload_unverified
+    session = json.loads(base64.b64decode(c.cookies["session"].split(".")[0]))
+    return decode_jwt_payload_unverified(session["gateway_token"])["sub"]
+
+
+def _digest(version: int) -> str:
+    from app.control_plane.setup_routes import sign_in_digest
+    return sign_in_digest(_store_run(lambda s: s.get_version(version))["document"])
+
+
+def _prove(c: TestClient) -> None:
+    _start(c)
+    _finish(c)
+    assert _proven() == _digest(_states()[0][0])
+
+
+@requires_db
+def test_a_new_sign_in_needs_a_test_until_somebody_has_signed_in(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        assert UNTESTED not in c.get("/config").text
+        _publish(c, "[authors]", "[authors, second]")             # another section
+        assert UNTESTED not in c.get("/config").text
+        _publish(c, *NEW_CLIENT)
+        for path in (*CONFIG_PAGES, "/config/versions/1"):
+            page = c.get(path).text
+            assert UNTESTED in page and "version 3" in page, path
+            assert 'action="/signin/start"' in page, path
+            # Version 1 has the same sign-in, but version 2 is newer.
+            assert 'action="/config/versions/2/rollback"' in page, path
+            assert "Roll back to version 2" in page and "whole" in page, path
+        assert UNTESTED not in c.get("/spend/limits").text        # only the pages under /config
+        asked = signs_in.asked
+        _start(c)
+        assert _finish(c).startswith("/config?success=")
+        assert signs_in.asked == asked + 1 and _who(c) == "again"
+        assert _proven() == _digest(3) and UNTESTED not in c.get("/config").text
+        _start(c)                                                 # nothing is left to store
+        _finish(c)
+        assert signs_in.asked == asked + 1
+
+
+@requires_db
+def test_a_roll_back_ends_the_warning_too(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        _publish(c, *NEW_CLIENT)
+        _publish(c, "client_id: claude-gateway", "client_id: a-third")
+        page = c.get("/config").text
+        assert "Roll back to version 1" in page and 'versions/1/rollback" data-confirm' in page
+        c.post("/config/versions/1/rollback")
+        _run_version(c, 4, "p")
+        assert UNTESTED not in c.get("/config").text
+
+
+@requires_db
+def test_an_install_that_has_proven_nothing_gets_no_warning(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        _publish(c, *NEW_CLIENT)
+        assert UNTESTED not in c.get("/config").text
+        _prove(c)                                                 # from now on, it has
+        _publish(c)
+        page = c.get("/config").text
+        assert UNTESTED in page and "Roll back to version 2" in page
+
+
+@requires_db
+def test_without_a_version_to_go_back_to_the_warning_offers_only_the_test(signs_in):
+    _store_run(lambda s: s.set_proven_sign_in("of a database before this one"))
+    with signed_in() as c:
+        _publish(c)
+        page = c.get("/config").text
+        assert UNTESTED in page and "Test sign-in" in page and "Roll back to version" not in page
+
+
+@requires_db
+@pytest.mark.parametrize("change", ["publish", "publish and roll back", "a replica is behind",
+                                    "no replica", "a replica tries another version"])
+def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(signs_in, change):
+    import psycopg
+    from tests.conftest import TEST_DB
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        _publish(c, pods=("p", "q"))
+        if change == "a replica is behind":
+            _polls(c, "q", "older")
+        elif change == "no replica":
+            with psycopg.connect(TEST_DB, autocommit=True) as conn:
+                conn.execute("UPDATE control_plane.pod_status "
+                             "SET seen_at = now() - interval '11 minutes'")
+        elif change == "a replica tries another version":
+            c.post("/config/import", data={"yaml": MINIMAL.read_text(), "note": ""})
+            c.post("/config/versions/2/publish")
+            c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        _start(c)
+        if change.startswith("publish"):
+            _publish(c, *NEW_CLIENT, pods=("p", "q"))
+        if change == "publish and roll back":
+            c.post("/config/versions/1/rollback")
+            _run_version(c, 3, "p", "q")
+        assert _finish(c).startswith("/config")
+        assert _proven() == "old" and signs_in.asked == 0 and _who(c) == "again"
+        page = c.get("/config").text
+        assert UNTESTED in page
+        assert ("Not every replica runs version 1 yet" in page) == (not change.startswith("pub"))
+
+
+@requires_db
+def test_a_replica_that_stopped_polling_does_not_hold_the_proof_up(signs_in):
+    import psycopg
+    from tests.conftest import TEST_DB
+    with signed_in() as c:
+        _publish(c, pods=("p", "gone"))
+        _polls(c, "gone", "older")
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - "
+                         "interval '11 minutes' WHERE pod = 'gone'")
+        _prove(c)
+
+
+@requires_db
+@pytest.mark.parametrize("why, said", [
+    ("no admin group", "none of the admin groups"), (401, "not <allowed>"),
+    (403, "not <allowed>")])
+def test_a_failed_test_keeps_the_session_that_can_roll_back(signs_in, why, said):
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        _publish(c, *NEW_CLIENT)
+        before = c.cookies["session"]
+        signs_in.claims = {**admin_claims(), "sub": "refused"}
+        if why == "no admin group":
+            signs_in.claims["groups"] = ["others"]
+        else:
+            signs_in.answer = why
+        assert "You stay signed in" in _start(c)
+        there = _finish(c)
+        assert there.startswith("/config?error=") and said in there and "oll back" in there
+        assert "still signed in" in there and "others" not in there
+        assert _who(c) == "again" and _proven() == _digest(1)
+        assert before.split(".")[0] == c.cookies["session"].split(".")[0]
+        page = c.get(there).text
+        assert UNTESTED in page and "Roll back to version 1" in page and "<allowed>" not in page
+
+
+@requires_db
+@pytest.mark.parametrize("why", ["no admin group", 401, 403])
+def test_without_a_session_to_keep_a_sign_in_goes_on_as_always(signs_in, why):
+    with signed_in() as c:
+        _publish(c)
+        c.cookies.clear()
+        if why == "no admin group":
+            signs_in.claims["groups"] = ["others"]
+        else:
+            signs_in.answer = why
+        assert "You stay signed in" not in _start(c)
+        assert _finish(c) == ("/not-authorized" if why == "no admin group" else
+                              "/spend/dashboard")
+        assert _who(c) == "again" and _proven() is None
+
+
+@requires_db
+@pytest.mark.parametrize("broken", ["settled_version", "get_setup", "get_active",
+                                    "set_proven_sign_in", "the gateway"])
+def test_no_error_of_the_proof_stops_a_sign_in(signs_in, monkeypatch, caplog, broken):
+    import psycopg
+
+    async def down(*args):
+        raise psycopg.OperationalError("connection lost")
+    with signed_in() as c:
+        _publish(c)
+        c.cookies.clear()
+        with monkeypatch.context() as m:
+            if broken == "the gateway":
+                signs_in.answer = 503
+            else:
+                m.setattr(c.app.state.store, broken, down)
+            _start(c)
+            assert _finish(c) == "/spend/dashboard"
+        assert _who(c) == "again" and _proven() is None
+        assert ("connection lost" in caplog.text) == (broken != "the gateway")
+        if broken == "the gateway":
+            assert "not <allowed>" in caplog.text
+            _start(c)                                             # with a session, it says so
+            there = _finish(c)
+            assert there.startswith("/config?error=") and "gave no answer" in there
+
+
+@requires_db
+def test_a_database_error_of_the_warning_leaves_the_pages_as_they_are(signs_in, monkeypatch):
+    import psycopg
+
+    async def down():
+        raise psycopg.OperationalError("connection lost")
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        _publish(c, *NEW_CLIENT)
+        monkeypatch.setattr(c.app.state.store, "get_setup", down)
+        for path in (*CONFIG_PAGES, "/config/versions/1"):
+            r = c.get(path, follow_redirects=False)
+            assert r.status_code == 200 and UNTESTED not in r.text, path
+        monkeypatch.setattr(c.app.state.store, "get_active", down)
+        assert "Control plane database error" in c.get("/config/models").text
+
+
+@requires_db
+def test_only_an_admin_who_opens_a_page_makes_the_console_look(signs_in, monkeypatch):
+    looks = []
+
+    async def look():
+        looks.append(1)
+        return {"proven_sign_in": None}
+    with signed_in() as c:
+        monkeypatch.setattr(c.app.state.store, "get_setup", look)
+        c.post("/config/versions/1/publish", follow_redirects=False)
+        c.cookies.clear()
+        c.get("/config", follow_redirects=False)
+        assert looks == []
+
+
+@requires_db
+def test_a_malformed_active_version_still_has_its_pages(signs_in):
+    _store_run(lambda s: s.set_proven_sign_in("old"))
+    vid = seed_bad_row()
+
+    async def activate(s):
+        await s.submit_candidate(vid)
+        await s.claim_candidate("p")
+        await s.report_candidate(vid, "p", True, None)
+    _store_run(activate)
+    with signed_in() as c:
+        assert UNTESTED in c.get("/config").text
+        _polls(c, "p", "sha-bad")
+        _start(c)
+        _finish(c)
+        assert UNTESTED not in c.get("/config").text

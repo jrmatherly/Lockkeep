@@ -203,7 +203,8 @@ Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message
 **Set a spend limit.** [Sign in and manage spend](console.md) describes the pages.
 
 **Change a setting later.** [Which configuration page to use](configuration-pages.md) helps you choose the page,
-and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway.
+and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway. If a change ever locks
+out every admin, see [Get back in](#get-back-in).
 
 ## Use an https address
 
@@ -268,6 +269,39 @@ Whoever controls the console can change what runs on people's computers, so let 
 6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
    address is a part of each sign-in.
 
+## Get back in
+
+A mistake in the sign-in or in the admin group can lock out every admin. You can then open the setup again and
+repair it. You need nothing but access to the computer that runs Lockkeep.
+
+1. In the folder `Lockkeep`, add a line with today's date to `.env`, and start Lockkeep again:
+
+   ```bash
+   echo "SETUP_REOPEN=$(date +%F)" >> .env
+   ./install.sh
+   ```
+
+   If you repair it twice on one day, write another value, such as `2027-01-31-b`.
+2. Open `http://localhost:8090/setup`, or `/setup` at your own address for the console. Enter the setup code, which
+   the command prints.
+3. The page shows the sign-in and the admin group that the gateway uses now. Select **Change** next to what is
+   wrong, correct it, and select **Start the gateway with these answers**. If the mistake was at your provider and
+   you corrected it there, leave this step out.
+4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
+   accepts you as an admin, the pages close again.
+
+**Everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
+are signed in keep working, except that the gateway restarts once when you change something.
+
+- An address on the same server keeps the client secret, unless you paste a new one. A provider on another server
+  needs its own. The page then also names the settings of the old provider that the new version leaves out.
+- The pages don't ask for `allowed_email_domains`. The list stays as it is, also with another provider.
+- The used value can stay in `.env`. Only a new value opens the setup again. Until somebody has finished the repair,
+  each start opens it.
+
+Without `install.sh`, set `SETUP_REOPEN` on the console and restart it. The code is the value of `SETUP_TOKEN`, or
+the console writes a new one to its log.
+
 ## Back it up
 
 Three things belong to a backup: the database, the folder with the keys, and `.env`. **Protect the backup like
@@ -314,15 +348,6 @@ After a restart of the computer, it starts by itself together with Docker.
 
 ## What doesn't work yet
 
-- **The setup can't be opened again.** After it ends, a change to the sign-in or to the admin group is a normal
-  change of the configuration. If a mistake there locks out every admin, no page lets you back in.
-  If you have a [backup](#back-it-up) from before the mistake, bring it back into a new, empty install. You lose only
-  what changed after the backup. Without a backup, the way back is a new, empty database and the setup again, as
-  [Recovery](../gateway/README.md#recovery) describes. Then you lose the spend limits, the recorded spend and the
-  old versions, and you need your keys again. You keep your other settings only if you have an export of them. In
-  both cases, `docker compose down -v` and then `./install.sh` make the empty install. **The first command deletes
-  all data and keys here,** so check your backup before you run it. Before you publish such a change, read
-  [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
 - **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
   `LOCKKEEP_ANTHROPIC_KEY=...`, and create the file `compose.override.yaml`. Don't use the name `ANTHROPIC_API_KEY`:
   if your shell has a variable with that name, Compose prefers it to the one in `.env`.
@@ -336,4 +361,3 @@ After a restart of the computer, it starts by itself together with Docker.
 
   Run `./install.sh`. Then write `${LOCKKEEP_ANTHROPIC_KEY}` in place of the old `${file:...}` in the config, and
   publish it, as in [After the setup](#after-the-setup).
-- **It is for new installs only.** Don't use this version with a console that already has admins.

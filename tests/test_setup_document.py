@@ -6,8 +6,8 @@ import yaml
 
 from app.control_plane.model import ConfigError, render_checked
 from app.control_plane.setup_document import (
-    PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, build_document, check_step,
-    first_unfinished, missing_secrets, secret_ref)
+    PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, answers_of, build_document, check_step,
+    first_unfinished, missing_secrets, secret_ref, unasked)
 from app.control_plane.starter import starter_sections
 
 GROUP_SCOPES = ["openid", "profile", "email", "offline_access", "groups"]
@@ -532,3 +532,173 @@ def test_a_wrong_stored_organization_is_refused():
     answers["organization"]["dns_prefix"] = "example"
     with pytest.raises(StepError, match="^dns_prefix"):
         build_document(answers)
+
+
+# ---- a repair of the active version ----
+
+ISSUERS = {
+    "entra": "https://login.microsoftonline.com/00000000-0000-4000-8000-000000000006/v2.0",
+    "okta_custom": "https://id.example.com/oauth2/default", "google": GOOGLE_ISSUER,
+    "keycloak": "https://id.example.com/realms/main"}
+EXTRA = {"groups_jsonpath": "$.x", "allowed_email_domains": ["example.com"],
+         "email_claim": "mail"}
+
+
+def active(preset: str = "entra", people: dict | None = None, **oidc) -> dict:
+    """A version of the first setup, with more settings in `oidc`."""
+    form = {**SIGN_INS[preset][0]}
+    form["issuer"] = ISSUERS.get(form["preset"], form["issuer"])
+    document = build_document(answered(preset, sign_in=form, **({"people": people}
+                                                                if people else {})))
+    document["gateway"]["oidc"].update(oidc)
+    document["gateway"]["admin"]["blocked_message"] = "ask us"
+    return json.loads(json.dumps(document))
+
+
+def change(document: dict, step: str = "sign_in", secrets: dict | None = None, **form) -> dict:
+    """The answers of the version, with one step sent again."""
+    old = answers_of(document)
+    fields = {k: "\n".join(v) if isinstance(v, list) else "on" if v is True else v
+              for k, v in old[step].items()}
+    if step == "people":
+        fields = {"allowed_groups": "", **fields}
+    elif fields["preset"] == "other":
+        fields = {**OTHER, **fields}
+    new = check_step(step, {**fields, **form}, old)
+    return {**new, "secrets": secrets} if secrets else new
+
+
+@pytest.mark.parametrize("preset", SIGN_INS)
+@pytest.mark.parametrize("oidc", [{}, EXTRA], ids=["as it was", "with more settings"])
+def test_a_version_gives_the_answers_that_give_it_again(preset, oidc):
+    document = active(preset, GOOGLE_PEOPLE if preset == "google" else None, **oidc)
+    answers = answers_of(document)
+    chosen = SIGN_INS[preset][0]["preset"]
+    # Nothing in the document says that it is Pocket ID.
+    assert answers["sign_in"]["preset"] == ("other" if chosen == "pocket_id" else chosen)
+    assert set(answers) == {"sign_in", "people"}
+    assert build_document(answers, document) == document
+    assert first_unfinished(answers, True, document) is None
+    assert missing_secrets(answers, document) == []
+    kept, dropped = unasked(answers, document)
+    assert (kept, dropped) == (sorted(oidc), [])
+    # The same after the person saved the form without a change.
+    assert build_document(change(document), document) == document
+
+
+@pytest.mark.parametrize("oidc", [
+    {"scopes": ["openid"]}, {"groups_claim": "roles"}, {"userinfo_fallback": True}])
+def test_a_setting_that_the_form_of_a_service_does_not_show_makes_it_another_provider(oidc):
+    document = active("entra", **oidc)
+    sign_in = answers_of(document)["sign_in"]
+    assert sign_in["preset"] == "other" and oidc.items() <= sign_in.items()
+    assert build_document(answers_of(document), document) == document
+
+
+@pytest.mark.parametrize("oidc", [
+    {"userinfo_fallback": False}, {"groups_claim": ""}, {"scope_on_refresh": True},
+    {"google_groups": {"service_account_json_path": "${X}", "admin_email": "a@example.com",
+                       "more": 1}}])
+def test_a_setting_that_no_form_can_say_stays_while_nothing_changes(oidc):
+    document = active("okta_org", **oidc)
+    assert build_document(answers_of(document), document) == document
+
+
+def test_a_repair_changes_only_the_sign_in_and_the_admin_groups():
+    document = active(**EXTRA, client_secret="${MY_OWN_NAME}")
+    answers = change(document, client_id="right-client")
+    answers["people"] = {"admin_groups": ["right"], "allowed_groups": ["staff"]}
+    before = copy.deepcopy(document)
+    new = build_document(answers, document)
+    assert document == before
+    assert new["gateway"]["oidc"] == {
+        **before["gateway"]["oidc"], "client_id": "right-client",
+        "allowed_groups": ["staff", "right"]}
+    assert new["gateway"]["admin"] == {"admin_groups": ["right"], "blocked_message": "ask us"}
+    assert list(new) == list(before) and list(new["gateway"]) == list(before["gateway"])
+    for section in set(before) - {"gateway"}:
+        assert json.dumps(new[section]) == json.dumps(before[section])
+    for section in set(before["gateway"]) - {"oidc", "admin"}:
+        assert json.dumps(new["gateway"][section]) == json.dumps(before["gateway"][section])
+
+
+def test_an_admin_group_that_may_not_sign_in_is_added():
+    """The page promises it, and a version from an import can lack it."""
+    document = active(allowed_groups=["staff"])
+    assert answers_of(document)["people"] == {"admin_groups": ["admins"],
+                                              "allowed_groups": ["staff"]}
+    new = build_document(answers_of(document), document)
+    assert new["gateway"]["oidc"]["allowed_groups"] == ["staff", "admins"]
+
+
+def test_another_choice_on_the_same_server_replaces_the_settings_of_the_old_one():
+    document = active("okta_org", **EXTRA)
+    answers = change(document, preset="okta_custom", issuer=ISSUERS["okta_custom"])
+    assert build_document(answers, document)["gateway"]["oidc"] == {
+        "issuer": ISSUERS["okta_custom"], "client_id": "example-client",
+        "client_secret": "${OIDC_CLIENT_SECRET}", "scope_on_refresh": True, **EXTRA}
+
+
+def test_another_server_starts_clean_apart_from_who_may_sign_in():
+    document = active(**EXTRA, client_secret="${MY_OWN_NAME}")
+    answers = change(document, preset="pocket_id", issuer="https://new.example.com")
+    assert unasked(answers, document) == (["allowed_email_domains"],
+                                          ["email_claim", "groups_jsonpath"])
+    assert missing_secrets(answers, document) == ["oidc_client_secret"]
+    assert first_unfinished(answers, True, document) == "sign_in"
+    assert first_unfinished(answers, False, document) is None      # then a variable does it
+    assert build_document(answers, document)["gateway"]["oidc"] == {
+        "issuer": "https://new.example.com", "client_id": "example-client",
+        "client_secret": "${OIDC_CLIENT_SECRET}", "scopes": GROUP_SCOPES,
+        "allowed_email_domains": ["example.com"]}
+    saved = {**answers, "secrets": {"oidc_client_secret": "oidc_client_secret.0123abcd"}}
+    assert first_unfinished(saved, True, document) is None
+    assert build_document(saved, document)["gateway"]["oidc"]["client_secret"] == (
+        "${file:/secrets/oidc_client_secret.0123abcd}")
+
+
+def test_a_new_key_for_the_same_server_replaces_only_the_old_one():
+    document = active("google", GOOGLE_PEOPLE, client_secret="${MY_OWN_NAME}")
+    old = document["gateway"]["oidc"]
+    file = "google_service_account.0123abcd"
+    new = build_document(change(document, secrets={"google_service_account": file}), document)
+    assert new["gateway"]["oidc"] == {**old, "google_groups": {
+        **old["google_groups"], "service_account_json_path": f"/secrets/{file}"}}
+    file = "oidc_client_secret.0123abcd"
+    new = build_document(change(document, secrets={"oidc_client_secret": file}), document)
+    assert new["gateway"]["oidc"] == {**old, "client_secret": f"${{file:/secrets/{file}}}"}
+
+
+def test_a_sign_in_without_a_client_secret_stays_without_one():
+    document = active(token_endpoint_auth_method="private_key_jwt", client_assertion={
+        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
+    del document["gateway"]["oidc"]["client_secret"]
+    new = build_document(change(document, client_id="right"), document)
+    assert new["gateway"]["oidc"] == {**document["gateway"]["oidc"], "client_id": "right"}
+    render_checked(new)
+
+
+@pytest.mark.parametrize("gateway", [
+    {"admin": "x"}, {"admin": {"admin_groups": "x"}}, {"admin": {"admin_groups": [7, "${X}"]}},
+    {"admin": None, "oidc": None}, {"oidc": ["x"]},
+    {"oidc": {"issuer": 7, "client_id": {}, "allowed_groups": "x", "google_groups": 1}}])
+def test_a_damaged_version_can_be_repaired(gateway):
+    document = active()
+    broken = {**document, "gateway": {**document["gateway"], **gateway}}
+    answers = answers_of(broken)
+    # Either a page asks again, or the version changes.
+    assert first_unfinished(answers, True, broken) or build_document(answers, broken) != broken
+    unasked(answers, broken)
+    answers = check_step("sign_in", {**SIGN_INS["entra"][0], "issuer": ISSUERS["entra"]}, answers)
+    answers = check_step("people", PEOPLE, answers)
+    new = build_document({**answers, "secrets": {
+        "oidc_client_secret": "oidc_client_secret.0123abcd"}}, broken)
+    render_checked(new)
+    assert new["gateway"]["admin"]["admin_groups"] == ["admins"]
+
+
+def test_a_reference_to_a_group_must_be_written_out():
+    document = active()
+    document["gateway"]["admin"]["admin_groups"] = ["admins", "${ADMINS}"]
+    with pytest.raises(StepError, match="admin_groups must not hold"):
+        build_document(answers_of(document), document)

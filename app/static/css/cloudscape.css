@@ -815,6 +815,9 @@ details.raw-json pre {
   flex-wrap: wrap;
   gap: var(--space-xs);
 }
+.alert .setup-actions {
+  margin-top: var(--space-s);
+}
 .setup-summary {
   display: grid;
   grid-template-columns: minmax(120px, 1fr) 2fr;

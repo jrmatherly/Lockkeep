@@ -74,6 +74,38 @@ def test_the_groups_of_a_document(doc, groups):
     assert real_admin_groups_of(doc) == groups
 
 
+WRITE_OUT = "write the group names out"
+
+
+@pytest.mark.parametrize("admins, allowed, groups, reason", [
+    (["admins"], None, ["admins", "x"], None),
+    (["admins"], ["admins"], ["admins"], None),
+    (["admins"], ["staff"], ["admins", "staff"], None),       # the sign-in works through `staff`
+    (["admins"], ["staff"], ["admins"], "oidc.allowed_groups has none of your groups"),
+    (["other"], None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["Admins"], None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["other"], ["other"], ["admins"], "admin.admin_groups has none of your groups"),
+    ([], None, ["admins"], "admin.admin_groups has none of your groups"),
+    ("admins", None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["admins"], None, "admins", "admin.admin_groups has none of your groups"),
+    (["admins"], None, [["admins"], 7], "admin.admin_groups has none of your groups"),
+    (["${ADMINS}"], None, ["admins"], WRITE_OUT),
+    (["admins", "x-${ADMINS}"], None, ["admins"], WRITE_OUT),
+    (["${ADMINS}"], None, ["${ADMINS}"], WRITE_OUT),
+    (["admins"], ["${STAFF}"], ["admins"], WRITE_OUT),
+    (["admins"], ["${STAFF}", "admins"], ["admins"], None),
+])
+def test_what_would_lock_the_admin_out(admins, allowed, groups, reason):
+    doc = document(admins)
+    doc["gateway"]["oidc"] = {} if allowed is None else {"allowed_groups": allowed}
+    said = auth.lockout_problem(doc, groups)
+    assert (reason in said) if reason else said is None
+    if reason and reason != WRITE_OUT:
+        assert "list the old and the new group together" in said
+        assert "sign in through the new settings" in said and "remove the old one" in said
+        assert "Admins" not in said and "staff" not in said
+
+
 def test_without_a_database_the_gateway_decides(monkeypatch):
     asked = []
 
@@ -141,7 +173,9 @@ def test_a_rollback_brings_back_the_admin_groups_of_the_old_version(truncate_db)
             c.post(f"/config/versions/{version_id}/publish")
             activate(version_id)
         assert is_admin(c, "new-group") and not is_admin(c, "old-group")
-        member_of(c, "new-group")
+        r = member_of(c, "new-group").post("/config/versions/1/rollback", follow_redirects=False)
+        assert "error=" in r.headers["location"]       # it would lock this person out
+        member_of(c, "old-group", "new-group")
         c.post("/config/versions/1/rollback")
         activate(3)
         assert is_admin(c, "old-group") and not is_admin(c, "new-group")

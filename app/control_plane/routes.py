@@ -18,11 +18,11 @@ from urllib.parse import quote
 
 import psycopg
 import yaml
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from psycopg_pool import PoolTimeout
 
-from app.auth import require_admin
+from app.auth import lockout_problem, require_admin
 from app.config import settings
 from app.control_plane import strict_json
 from app.control_plane.fleet import (
@@ -74,13 +74,35 @@ from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments
 from app.control_plane.policy.sections import (
     SECTIONS, apply_section, check_complete, section_form)
+from app.control_plane.setup_routes import sign_in_digest
 from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yaml, validate_site
 from app.control_plane.starter import starter_sections
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
 from app.gateway_client import GatewayClient, GatewayError
 
-router = APIRouter(include_in_schema=False)
+
+async def _find_untested_sign_in(request: Request) -> None:
+    """Whether nobody has signed in with the active version's `oidc` yet. base.html then warns on
+    each page, because the next person may be locked out."""
+    store = getattr(request.app.state, "store", None)
+    if request.method != "GET" or store is None or not require_admin(request):
+        return
+    try:
+        proven = (await store.get_setup())["proven_sign_in"]
+        active = await store.get_active() if proven else None
+        if active is None or sign_in_digest(active["document"]) == proven:
+            return
+        good = (v["id"] for v in await store.superseded_sign_ins()
+                if sign_in_digest({"gateway": {"oidc": v["oidc"]}}) == proven)
+        request.state.untested_sign_in = {
+            "version": active["id"], "back_to": next(good, None),
+            "is_settled": bool(await store.settled_version())}
+    except psycopg.Error as e:                   # the page has its own queries, and its own banner
+        log_error(e, " while looking for an untested sign-in")
+
+
+router = APIRouter(include_in_schema=False, dependencies=[Depends(_find_untested_sign_in)])
 NOT_CONFIGURED = "Control plane is not configured on this deployment"
 # /config lists this many newest versions (+ active/candidate) and audit events;
 # ?versions=all / ?changes=all list every one.
@@ -410,6 +432,13 @@ async def config_version(request: Request, version_id: int):
                  and active["document"].get("site") != v["document"].get("site"))
 
 
+def _check_candidate(version: dict, admin) -> None:
+    """Refuse a version that must not reach the gateway from this person."""
+    check_rendered(version["rendered"])          # save AND publish
+    if problem := lockout_problem(version["document"], admin.groups):
+        raise ConfigError(problem)
+
+
 @router.post("/config/versions/{version_id}/publish")
 async def config_publish(request: Request, version_id: int):
     admin = require_admin(request)
@@ -422,7 +451,7 @@ async def config_publish(request: Request, version_id: int):
     if version is None:
         return _redirect(error=f"Version {version_id} does not exist")
     try:
-        check_rendered(version["rendered"])       # save AND publish
+        _check_candidate(version, admin)
         await store.submit_candidate(version_id)
     except (ConfigError, StoreError) as e:
         return _redirect(error=str(e))
@@ -462,7 +491,7 @@ async def config_rollback(request: Request, version_id: int):
     if source is None:
         return _redirect(error=f"Version {version_id} does not exist")
     try:
-        check_rendered(source["rendered"])    # refuse BEFORE a draft exists; nothing to audit
+        _check_candidate(source, admin)       # refuse BEFORE a draft exists; nothing to audit
     except ConfigError as e:
         return _redirect(error=f"Rollback to v{source['id']} refused: {e}")
     # Copy the stored text, don't re-render: the render rules or the key order may have changed

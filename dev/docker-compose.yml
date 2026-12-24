@@ -32,6 +32,7 @@ services:
       CONTROL_PLANE_TOKEN: dev-supervisor-token-dev-supervisor-token
       CONTROL_PLANE_EXPORT_TOKEN: dev-export-token-dev-export-token-00000
       SETUP_TOKEN: dev-setup-code-0000
+      SETUP_REOPEN: ${SETUP_REOPEN:-}
       SECRETS_DIR: /secrets
     ports:
       - "127.0.0.1:8090:8080"

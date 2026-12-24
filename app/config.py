@@ -90,6 +90,10 @@ class Settings(BaseSettings):
     # The code that opens the first setup. Empty = the console makes a random one and logs it.
     setup_token: str = ""
 
+    # A new value opens a finished setup again at the next start, to repair the sign-in and the
+    # admin groups. The end of the setup stores the value, and a used one opens nothing.
+    setup_reopen: str = ""
+
     @model_validator(mode="after")
     def _control_plane_pair(self):
         if bool(self.control_plane_database_url) != bool(self.control_plane_token):

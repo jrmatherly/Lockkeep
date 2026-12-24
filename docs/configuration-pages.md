@@ -59,7 +59,8 @@ A version's page says when its site details differ from the active version's.
 This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
 settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
 For the `oidc` settings of each identity provider, see
-[Set up your identity provider](console.md#set-up-your-identity-provider).
+[Set up your identity provider](console.md#set-up-your-identity-provider). After a change there, every configuration page
+asks for a [test of the sign-in](publish-runbook.md#change-the-sign-in).
 
 An import replaces the whole `gateway` section. The new draft keeps every other section of
 the active version, or of the newest version when none is active. The message after the import names that

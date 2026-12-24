@@ -11,15 +11,16 @@ as soon as its version is active.
 
 Write each group exactly as your identity provider puts it in the token, in the same case. That is a name for
 most providers, and an object ID for Microsoft Entra ID. Write the group itself, because the console ignores
-an entry with a `${NAME}` reference. The version then gets a warning, and if there is no other group, nobody can
-use the console.
+an entry with a `${NAME}` reference. So you can't publish a version with such an entry. If one is active without
+another group, nobody can use the console.
 
 **The console's check is the only one on the configuration pages**, because they work on the console's own
 database. Anybody in one of these groups can change what every device gets.
 
 A console with a new database leads every page to its setup, which starts with a setup code. Its log or
 `SETUP_TOKEN` has the code. The setup ends when the gateway accepts the person who signs in as an admin, and
-its pages are gone after that. If no version is active later, the console has no list and sends everybody to
+its pages are gone after that. If nobody can sign in as an admin any more, [open the setup
+again](setup.md#get-back-in). If no version is active later, the console has no list and sends everybody to
 **Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The
 gateway then decides what they see, and there are no configuration pages to change anything.
 
@@ -50,9 +51,12 @@ To change the provider later:
 2. Copy the YAML of the active version from **Gateway config**, without its `managed:` block.
 3. In its `oidc` section, change the `issuer`, the `client_id` and the `client_secret`. The secret is a `${NAME}`
    reference to a variable of the gateway, because the setup's page for pasting it is closed.
-4. If the new provider names the admins' group in another way, change `admin.admin_groups` too.
-5. Import the file on **Gateway config** and publish it. Then sign in again, in a private window, before you sign
-   out of the console.
+4. If the new provider names the admins' group in another way, add the new name to `admin.admin_groups` and keep the
+   old one for now. Do the same in `oidc.allowed_groups` if you have it. The console refuses a version without any
+   of your groups.
+5. Import the file on **Gateway config** and publish it. Then select **Test sign-in** at the top of the page, before
+   you sign out of the console. When it works, remove the old names. [Change the
+   sign-in](publish-runbook.md#change-the-sign-in) has the details.
 
 The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means
 that you leave `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.

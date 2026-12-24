@@ -208,6 +208,16 @@ class Store:
             )
             return await cur.fetchall()
 
+    async def superseded_sign_ins(self) -> list[dict]:
+        """The earlier versions with their `oidc` section, the last one that ran first."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id, document #> '{gateway,oidc}' AS oidc "
+                "FROM control_plane.config_versions WHERE state = 'superseded' "
+                "ORDER BY published_at DESC NULLS LAST, id DESC"
+            )
+            return await cur.fetchall()
+
     # ---- pod status (written by supervisors on their active poll) ----
 
     async def record_pod(
@@ -236,6 +246,21 @@ class Store:
                 "FROM control_plane.pod_status ORDER BY pod"
             )
             return await cur.fetchall()
+
+    async def settled_version(self) -> dict | None:
+        """The active version, when every replica that isn't stale runs it. One that tries another
+        version doesn't, although its last poll says so."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "WITH live AS (SELECT current_sha FROM control_plane.pod_status "
+                f"WHERE seen_at >= now() - interval '{STALE_POD}') "
+                "SELECT * FROM control_plane.config_versions active WHERE state = 'active' "
+                "AND EXISTS (SELECT 1 FROM live) AND NOT EXISTS (SELECT 1 FROM live "
+                "WHERE current_sha IS DISTINCT FROM active.rendered_sha) "
+                "AND NOT EXISTS (SELECT 1 FROM control_plane.config_versions "
+                "WHERE state = 'candidate' AND canary_pod IS NOT NULL)"
+            )
+            return await cur.fetchone()
 
     async def gateway_polls(self) -> bool:
         """Whether any replica has asked for its config lately. One that tries a version doesn't,
@@ -367,6 +392,10 @@ class Store:
     async def save_setup_answers(self, answers: dict) -> None:
         async with self._pool.connection() as conn:
             await conn.execute("UPDATE control_plane.setup SET answers = %s", (Jsonb(answers),))
+
+    async def set_proven_sign_in(self, digest: str) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.setup SET proven_sign_in = %s", (digest,))
 
     async def complete_setup(
         self, actor: str, proven_sign_in: str, reopened_with: str | None = None

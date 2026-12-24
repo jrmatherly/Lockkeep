@@ -74,6 +74,16 @@ opens three pages:
 
 It prints a line for each step, and exits with 0 only if every step passes.
 
+## Open the setup again
+
+A new value of `SETUP_REOPEN` opens the finished setup to repair the sign-in. The code is `dev-setup-code-0000` again:
+
+```bash
+SETUP_REOPEN=$(date +%F) docker compose -f dev/docker-compose.yml up -d console
+```
+
+Open `http://localhost:8090/setup`. Without the variable, the next `up` starts the console with an empty value.
+
 ## Publish a version
 
 1. On **Managed policy**, change a setting and save it. This is version 2, because the setup made version 1.
@@ -168,7 +178,7 @@ The script runs as user 65534 because `ssh` needs a user that exists in the imag
 
 ## Use your own sign-in provider
 
-1. Start again with an empty database, because the setup runs only once:
+1. Start again with an empty database, because a finished setup asks only for the sign-in and the admin group:
 
    ```bash
    docker compose -f dev/docker-compose.yml down -v

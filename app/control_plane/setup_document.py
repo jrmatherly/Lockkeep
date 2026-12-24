@@ -1,4 +1,6 @@
-"""The answers of the first setup, and the config document that they become.
+"""The answers of the setup, and the config document that they become. A first setup makes a whole
+document. A setup that was opened again repairs one: `base` is then the document of the active
+version, and the answers replace only its sign-in and its admin groups.
 
 Pure functions. The answers are JSON types, because a database column keeps them, and a stored
 answer may come from an older form. So everything here reads a stored answer through the same
@@ -20,6 +22,7 @@ from app.control_plane.validate_gateway_config import (
     SECRET_FILE, URL, URL_RULE, _SECRET_VALUE, _networks, plain_url)
 
 STEPS = ("organization", "sign_in", "people", "providers", "extras", "secrets")
+REPAIR_STEPS = ("sign_in", "people")
 PROVIDER_ACTIONS = ("add", "remove", "up", "add_model", "remove_model")
 
 
@@ -43,6 +46,15 @@ SIGN_IN_PRESETS: dict[str, dict] = {
     "pocket_id": {"oidc": {"scopes": _GROUP_SCOPES}, "asks": {}},
     "other": {"oidc": {}, "asks": {"scopes": False, "groups_claim": False,
                                    "userinfo_fallback": False}},
+}
+# What the address of a service looks like. A document doesn't say which one somebody chose, so a
+# repair tells it from this and from the fixed settings. Any other is `other`, with every question.
+_ISSUERS = {
+    "entra": r"https://login\.microsoftonline\.com/.+",
+    "okta_org": r"https://[^/]+/?",
+    "okta_custom": r"https://[^/]+/oauth2/.+",
+    "google": r"https://accounts\.google\.com",
+    "keycloak": r"https?://[^/]+/(.+/)?realms/[^/]+/?",
 }
 # `auth` holds the choices of a credential. A text is the end of a secret's name, and any other
 # value is written as it is.
@@ -463,9 +475,12 @@ def needed_secrets(answers: dict) -> dict[str, tuple[str, str | None]]:
     return needed
 
 
-def missing_secrets(answers: dict) -> list[str]:
-    """The secrets that the answers need and that have no saved file."""
-    return [name for name in needed_secrets(answers) if not _saved(name, answers)]
+def missing_secrets(answers: dict, base: dict | None = None) -> list[str]:
+    """The secrets that the answers need and that have no saved file. A repair keeps the ones of
+    the active version."""
+    kept = kept_secrets(answers, base)
+    return [name for name in needed_secrets(answers)
+            if name not in kept and not _saved(name, answers)]
 
 
 def step_problem(step: str, answers: dict) -> str | None:
@@ -480,13 +495,15 @@ def step_problem(step: str, answers: dict) -> str | None:
     return None
 
 
-def first_unfinished(answers: dict, can_paste_keys: bool) -> str | None:
+def first_unfinished(answers: dict, can_paste_keys: bool, base: dict | None = None) -> str | None:
     """The first step that still needs an answer. Without a folder for keys, the operator sets the
     variables, and nothing here can see them."""
-    for step in STEPS[:-1]:
+    for step in STEPS[:-1] if base is None else REPAIR_STEPS:
         if step_problem(step, answers):
             return step
-    return "secrets" if can_paste_keys and missing_secrets(answers) else None
+    if can_paste_keys and missing_secrets(answers, base):
+        return "secrets" if base is None else "sign_in"
+    return None
 
 
 def _oidc(sign_in: dict, people: dict, answers: dict) -> dict:
@@ -516,8 +533,109 @@ def _upstream(row: dict, answers: dict) -> dict:
             **{k: row[k] for k in spec["asks"] if k in row}, "auth": auth}
 
 
-def build_document(answers: dict) -> dict:
+def _gateway(base: dict | None) -> dict:
+    gateway = _get(base, "gateway")
+    return gateway if isinstance(gateway, dict) else {}
+
+
+def _oidc_of(base: dict | None) -> dict:
+    oidc = _gateway(base).get("oidc")
+    return oidc if isinstance(oidc, dict) else {}
+
+
+def _set_by(preset: str) -> set[str]:
+    """The keys of `oidc` that this choice sets, or that its form asks for."""
+    spec = SIGN_IN_PRESETS[preset]
+    asks = {"google_groups" if ask == "admin_email" else ask for ask in spec["asks"]}
+    return {"issuer", "client_id", "client_secret", *spec["oidc"], *asks}
+
+
+def _fits(preset: str, oidc: dict) -> bool:
+    """Whether the form of this service shows all of these settings that any form can show."""
+    if not (isinstance(oidc.get("issuer"), str)
+            and re.fullmatch(_ISSUERS[preset], oidc["issuer"])):
+        return False
+    fixed, own = SIGN_IN_PRESETS[preset]["oidc"], _set_by(preset)
+    others = set().union(*map(_set_by, SIGN_IN_PRESETS)) - own
+    if others & set(oidc) or not all(oidc.get(key) == value for key, value in fixed.items()):
+        return False
+    if preset == "google":
+        google = oidc.get("google_groups")
+        return isinstance(google, dict) and set(google) == {
+            "service_account_json_path", "admin_email"}
+    return preset != "keycloak" or bool(oidc.get("groups_claim"))
+
+
+def answers_of(base: dict) -> dict:
+    """The answers that a repair starts with."""
+    oidc = _oidc_of(base)
+    preset = next((name for name in _ISSUERS if _fits(name, oidc)), "other")
+    sign_in = {"preset": preset, **{key: oidc[key] for key in (
+        "issuer", "client_id", *SIGN_IN_PRESETS[preset]["asks"]) if key in oidc}}
+    if preset == "google":
+        sign_in["admin_email"] = oidc["google_groups"]["admin_email"]
+    people = {"admin_groups": _get(_gateway(base).get("admin"), "admin_groups")}
+    if "allowed_groups" in oidc:
+        people["allowed_groups"] = oidc["allowed_groups"]
+    answers = {"sign_in": sign_in, "people": people}
+    for step in REPAIR_STEPS:                    # as the form gives them, if it can
+        if not step_problem(step, answers):
+            answers[step] = _stored(step, answers)
+    return answers
+
+
+def _same_server(answers: dict, base: dict | None) -> bool:
+    old, new = _oidc_of(base).get("issuer"), _get(_get(answers, "sign_in"), "issuer")
+    return old is not None and _origin_of(old) == _origin_of(new)
+
+
+def kept_secrets(answers: dict, base: dict | None) -> set[str]:
+    """The secrets that a repair leaves as the active version has them. Another server never gets
+    them."""
+    if not _same_server(answers, base):
+        return set()
+    oidc = _oidc_of(base)
+    has = {"oidc_client_secret": "client_secret" in oidc or "client_assertion" in oidc,
+           "google_service_account": bool(
+               _get(oidc.get("google_groups"), "service_account_json_path"))}
+    return {name for name, is_there in has.items() if is_there and not _saved(name, answers)}
+
+
+def unasked(answers: dict, base: dict) -> tuple[list[str], list[str]]:
+    """The settings under `oidc` of the active version that no form asks for: the ones that a
+    repair keeps, and the ones that it drops, because they belong to another server."""
+    preset = _get(answers_of(base)["sign_in"], "preset")
+    rest = set(_oidc_of(base)) - _set_by(preset) - {"allowed_groups"}
+    kept = rest if _same_server(answers, base) else rest & {"allowed_email_domains"}
+    return sorted(kept), sorted(rest - kept)
+
+
+def _repaired(answers: dict, base: dict) -> dict:
+    sign_in, people = (_stored(step, answers) for step in REPAIR_STEPS)
+    old, new = _oidc_of(base), _oidc(sign_in, people, answers)
+    stay, kept = set(unasked(answers, base)[0]), kept_secrets(answers, base)
+    if "oidc_client_secret" in kept:
+        del new["client_secret"]
+        stay.add("client_secret")
+    if "google_service_account" in kept and "google_groups" in new:
+        path = "service_account_json_path"
+        new["google_groups"][path] = old["google_groups"][path]
+    if sign_in == answers_of(base)["sign_in"]:   # so a value that no form can say stays too
+        stay = set(old) - {"allowed_groups"}
+        new = {k: new[k] for k in ("client_secret", "google_groups", "allowed_groups") if k in new}
+    oidc = {k: v for k, v in old.items() if k in stay or k in new} | new
+    gateway = _gateway(base)
+    admin = gateway.get("admin")
+    admin = {**(admin if isinstance(admin, dict) else {}), "admin_groups": people["admin_groups"]}
+    return {**base, "gateway": {**gateway, "oidc": oidc, "admin": admin}}
+
+
+def build_document(answers: dict, base: dict | None = None) -> dict:
     """The whole document, or a StepError or ConfigError."""
+    if base is not None:
+        document = _repaired(answers, base)
+        validate_document(document)
+        return document
     organization, sign_in, people, extras = (
         _stored(step, answers) for step in ("organization", "sign_in", "people", "extras"))
     providers, models = _stored_providers(answers)
