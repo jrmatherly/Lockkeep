@@ -190,6 +190,24 @@ def test_a_stored_failure_holds_no_key_from_a_file(truncate_db, tmp_path, monkey
     assert "correct" not in failure and "staple" not in failure
 
 
+@pytest.mark.parametrize("label", ["PRIVATE", "EXAMPLE"])
+@pytest.mark.parametrize("quoted", ["\r\n", "\n", "\\r\\n"], ids=["CRLF", "LF", "escaped"])
+@pytest.mark.parametrize("lines", [["first-part", "second-part"],
+                                   ["CorrectHunterBatteryStaple" * 2, "ShortEnd=="]],
+                         ids=["short lines", "a short last line"])
+def test_a_stored_failure_holds_no_key_with_windows_line_breaks(
+        tmp_path, monkeypatch, label, quoted, lines):
+    key = [f"-----BEGIN {label} KEY-----", *lines, f"-----END {label} KEY-----"]
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path))
+    for saved in (key, lines):                  # with and without the marks of a PEM
+        SecretFiles(tmp_path).write("provider_proxy_key", "\r\n".join(saved))
+        stored = stored_failure(f"bad key {quoted.join(saved)} was refused")
+        assert "[redacted]" in stored and "was refused" in stored
+        assert not [line for line in lines if line in stored], stored
+        for file in SecretFiles(tmp_path).list():
+            SecretFiles(tmp_path).delete(file.file)
+
+
 def test_a_report_is_stored_without_its_text_when_a_key_file_cannot_be_read(
         truncate_db, tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(settings, "secrets_dir", str(tmp_path / "missing"))

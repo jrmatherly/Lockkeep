@@ -53,7 +53,7 @@ Follow [Run the whole stack on your machine](dev/README.md). You need Docker and
 | `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |
 | `CONTROL_PLANE_TOKEN` | with the database | The token that the gateway's supervisor uses |
 | `CONTROL_PLANE_EXPORT_TOKEN` | for the export and the Office service | A read-only token. It must differ from the one above |
-| `SECRETS_DIR` | no | The folder for keys that are pasted into the console. The console's image has `/secrets` for this. Mount the same folder in the gateway at `/secrets`, read-only |
+| `SECRETS_DIR` | no | The folder for keys that are pasted into the console. The console's image has `/secrets` for this. Mount the same folder in the gateway at `/secrets`, read-only. A new named volume gets the right permissions from the image. Any other folder must be writable by user 10001 and have group 1000 and the setgid bit (`chown 10001:1000`, `chmod 2750`) |
 | `GROUP_NAMES` | no | Display names for group IDs, as JSON |
 
 Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on

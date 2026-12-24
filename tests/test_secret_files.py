@@ -121,13 +121,14 @@ KEY_FILE = json.dumps({"type": "service_account", "private_key_id": "0123456789a
     (VALUE, f"bad key {VALUE}.", [VALUE]),
     ("short", "bad key short.", ["short"]),
     ('quo"ted', json.dumps({"key": 'quo"ted'}), ["quo"]),
+    ('gr\u00fcn"key', '{"key": "gr\u00fcn\\"key"}', ["gr\u00fcn"]),
     (KEY_FILE, f"bad file {KEY_FILE} end", PEM_LINES),
     (KEY_FILE, f"at {PEM_LINES[0]}\n{PEM_LINES[1]} end", PEM_LINES),
     (KEY_FILE, f"at {PEM_LINES[0]}\\n{PEM_LINES[1]}\\n end", PEM_LINES),
     (KEY_FILE, f"at {PEM_LINES[1]} end", PEM_LINES),
     (KEY_FILE, "id 0123456789abcdef0123456789abcdef", ["0123456789abcdef"]),
-], ids=["whole", "short", "escaped", "a whole key file", "lines", "escaped lines", "one line",
-        "another long value"])
+], ids=["whole", "short", "escaped", "escaped, not ASCII", "a whole key file", "lines",
+        "escaped lines", "one line", "another long value"])
 def test_redact_removes_what_a_file_holds(files, value, quoted, secret):
     files.write(NAME, value)
     text = files.redact(quoted)
@@ -149,7 +150,7 @@ def test_redact_fails_when_a_file_cannot_be_read(files, tmp_path, monkeypatch, c
     if content is None:
         def refused(path, *a, **k):
             raise PermissionError(13, "Permission denied", str(path))
-        monkeypatch.setattr(secret_files.Path, "read_text", refused)
+        monkeypatch.setattr(secret_files.Path, "read_bytes", refused)
     else:
         (tmp_path / saved.file).chmod(0o600)
         (tmp_path / saved.file).write_bytes(content)

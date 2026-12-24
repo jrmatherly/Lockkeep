@@ -75,8 +75,13 @@ A version with `fleet` and no `policy` gets a warning. The gateway then serves t
 imported, not the settings on Fleet lane.
 
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
-literal secret, and a reference in text that reaches users or devices. It accepts a `${file:/path}` reference
-for `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`.
+literal secret, and a reference in text that reaches users or devices.
+
+Some fields can also take their whole value from a file:
+
+- `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
+  `auth`. Only a key that the console saved, as `${file:/secrets/<name>.<8 hex digits>}`.
+- `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`. Any mounted file, as `${file:/path}`.
 
 ## Model catalog
 

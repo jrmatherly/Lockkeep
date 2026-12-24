@@ -51,8 +51,9 @@ tests, so read the count of skipped tests before you say that the suite passes.
 1. The console holds no gateway credential. Every call uses the signed-in admin's own token.
 2. Every config change is a version that one replica tries before the others get it. No page writes
    to the gateway's config directly.
-3. A document never holds a secret, only a reference to a variable (`${NAME}`) or to a file that the console
-   wrote. An error message never shows a value that somebody typed, because it ends up in a URL and in logs.
+3. A document never holds a secret, only a reference: `${NAME}`, or `${file:/path}` in the few fields that the
+   validator lists. An error message never shows a value that somebody typed, because it ends up in a URL and
+   in logs.
 4. A refusal is for what is unsafe or can't work. A choice that is only less strict gets a warning.
 5. The audit log records changes with the person who made them. Reads leave no record.
 6. The console writes to one folder, `SECRETS_DIR`, and to none when that isn't set. One copy runs, because
