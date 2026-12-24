@@ -152,6 +152,30 @@ def require_setup(request: Request) -> None:
         raise HTTPException(303, headers={"Location": "/setup"})
 
 
+def _end(request: Request) -> str:
+    """Close the setup. Gives the page that follows."""
+    request.app.state.setup_state = "closed"
+    request.session.pop(SESSION_KEY_UNLOCK, None)
+    return "/spend/dashboard"
+
+
+async def _end_if_finished(request: Request) -> None:
+    """The database may have stored the end of the setup, and its answer got lost. Going on would
+    replace the settings that somebody has proven. The row of a reopened setup is finished too."""
+    if (setup_state(request) == "first_run"
+            and (await request.app.state.store.get_setup())["completed_at"]):
+        raise HTTPException(303, headers={"Location": _end(request)})
+
+
+@contextlib.asynccontextmanager
+async def _open_and_locked(request: Request):
+    """Hold the setup lock. The setup may have ended while this one waited for it."""
+    async with request.app.state.setup_lock:
+        _require_open(request)
+        await _end_if_finished(request)
+        yield
+
+
 def _page(request: Request, template: str, status: int = 200, **context) -> HTMLResponse:
     return request.app.state.templates.TemplateResponse(
         request, template, context, status_code=status, headers={"Cache-Control": "no-store"})
@@ -161,6 +185,7 @@ def _page(request: Request, template: str, status: int = 200, **context) -> HTML
 async def setup_page(request: Request):
     if not _is_unlocked(request):
         return _page(request, "setup_unlock.html")
+    await _end_if_finished(request)
     step = first_unfinished(await _answers(request), may_ask_for_key(request))
     return RedirectResponse(f"/setup/{step or 'finish'}", status_code=303)
 
@@ -429,8 +454,7 @@ async def _publish(request: Request) -> None:
 
 @router.post("/publish", dependencies=[Depends(require_setup)])
 async def publish(request: Request):
-    async with request.app.state.setup_lock:
-        _require_open(request)
+    async with _open_and_locked(request):
         try:
             await _publish(request)
         except (StepError, ConfigError, StoreError) as e:
@@ -481,23 +505,12 @@ def _is_object_id(group: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", group))
 
 
-def _end(request: Request) -> RedirectResponse:
-    request.app.state.setup_state = "closed"
-    request.session.pop(SESSION_KEY_UNLOCK, None)
-    return RedirectResponse("/spend/dashboard", status_code=303)
-
-
 @router.get("/proof", dependencies=[Depends(require_setup)])
 async def proof(request: Request):
     """Close the setup when the gateway takes the signed-in person as an admin."""
     state = request.app.state
     # Held to the end. While nobody can publish and no version waits, the active one stays.
-    async with state.setup_lock:
-        _require_open(request)
-        # The database may have stored the end of the setup, and its answer got lost.
-        if (setup_state(request) == "first_run"
-                and (await state.store.get_setup())["completed_at"]):
-            return _end(request)
+    async with _open_and_locked(request):
         versions = {v["state"]: v for v in await state.store.list_versions(1)}
         active = versions.get("active")
         if "candidate" in versions or not active or active["created_by"] != ACTOR:
@@ -535,7 +548,7 @@ async def proof(request: Request):
             return await _finish_page(request, f"The gateway didn't refuse you, but it gave no "
                                                f"answer either. {e.message}", try_proof=True)
         await state.store.complete_setup(f"oidc:{admin.sub}", sign_in_digest(active["document"]))
-        return _end(request)
+        return RedirectResponse(_end(request), status_code=303)
 
 
 # These two match any name, so a route with a fixed name goes above them.
@@ -556,8 +569,7 @@ async def save_step(request: Request, step: str):
     pasted = {k.removeprefix(KEY_FIELD): form.pop(k) for k in list(form)
               if k.startswith(KEY_FIELD)}
     pasted = {setting: value for setting, value in pasted.items() if value.strip()}
-    async with request.app.state.setup_lock:
-        _require_open(request)                   # it may have ended while this one waited
+    async with _open_and_locked(request):
         old = None
         try:
             old = await _answers(request, to_save=True)

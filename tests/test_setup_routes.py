@@ -1409,13 +1409,19 @@ def test_the_proof_names_a_folder_for_keys_that_can_not_be_read(first_run, gatew
 
 
 @requires_db
-def test_a_lost_answer_of_the_database_does_not_finish_it_twice(gateway, monkeypatch):
+@pytest.mark.parametrize("method, path, data", [
+    ("GET", "/setup/proof", None), ("GET", "/setup", None), ("POST", "/setup/publish", None),
+    ("POST", "/setup/people", PEOPLE),
+    ("POST", "/setup/sign_in", {**SIGN_IN, "paste_client_secret": KEY})])
+def test_the_setup_ends_when_the_database_stored_its_end_and_lost_the_answer(
+        first_run, gateway, monkeypatch, method, path, data):
+    """Whatever a person did on the finished row would end up in a console without an admin."""
     with client() as c:
         answer_all(c)
         publish(c)
         canary(c)
         sign_in(c, "admins")
-        store = c.app.state.store
+        store, files = c.app.state.store, set(first_run.iterdir())
         complete = store.complete_setup
 
         async def lose(*args):
@@ -1425,10 +1431,27 @@ def test_a_lost_answer_of_the_database_does_not_finish_it_twice(gateway, monkeyp
         r = c.get("/setup/proof")
         assert r.status_code == 503 and 'href="/setup/proof">Try again' in r.text
         monkeypatch.setattr(store, "complete_setup", complete)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert location(c.request(method, path, data=data)) == "/spend/dashboard"
         assert auth.SESSION_KEY_UNLOCK not in session_of(c)
-        assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
         assert c.get("/setup").status_code == 404
+        assert c.get("/config").status_code == 200         # the person who has proven it is in
+    assert answers() == {} and states() == [(1, "active", "setup")]
+    assert set(first_run.iterdir()) == files
+    assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
+
+
+@requires_db
+def test_a_reopened_setup_stays_open_although_its_row_is_finished(gateway):
+    with client() as c:
+        answer_all(c)
+        set_completed("now()")
+        c.app.state.setup_state = "reopened"
+        assert location(c.get("/setup")) == "/setup/organization"
+        answer_all(c)
+        publish(c)
+        assert states() == [(1, "candidate", "setup")]
+        canary(c)
+        assert "sign in" in refused(c.get("/setup/proof")).lower()
 
 
 @requires_db
