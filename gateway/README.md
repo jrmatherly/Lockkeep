@@ -35,11 +35,14 @@ gateway and waits for `/readyz`. When it can't get a version, the log says what 
 | The console | The supervisor |
 |---|---|
 | Can't be reached, or answers with a 5xx | Starts from the last-good file. Without one, it tries again until the console answers |
-| Has no active version, or answers with a 4xx | Starts from the last-good file, then from `FALLBACK_CONFIG_PATH`. Without either, it tries again |
+| Has no active version, or answers with a 4xx | Starts from the last-good file, then from `FALLBACK_CONFIG_PATH`. Without either, it tries the first version that you publish, and asks again until there is one |
 
-While it tries again, the pod isn't ready, but it doesn't exit. An active or fallback config that never
-becomes ready makes the supervisor exit with the reason. A last-good config that never becomes ready
-doesn't.
+While it tries again, the pod isn't ready, but it doesn't exit. A first version that never becomes ready is
+reported as `failed` with the gateway's error output. The supervisor then stops that gateway and waits for
+the next version that you publish.
+
+An active or fallback config that never becomes ready makes the supervisor exit with the reason. A
+last-good config that never becomes ready doesn't.
 
 ### Every poll
 
@@ -88,7 +91,9 @@ gateway's own advice. The lasting fix is to turn on P-384 or X25519MLKEM768 on t
 ## Recovery
 
 The log line `supervisor: no active version and no fallback` means that the console answers, but has no
-config to give. The pod waits and isn't ready.
+config to give. The pod waits and isn't ready. On a new install, publish a first version on **Gateway
+config**. The pod tries it on its next attempt, and needs no fallback file. If the install had a config
+before:
 
 1. **Check the token.** If the log shows `HTTP 401` or `HTTP 403`, the two `CONTROL_PLANE_TOKEN` values
    differ. Make them equal.

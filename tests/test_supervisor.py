@@ -46,13 +46,15 @@ class Harness:
     """Fakes for fetch/post/spawn/ready with scripted responses."""
 
     def __init__(self, tmp_path, active=None, candidate=None, ready_script=None, tails=None,
-                 active_script=None):
+                 active_script=None, candidate_script=None):
         self.active = active
         self.candidate = candidate
         self.ready_script = list(ready_script or [True])
         self.tails = list(tails or [])
-        # Scripted answers for the active poll, consumed first; an Exception item is raised.
+        # Scripted answers for each poll, consumed first; an Exception item is raised.
         self.active_script = list(active_script or [])
+        self.candidate_script = list(candidate_script or [])
+        self.candidate_paths = []
         self.active_paths = []
         self.ready_timeouts = []
         self.posts = []
@@ -61,16 +63,19 @@ class Harness:
 
     def fetch(self, path):
         if path.startswith("/internal/config/candidate"):
-            return self.candidate
+            self.candidate_paths.append(path)
+            return self._next(self.candidate_script, self.candidate)
         if path.startswith("/internal/config/active"):
             self.active_paths.append(path)
-            if self.active_script:
-                item = self.active_script.pop(0)
-                if isinstance(item, Exception):
-                    raise item
-                return item
-            return self.active
+            return self._next(self.active_script, self.active)
         raise AssertionError(path)
+
+    @staticmethod
+    def _next(script, default):
+        item = script.pop(0) if script else default
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     def post(self, path, body):
         self.posts.append((path, body))
@@ -97,7 +102,11 @@ def sleeps(monkeypatch):
     """Record boot back-off sleeps instead of sleeping. Opt-in (not autouse): the Tail
     tests below need the REAL time.sleep, and supervisor.time is the same module."""
     recorded = []
-    monkeypatch.setattr(supervisor.time, "sleep", recorded.append)
+
+    def sleep(seconds):
+        recorded.append(seconds)
+        assert len(recorded) < 20, "boot() never returned"
+    monkeypatch.setattr(supervisor.time, "sleep", sleep)
     yield recorded
 
 
@@ -125,6 +134,75 @@ def test_boot_without_any_config_waits_instead_of_exiting(tmp_path, sleeps):
     assert h.spawned == ["a: 1\n"] and sleeps == [5, 10]
     # The on-call reader's only pointer: this line must name the runbook (gateway/README.md).
     assert sum('see gateway/README.md "Recovery"' in line for line in logged) == 2, logged
+
+
+GOOD = {"id": 2, "sha256": "s2", "yaml": "a: 2\n"}
+BROKEN = {"id": 1, "sha256": "s1", "yaml": "broken\n"}
+
+
+def test_boot_claims_a_first_candidate(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate=GOOD)
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] and s.current_id == 2 and s.current_sha == "s2"
+    assert h.posts == [
+        ("/internal/config/2/report", {"pod": "pod-a", "ok": True, "failure": None})]
+    assert h.candidate_paths == ["/internal/config/candidate?pod=pod-a"] and sleeps == []
+
+
+def test_boot_keeps_waiting_after_a_failed_first_candidate(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN, None, GOOD], ready_script=[False, True],
+                tails=["zod: refused"])
+    children, spawn = _spawn_recording(h)
+    s = h.make()
+    s.spawn = spawn
+    running_while_waiting = []
+    fetch = h.fetch
+
+    def recording_fetch(path):
+        running_while_waiting.append(any(c.poll() is None for c in children))
+        return fetch(path)
+    s.fetch = recording_fetch
+    s.boot()
+    assert h.spawned == ["broken\n", "a: 2\n"] and s.current_id == 2
+    assert not any(running_while_waiting)   # a refused config must not serve later
+    assert [(path, body["ok"]) for path, body in h.posts] == [
+        ("/internal/config/1/report", False), ("/internal/config/2/report", True)]
+    failure = h.posts[0][1]["failure"]
+    assert "did not become ready" in failure and "zod: refused" in failure
+    assert "previous" not in failure        # there was none to restore
+    assert sleeps == [2, 4]
+
+
+def test_boot_reports_a_failed_first_candidate_again_without_applying_it(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[BROKEN, BROKEN, GOOD], ready_script=[False, True])
+    answers = [None, {"state": "failed"}, {"state": "active"}]
+    posts = []
+
+    def post(path, body):
+        posts.append((path, body["ok"]))
+        return answers.pop(0)
+    h.post = post
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["broken\n", "a: 2\n"] and s.current_id == 2 and s._verdicts == {}
+    assert posts == [("/internal/config/1/report", False)] * 2 + [
+        ("/internal/config/2/report", True)]
+
+
+def test_boot_prefers_the_fallback_over_a_candidate(tmp_path, sleeps):
+    fallback = tmp_path / "fallback.yaml"
+    fallback.write_text("fallback: true\n")
+    h = Harness(tmp_path, candidate=GOOD)
+    h.make(fallback_path=fallback).boot()
+    assert h.spawned == ["fallback: true\n"] and h.candidate_paths == []
+
+
+def test_boot_survives_a_console_that_goes_away_between_the_two_calls(tmp_path, sleeps):
+    h = Harness(tmp_path, candidate_script=[supervisor.Unreachable("refused"), GOOD])
+    s = h.make()
+    s.boot()
+    assert h.spawned == ["a: 2\n"] and s.current_id == 2 and sleeps == [5]
 
 
 def test_candidate_ok_is_reported_and_kept(tmp_path):
@@ -222,7 +300,7 @@ def test_candidate_failure_restores_previous_and_reports_the_tail(tmp_path):
     assert h.spawned == ["a: 1\n", "broken\n", "a: 1\n"]
     path, body = h.posts[0]
     assert path == "/internal/config/2/report" and body["ok"] is False
-    assert "did not become ready" in body["failure"]
+    assert "did not become ready within the timeout; previous restored" in body["failure"]
     assert "unknown key not_a_real_section" in body["failure"]
     assert s.current_sha == "s1" and s.current_id == 1
     assert h.config_path.read_text() == "a: 1\n"

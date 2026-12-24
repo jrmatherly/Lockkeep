@@ -20,7 +20,7 @@ new version first. The others take it only if that replica becomes ready.
 | `draft` | Saved, and used by nobody |
 | `candidate` | One replica is trying it. **Cancel** makes it a draft again. Only one version can be a candidate |
 | `active` | The replica became ready, and the others follow on their next poll |
-| `failed` | The replica didn't become ready, and went back to its previous config. The version's page shows the gateway's own error. **Publish** tries the same version again |
+| `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |
 
 ## Roll back
@@ -61,7 +61,7 @@ while the active version needs the newer one.
 | The console | The gateway keeps running. A replica that restarts uses its last good config |
 | The console's database | The configuration pages show the error, and the spend pages work. A console that starts without its database also answers "not ready" at `/readyz` until it can connect, so a readiness probe on that path keeps it out of service |
 | The gateway's database | The gateway isn't ready until the database is back |
-| The console has no active version | A new gateway pod without a fallback config waits. See [Recovery](../gateway/README.md#recovery) |
+| The console has no active version | A new gateway pod without a fallback config waits, and starts from the first version that you publish. See [Recovery](../gateway/README.md#recovery) |
 
 Back up the database. As a second copy, run `scripts/export-job.sh` on a schedule. It writes every published
 version to a git repository.

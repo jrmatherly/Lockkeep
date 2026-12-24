@@ -4,9 +4,10 @@
 Runs the closed `claude gateway` binary as a child and owns its config file:
   boot  -> fetch the ACTIVE version from the control plane -> write it under
            /tmp -> spawn -> wait for /readyz. Console UNREACHABLE: boot from the
-           last-good file (written only after a config became ready) or retry
-           with backoff, forever; console ANSWERS no-active/401/403: the mounted
-           fallback file.
+           last-good file (written only after a config became ready). Console
+           ANSWERS no-active/401/403: the last-good file, then the mounted
+           fallback file, then canary the first CANDIDATE. With none of these,
+           retry with backoff, forever.
   tick  -> restart a dead child; if a CANDIDATE is offered to this pod, canary
            it (apply unless its text runs already, wait ready, report ok/failed WITH
            the binary's last stderr lines, restore on failure); else if the active
@@ -157,6 +158,17 @@ class Supervisor:
                         return
                     raise SystemExit("supervisor: fallback config did not become ready on "
                                      f"boot: {self.last_error}")
+                try:
+                    candidate = self.fetch(f"/internal/config/candidate?pod={self.pod}")
+                    if candidate:
+                        self._canary(candidate)
+                        if self.current_id is not None:
+                            return
+                        # Nothing was restored, so a config that hung could still become ready.
+                        self._terminate()
+                        delay = 2   # somebody is probably correcting the first version now
+                except Unreachable as e:
+                    self.log(f"supervisor: control plane unreachable ({e})")
                 self.log("supervisor: no active version and no fallback (store empty? see "
                          f'gateway/README.md "Recovery"); retrying in {delay}s')
             time.sleep(delay)
@@ -275,12 +287,16 @@ class Supervisor:
                     self.log(f"supervisor: could not write last-good {self.last_good_path}: {e} "
                              "(the on-disk last-good is now stale)")
             return True
-        self.last_error = f"gateway {self._why_not_ready()}; previous restored"
+        self.last_error = f"gateway {self._why_not_ready()}"
+        if previous is not None:
+            self.last_error += "; previous restored"
         detail = self._tail_text()
         if detail:
             self.last_error += "\n--- gateway stderr (last lines) ---\n" + detail
-        self.log("supervisor: readiness failed; restoring previous config")
-        if previous is not None:
+        if previous is None:
+            self.log("supervisor: readiness failed; no previous config to restore")
+        else:
+            self.log("supervisor: readiness failed; restoring previous config")
             self._write(previous)
             self._restart()
             if self.ready(self.child):
