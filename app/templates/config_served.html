@@ -33,7 +33,7 @@
 <div class="container">
   <div class="container__header"><h2>GET /user/bootstrap</h2><span class="text-secondary">what Claude Desktop (Code and Cowork tabs) receives, for you</span></div>
   <div class="container__body">
-    <p>This is <strong>your own</strong> policy match, so it reflects your groups, not the fleet's. A 404 means your matched policy carries no <span class="mono">desktop</span> key &mdash; an answer, not an outage. Keys marked <em>the gateway itself</em> are derived by the binary from <span class="mono">upstreams</span>, <span class="mono">telemetry</span> and <span class="mono">session</span> on <a href="/config">Gateway config</a>; no page sets them by name. A key marked <em>NOT in the active version</em> is one a page could set but the active version does not &mdash; the served value comes from a pod on an older version, or is drift.</p>
+    <p>This is <strong>your own</strong> policy match, so it reflects your groups, not the fleet's. A 404 means your matched policy carries no <span class="mono">desktop</span> key &mdash; an answer, not an outage. Keys marked <em>the gateway itself</em> are derived by the binary from <span class="mono">upstreams</span>, <span class="mono">telemetry</span>, <span class="mono">session</span> and <span class="mono">pricing</span> on <a href="/config">Gateway config</a>; no page sets them by name. A key marked <em>NOT in the active version</em> is one a page could set but the active version does not &mdash; the served value comes from a pod on an older version, or is drift.</p>
     <pre class="mono" style="overflow-x:auto;">{{ bootstrap_body | tojson(indent=2) if bootstrap_body else "Not available." }}</pre>
     {% if desktop_legend %}
     <h3>Where each key is set</h3>

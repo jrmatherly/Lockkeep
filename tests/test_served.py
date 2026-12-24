@@ -205,6 +205,79 @@ def test_served_key_sources_names_the_page_that_set_each_key():
     assert served_key_default("cli", "permissions") == SOURCE_DRIFT
 
 
+def served_doc(gateway=None, security=None, lane_cli=None) -> dict:
+    return {"gateway": gateway or {},
+            "policy": {"base": {}, "security": security or {}, "mcp": {}, "otel": {},
+                       "lanes": {"gateway": {"cli": lane_cli or {}, "desktop": {}}}}}
+
+
+PUSHED = {"telemetry": {"forward_to": [{"url": "https://otel.example.com"}]},
+          "listen": {"public_url": "https://gateway.example.com"}}
+
+
+@pytest.mark.parametrize("surface, key, doc, source", [
+    ("cli", "modelPricing", served_doc({"pricing": {"multiplier": 1.2}}), "the gateway itself"),
+    ("cli", "env", served_doc(PUSHED), "the gateway itself"),
+    ("cli", "env",
+     served_doc(PUSHED, lane_cli={"set_env": {"X": "y"}}), "Managed policy - Gateway lane"),
+    ("desktop", "disabledBuiltinTools",
+     served_doc(security={"permissions": {"deny": ["Read(**/.env)", "WebFetch"]}}),
+     "Managed policy - permissions.deny"),
+])
+def test_a_key_the_gateway_derives_from_the_active_version_is_not_drift(
+        surface, key, doc, source):
+    from app.control_plane.model import served_key_sources
+    assert served_key_sources(doc)[surface].get(key, "drift").startswith(source)
+
+
+@pytest.mark.parametrize("surface, key, doc", [
+    ("cli", "modelPricing", served_doc()),
+    ("cli", "env", served_doc({"telemetry": PUSHED["telemetry"]})),     # needs public_url too
+    # The gateway turns only a built-in tool's bare name into a disabled tool.
+    ("desktop", "disabledBuiltinTools",
+     served_doc(security={"permissions": {"deny": ["Read(**/.env)", "Bash(*)", "mcp__x"]}})),
+])
+def test_a_derived_key_without_its_source_is_still_drift(surface, key, doc):
+    from app.control_plane.model import served_key_sources
+    assert key not in served_key_sources(doc)[surface]
+
+
+def test_two_pages_that_both_disable_tools_are_both_named():
+    # The gateway serves the union, so a tool can stay off after a change on one page.
+    from app.control_plane.model import served_key_sources
+    doc = served_doc(security={"permissions": {"deny": ["WebFetch"]}})
+    doc["fleet"] = {"policy": {"disabledBuiltinTools": ["WebSearch"]}}
+    source = served_key_sources(doc)["desktop"]["disabledBuiltinTools"]
+    assert "Fleet lane" in source and "permissions.deny" in source
+
+
+@pytest.mark.parametrize("block", ["cli", "code", "settings"])
+def test_an_imported_managed_block_is_named_when_there_is_no_policy_section(block):
+    from app.control_plane.model import served_key_sources
+    s = served_key_sources({"gateway": {
+        "pricing": {"multiplier": 1.2}, "models": [{"id": "claude-sonnet-5"}],
+        "managed": {"policies": [{"match": {}, "desktop": {"banner": {}},
+                                  block: {"permissions": {"deny": ["WebFetch"]},
+                                          "sandbox": {"network": {"allowedDomains": ["a"]}}}}
+                                 ]}}})
+    assert s["cli"]["permissions"] == s["desktop"]["banner"] == "Gateway config (managed)"
+    assert s["cli"]["modelPricing"].startswith("the gateway itself")
+    assert s["desktop"]["inferenceModels"].startswith("Model catalog")
+    assert s["desktop"]["disabledBuiltinTools"] == "Gateway config (managed)"
+    assert s["desktop"]["coworkEgressAllowedHosts"] == "Gateway config (managed)"
+
+
+@pytest.mark.parametrize("settings", [
+    {"permissions": {"deny": 5}}, {"permissions": {"deny": [1, None]}}, {"permissions": "x"},
+    {"sandbox": True}, {"sandbox": {"network": "x"}},
+])
+def test_a_malformed_imported_block_is_labelled_not_raised(settings):
+    from app.control_plane.model import served_key_sources
+    doc = {"gateway": {"managed": {"policies": [{"match": {}, "cli": settings}]}}}
+    assert served_key_sources(doc) == {
+        "cli": dict.fromkeys(settings, "Gateway config (managed)"), "desktop": {}}
+
+
 @requires_db
 def test_served_page_legend_attributes_each_served_key(truncate_db, fake_gateway):
     from app.control_plane.model import SOURCE_GATEWAY

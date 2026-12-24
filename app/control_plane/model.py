@@ -166,7 +166,9 @@ def render_served_block(document: dict) -> dict:
     return {"policies": [*grant_policies(document_mcp(document)), *base["policies"]]}
 
 
-SOURCE_GATEWAY = "the gateway itself (upstreams / telemetry / session) - Gateway config"
+SOURCE_GATEWAY = ("the gateway itself (upstreams / telemetry / session / pricing) - "
+                  "Gateway config")
+SOURCE_IMPORTED = "Gateway config (managed)"
 SOURCE_DRIFT = ("NOT in the active version - a page key the gateway is serving from elsewhere "
                 "(a pod on an older version, or drift)")
 
@@ -185,17 +187,52 @@ def served_key_default(surface: str, key: str) -> str:
     return SOURCE_GATEWAY
 
 
+def _at(node, *path):
+    """The value at `path`, or None. A stored document may hold any shape."""
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
+def _disables_desktop_tools(cli) -> bool:
+    """Whether the gateway derives `disabledBuiltinTools` from these settings. Measured on
+    2.1.355: it takes every bare name in `deny`, and no scoped rule or MCP name."""
+    deny = _at(cli, "permissions", "deny")
+    return isinstance(deny, list) and any(
+        isinstance(rule, str) and "(" not in rule and not rule.startswith("mcp__")
+        for rule in deny)
+
+
 def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
     """Which page authored each key the gateway serves -- the /config/served legend.
     `desktop` covers /user/bootstrap, `cli` covers /managed/settings. A served key absent
-    from the map is gateway-injected (SOURCE_GATEWAY): the inference*/otlp*/expiresAt keys
-    the binary derives from upstreams:/telemetry:/session:, which no page edits directly.
-    Precedence mirrors apply_lane: a lane desktop `set` overrides the fleet projection."""
-    from app.control_plane.fleet import GATEWAY_DESKTOP_ACCEPTED, POLICY_KEY_ALIASES
+    from the map gets served_key_default's label.
+    Precedence mirrors apply_lane: a lane desktop `set` overrides the fleet projection. What the
+    gateway adds by itself comes first, because an authored `env` or `modelPricing` replaces it."""
+    gateway = document["gateway"]
+    cli: dict[str, str] = {}
+    desktop: dict[str, str] = {}
+    if gateway.get("pricing"):
+        cli["modelPricing"] = SOURCE_GATEWAY
+    if _at(gateway, "telemetry", "forward_to") and _at(gateway, "listen", "public_url"):
+        cli["env"] = SOURCE_GATEWAY
+    if gateway.get("models"):
+        desktop["inferenceModels"] = "Model catalog (gateway.models)"
     policy = document.get("policy") if document_has_policy(document) else None
     if policy is None:
-        return {"cli": {}, "desktop": {}}
-    desktop: dict[str, str] = {}
+        for block in _at(gateway, "managed", "policies") or []:
+            settings = next((block[k] for k in validate_gateway_config.SETTINGS_KEYS
+                             if k in block), None) or {}
+            cli.update(dict.fromkeys(settings, SOURCE_IMPORTED))
+            desktop.update(dict.fromkeys(block.get("desktop") or {}, SOURCE_IMPORTED))
+            if _disables_desktop_tools(settings):
+                desktop["disabledBuiltinTools"] = SOURCE_IMPORTED
+            # Only an import can hold `sandbox`: no policy page takes it.
+            if _at(settings, "sandbox", "network", "allowedDomains"):
+                desktop["coworkEgressAllowedHosts"] = SOURCE_IMPORTED
+        return {"cli": cli, "desktop": desktop}
+
+    from app.control_plane.fleet import GATEWAY_DESKTOP_ACCEPTED, POLICY_KEY_ALIASES
     for key in (document_fleet(document) or {}).get("policy") or {}:
         canonical = POLICY_KEY_ALIASES.get(key, key)
         if canonical in GATEWAY_DESKTOP_ACCEPTED:
@@ -203,11 +240,15 @@ def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
     lane = policy.get("lanes", {}).get("gateway", {})
     for key in lane.get("desktop", {}).get("set", {}):
         desktop[key] = "Managed policy - Gateway lane (desktop set)"
+    if _disables_desktop_tools(policy.get("security")):
+        # The gateway serves the union of both lists.
+        desktop["disabledBuiltinTools"] = " + ".join(filter(None, (
+            desktop.get("disabledBuiltinTools"),
+            "Managed policy - permissions.deny (bare tool names)")))
     if (document_mcp(document) or {}).get("grants"):
         desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
-    if document["gateway"].get("models"):
-        desktop["inferenceModels"] = "Model catalog (gateway.models)"
-    cli: dict[str, str] = {}
+    if lane.get("cli", {}).get("set_env"):
+        cli["env"] = "Managed policy - Gateway lane (cli set_env)"
     for fragment, label in (("base", "base fragment"), ("security", "20-security (raw)"),
                             ("mcp", "30-mcp (raw)"), ("otel", "40-otel (raw)")):
         for key in policy.get(fragment) or {}:
