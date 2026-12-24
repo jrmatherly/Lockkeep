@@ -405,16 +405,16 @@ def test_migration_003_backfills_published_at_from_the_canary_report(truncate_db
     assert rows[0]["published_at"] < rows[0]["state_at"]
 
 
-@pytest.mark.parametrize("published", [True, False])
+@pytest.mark.parametrize("result", ["active", "failed", None])
 def test_migration_004_finishes_setup_only_on_a_database_with_an_active_version(
-        truncate_db, published):
+        truncate_db, result):
     async def upgrade():
         s = await _open()
         vid = await _new(s)
-        if published:
+        if result:
             await s.submit_candidate(vid)
             await s.claim_candidate("p")
-            await s.report_candidate(vid, "p", True, None)
+            await s.report_candidate(vid, "p", result == "active", None)
         await s.close()
         with psycopg.connect(TEST_DB, autocommit=True) as conn:
             conn.execute("DROP TABLE control_plane.setup")
@@ -426,7 +426,7 @@ def test_migration_004_finishes_setup_only_on_a_database_with_an_active_version(
         return setup
 
     setup = run(upgrade())
-    assert (setup["completed_at"] is not None) == published
+    assert (setup["completed_at"] is not None) == (result == "active")
     assert setup["answers"] == {} and setup["completed_by"] is None
 
 

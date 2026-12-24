@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 import types
+from pathlib import Path
 
 import httpx
 import psycopg
@@ -120,6 +121,30 @@ def test_an_accepted_version_changes_the_groups_at_once(truncate_db):
         assert is_admin(c, "next") and not is_admin(c, "Authors")
     with TestClient(main.app) as c:                    # a restart reads the same list
         assert is_admin(c, "next") and not is_admin(c, "Authors")
+
+
+@requires_db
+def test_a_rollback_brings_back_the_admin_groups_of_the_old_version(truncate_db):
+    minimal = (Path(__file__).parent / "fixtures" / "gateway.minimal.yaml").read_text()
+
+    def activate(version_id: int) -> None:
+        assert c.get("/internal/config/candidate", params={"pod": "p"},
+                     headers=AUTH).json()["id"] == version_id
+        report(c, version_id, ok=True)
+
+    with TestClient(main.app) as c:
+        auth.set_admin_groups(["old-group"])
+        member_of(c, "old-group", "new-group")
+        for version_id, group in ((1, "old-group"), (2, "new-group")):
+            text = minimal.replace("admin_groups: [authors]", f"admin_groups: [{group}]")
+            c.post("/config/import", data={"yaml": text, "note": ""})
+            c.post(f"/config/versions/{version_id}/publish")
+            activate(version_id)
+        assert is_admin(c, "new-group") and not is_admin(c, "old-group")
+        member_of(c, "new-group")
+        c.post("/config/versions/1/rollback")
+        activate(3)
+        assert is_admin(c, "old-group") and not is_admin(c, "new-group")
 
 
 @requires_db

@@ -15,6 +15,7 @@ NAMES = ["SESSION_SECRET_KEY", "CONTROL_PLANE_TOKEN", "GATEWAY_JWT_SECRET", "POS
 # FAIL is the call that fails. OLD_VOLUME is what `docker volume ls` prints.
 DOCKER = """#!/bin/sh
 echo "$*" >> "$CALLS"
+env >> "$CALLS.env"
 case "$*" in "$FAIL"*) exit 1 ;; "volume ls"*) echo "$OLD_VOLUME" ;; esac
 """
 
@@ -90,6 +91,13 @@ def test_it_starts_the_stack_and_says_where_to_go(install):
     assert "from-the-shell-0000" not in r.stdout and "other.example.com" not in r.stdout
 
 
+def test_no_variable_of_the_shell_replaces_one_from_the_file(install, tmp_path):
+    r = install(**dict.fromkeys([*NAMES, "PUBLIC_URL"], "from-the-shell-0000"))
+    assert r.returncode == 0, r.stderr
+    seen = (tmp_path / "calls.env").read_text()
+    assert "OLD_VOLUME=" in seen and "from-the-shell-0000" not in seen
+
+
 def test_it_shows_the_last_address_from_the_file_as_compose_does(install):
     install("--env-only")
     with install.env_file.open("a") as f:
@@ -117,6 +125,13 @@ def test_a_database_without_its_password_stops_the_start(install):
     assert not install.env_file.exists()
     install("--env-only")
     assert install(OLD_VOLUME="lockkeep_postgres").returncode == 0
+
+
+def test_it_looks_for_the_volume_that_compose_makes(install):
+    install()
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    assert not compose["volumes"]["postgres"]   # its own name would replace this
+    assert f"volume ls -q -f name=^{compose['name']}_postgres$" in install.calls()
 
 
 def test_a_failed_look_at_the_volumes_stops_the_start(install):
@@ -150,6 +165,22 @@ def test_compose_file_is_closed_to_the_network_and_needs_every_secret():
     assert {name for name, _ in references} == {*NAMES, "PUBLIC_URL"}
     assert all(rest.startswith(":?") for name, rest in references if name != "PUBLIC_URL")
     assert "CLAUDE_GATEWAY_ALLOW" not in text
+
+
+def test_the_console_and_the_gateway_share_the_keys_and_find_each_other():
+    services = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
+    console, gateway = services["console"], services["gateway"]
+    assert console["environment"]["SECRETS_DIR"] == "/secrets"
+    assert "secrets:/secrets" in console["volumes"]
+    assert "secrets:/secrets:ro" in gateway["volumes"]     # only the console writes there
+    assert console["environment"]["GATEWAY_BASE_URL"] == "http://gateway:8080"
+    # A new name after a restart would have to wait until the old claim is stale.
+    assert gateway["environment"]["POD_NAME"] == "gateway"
+
+
+def test_the_gateway_can_read_the_folder_for_keys_and_others_can_not():
+    made = re.search(r"^RUN install -d (.*) /secrets$", (ROOT / "Dockerfile").read_text(), re.M)
+    assert made[1].split() == ["-o", "10001", "-g", "1000", "-m", "2750"]
 
 
 def test_the_checks_need_no_recent_docker_and_no_log_grows_for_good():

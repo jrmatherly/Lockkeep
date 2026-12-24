@@ -261,6 +261,19 @@ def test_a_key_never_goes_to_another_kind_of_provider():
     assert missing_secrets(add(answers, "foundry key")) == ["provider_main_key"]
 
 
+def test_another_kind_of_provider_drops_the_model_ids_of_the_old_one():
+    answers = check_step("providers", {"action": "add_model", "id": "claude-x", "label": "X",
+                                       "model_main": "x"}, answered())
+    assert add(answers, base_url="https://models.example.com")["models"]
+    assert add(answers, "foundry key")["models"] == []
+
+
+def test_the_support_contact_reaches_the_document():
+    contact = {**ORGANIZATION, "support_contact": "help@example.com"}
+    document = build_document(answered(organization=contact))
+    assert document["site"]["organization"]["support_contact"] == "help@example.com"
+
+
 def test_another_sign_in_provider_drops_the_google_key():
     answers = _with_keys(answered("google"))
     left = check_step("sign_in", SIGN_INS["entra"][0], answers)

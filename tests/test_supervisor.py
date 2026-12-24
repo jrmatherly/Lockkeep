@@ -301,6 +301,21 @@ def test_an_accepted_first_version_survives_a_later_cancel(tmp_path):
     assert h.spawned[-1] == "a: 2\n" and s.current_id == 2
 
 
+@pytest.mark.parametrize("active", [GOOD, {"id": 9, "sha256": "s9", "yaml": "a: 9\n"}],
+                         ids=["the same version", "another version"])
+def test_an_active_version_ends_the_wait_for_a_lost_report(tmp_path, active):
+    """The console had stored the report, so a later cancel must not stop the gateway."""
+    h = Harness(tmp_path, candidate=GOOD)
+    answering(h, None, {"error": 409})
+    s = h.make()
+    s.boot()
+    h.candidate, h.active = None, active
+    s.tick()
+    h.candidate = NEXT                      # cancelled during its try
+    s.tick()
+    assert s.child is not None and s.child.poll() is None
+
+
 def test_a_cancelled_candidate_leaves_a_fallback_pod_running(tmp_path):
     fallback = tmp_path / "fallback.yaml"
     fallback.write_text("fallback: true\n")
@@ -907,6 +922,15 @@ def test_http_fetch_maps_status_codes(monkeypatch):
     monkeypatch.setattr(supervisor.urllib.request, "urlopen", refuse)
     with pytest.raises(supervisor.Unreachable):
         fetch("/internal/config/active")
+
+
+@pytest.mark.parametrize("code, answer", [
+    (401, {"error": 401}), (404, {"error": 404}), (409, {"error": 409}), (500, None), (503, None)])
+def test_http_post_tells_an_answer_from_an_outage(monkeypatch, code, answer):
+    """An answer ends a report, and after an outage it is sent again."""
+    _, post = supervisor._http("http://console", "t")
+    monkeypatch.setattr(supervisor.urllib.request, "urlopen", _http_error(code, b"x"))
+    assert post("/internal/config/1/report", {}) == answer
 
 
 def test_answered_no_active_prefers_last_good_over_the_fallback(tmp_path, sleeps):

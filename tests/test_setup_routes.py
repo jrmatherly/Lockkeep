@@ -1127,6 +1127,19 @@ def test_a_replica_that_tries_a_version_is_not_silent(gateway):
 
 
 @requires_db
+@pytest.mark.parametrize("seconds, state", [(90, "waiting"), (150, "no_gateway")])
+def test_a_gateway_counts_as_gone_two_minutes_after_its_last_poll(gateway, seconds, state):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        poll(c, "active")
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.pod_status "
+                         "SET seen_at = now() - make_interval(secs => %s)", (seconds,))
+        assert status(c)["state"] == state
+
+
+@requires_db
 def test_a_gateway_that_died_during_a_try_can_be_started_again(gateway):
     def offer() -> tuple:
         page = c.get("/setup/finish").text
@@ -1238,6 +1251,25 @@ def test_a_second_publish_cancels_the_waiting_version(gateway):
         assert report(c, 1) == 409
         assert status(c)["version"] == 2 and canary(c) == 2
         assert "doesn't have your last change" not in c.get("/setup/finish").text
+
+
+@requires_db
+def test_a_publish_works_when_the_gateway_has_just_finished_the_waiting_version(
+        gateway, monkeypatch):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        store = c.app.state.store
+        cancel = store.cancel_candidate
+
+        async def too_late(version_id):
+            await store.claim_candidate("p")
+            await store.report_candidate(version_id, "p", True, None)
+            return await cancel(version_id)
+        monkeypatch.setattr(store, "cancel_candidate", too_late)
+        publish(c)
+    assert states() == [(1, "active", "setup"), (2, "candidate", "setup")]
+    assert "cancel" not in [action for action, in rows("action", "audit_events")]
 
 
 @requires_db
@@ -1444,6 +1476,29 @@ def test_a_sign_in_from_before_the_publish_proves_nothing(gateway):
         assert "the clocks of the gateway and the database differ" in refused(r)
         assert 'action="/signin/start"' in r.text and gateway.bearers == []
         assert_open(c)
+
+
+@requires_db
+def test_the_proof_uses_the_groups_of_the_active_version(gateway):
+    """A poll that read the row before the promotion can put the older list back."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        auth.set_admin_groups(["older"])
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_a_token_without_its_time_is_left_to_the_gateway(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins", iat=None)
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert len(gateway.bearers) == 1
 
 
 @requires_db

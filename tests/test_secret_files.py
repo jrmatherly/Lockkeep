@@ -136,6 +136,14 @@ def test_redact_removes_what_a_file_holds(files, value, quoted, secret):
     assert not [s for s in secret if s in text], text
 
 
+def test_redact_removes_every_key_the_older_ones_too(files):
+    files.write(NAME, VALUE)
+    files.write(NAME, f"{VALUE}-second")
+    files.write("oidc_client_secret", "AnotherBatteryStaple")
+    text = files.redact(f"a {VALUE} b {VALUE}-second c AnotherBatteryStaple")
+    assert text == "a [redacted] b [redacted] c [redacted]"
+
+
 def test_redact_leaves_other_text_alone(files, tmp_path):
     assert files.redact("boot: refused") == "boot: refused"
     files.write(NAME, KEY_FILE)
