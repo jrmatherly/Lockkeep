@@ -17,9 +17,10 @@ an entry with a `${NAME}` reference.
 database. Anybody in one of these groups can change what every device gets.
 
 A console with a new database leads every page to its setup, which starts with a setup code. Its log or
-`SETUP_TOKEN` has the code. While no version is active after that, the console has no list and sends
-everybody to **Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The gateway
-then decides what they see, and there are no configuration pages to change anything.
+`SETUP_TOKEN` has the code. The setup ends when the gateway accepts the person who signs in as an admin, and
+its pages are gone after that. If no version is active later, the console has no list and sends everybody to
+**Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The
+gateway then decides what they see, and there are no configuration pages to change anything.
 
 Many providers list only direct membership in the token. If a member of a nested group lands on **Not
 authorized**, add that person to the group directly, or have the provider send nested groups too.

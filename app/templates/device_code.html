@@ -17,6 +17,18 @@
         Open verification page
       </a>
       <p class="form-field__hint" id="status-text" style="margin-top:16px;">Waiting for confirmation&hellip;</p>
+      {% if in_setup %}
+      <div class="signin-help">
+      <h2>If the sign-in fails</h2>
+      <p>The console and the gateway's page don't say why. The gateway's log does, after &ldquo;token exchange failed&rdquo;. Check these answers first:</p>
+      <ul>
+        <li><a href="/setup/sign_in">Sign-in</a>: the client ID and the client secret, and that the provider knows the redirect address on that page.</li>
+        <li><a href="/setup/people">People</a>: whether you are in a group under &ldquo;Who may use Claude&rdquo;.</li>
+      </ul>
+      <p>The gateway takes 10 codes from one address in 10 minutes. After that, wait before you try again.</p>
+      <p><a href="/setup/finish">Back to the setup</a></p>
+      </div>
+      {% endif %}
     </div>
   </div>
 

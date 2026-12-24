@@ -42,14 +42,19 @@ connect.
 
 A pasted key goes to the volume `secrets`, which the gateway reads at `/secrets`.
 
-**The setup can't publish its answers yet.** The sections below need a published version, so they don't work
-on a new database for now.
+On **Finish**, select **Start the gateway with these answers**. Within 20 seconds, the gateway runs with them.
+This is version 1. Then select **Sign in to finish** and **Open verification page**, compare the code, and
+select **This matches my device — continue**. Dex doesn't ask for a password: it signs everybody in as the same
+test person, in the group `authors`. The console opens **Effective spend**, and the setup pages are gone.
+
+To see what a mistake looks like, enter the issuer `http://localhost:5556/dex/wrong` or the admin group
+`Authors` first. **Finish** then says what to correct. Each new start makes another version, so the numbers
+below are higher.
 
 ## Sign in
 
-Open `http://localhost:8090`, select **Sign in through the gateway**, and then **Open verification page**.
-Compare the code and select **This matches my device — continue**. Dex doesn't ask for a password: it signs
-everybody in as the same test person, in the group `authors`. A script does the same, and opens three pages:
+Later, you sign in with **Sign in through the gateway** on `http://localhost:8090`. A script does the same, and
+opens three pages:
 
 ```bash
 .venv/bin/python dev/check_signin.py

@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -21,13 +22,18 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.auth import SESSION_KEY_UNLOCK, may_ask_for_key, may_paste_key, same_origin
+from app.auth import (
+    SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups, decode_jwt_payload_unverified,
+    get_signed_in_admin, may_ask_for_key, may_paste_key, same_origin, use_admin_groups_of)
 from app.config import settings
+from app.control_plane.model import ConfigError, render_checked, sha256_of
 from app.control_plane.secret_files import SecretFile, SecretFiles
 from app.control_plane.setup_checks import address_warning, discovery_problem, redirect_url
 from app.control_plane.setup_document import (
-    PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _rows, check_step,
-    first_unfinished, missing_secrets, needed_secrets)
+    PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _rows, build_document,
+    check_step, first_unfinished, missing_secrets, needed_secrets)
+from app.control_plane.store import Store, StoreError
+from app.gateway_client import GatewayClient, GatewayError
 
 router = APIRouter(prefix="/setup", include_in_schema=False)
 log = logging.getLogger("uvicorn.error")
@@ -77,6 +83,24 @@ NO_FOLDER = ("This console has no folder for keys, because SECRETS_DIR isn't set
 PLAIN_HTTP = ("You can't paste a key here, because this page came over plain HTTP, and others on "
               "the network could read the key.")
 
+ACTOR = "setup"      # nobody is an admin yet. A person is always `oidc:` and an ID
+SILENT_AFTER = timedelta(seconds=60)
+# The start of the gateway's last line, and what it means. While it starts, the gateway asks only
+# its database and the sign-in provider.
+KNOWN_FAILURES = {
+    r"expected 200 OK, got: ": "The sign-in provider's address is probably wrong. A server "
+    "answered there, but not with a sign-in service. Check the address on Sign-in.",
+    r"getaddrinfo |connect E|outgoing request timed out": "An address doesn't answer. It is "
+    "probably the sign-in provider's. Check it on Sign-in, and check that the gateway's network "
+    "can reach it.",
+    r"could not connect to Postgres": "The gateway can't connect to its database. Check "
+    "GATEWAY_POSTGRES_URL on the gateway.",
+    r"ENOENT: no such file or directory, open '/secrets/": "The gateway doesn't see a key that "
+    "the console saved. The folder in the console's SECRETS_DIR must be the gateway's /secrets.",
+    r"undefined env var in config: ": "A variable isn't set on the gateway. The last line below "
+    "names it.",
+}
+
 
 # ---- the state and the lock ----
 
@@ -106,6 +130,11 @@ def _code_mark(request: Request) -> str:
 def _is_unlocked(request: Request) -> bool:
     return hmac.compare_digest(str(request.session.get(SESSION_KEY_UNLOCK)).encode(),
                                _code_mark(request).encode())
+
+
+def setup_unlocked(request: Request) -> bool:
+    """Whether this person is in the middle of the setup."""
+    return setup_state(request) != "closed" and _is_unlocked(request)
 
 
 def _require_open(request: Request) -> None:
@@ -161,7 +190,7 @@ def _key_files(must_read: bool = False) -> dict[str, SecretFile]:
     except OSError as e:
         log.warning("the folder for keys can't be read: %s", type(e).__name__)
         if must_read:
-            raise StepError("The console can't read its folder for keys, so nothing was saved. "
+            raise StepError("The console can't read its folder for keys, so nothing changed. "
                             "Check that the folder in SECRETS_DIR exists and lets the console's "
                             "user read it") from None
         return {}
@@ -224,7 +253,7 @@ def _provider_form(request: Request, providers: list[dict], typed: dict | None) 
 
 
 def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str] | None = None,
-               error: str | None = None) -> HTMLResponse:
+               error: str | None = None, **more) -> HTMLResponse:
     may_ask = may_ask_for_key(request)
     unfinished = first_unfinished(answers, may_ask)
     forms = {name: _form_of(answers.get(name)) for name in STEPS}
@@ -252,7 +281,7 @@ def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str]
         "labels": LABELS, "key_names": KEY_NAMES, "key_field": KEY_FIELD, "missing": missing,
         "saved": saved, "may_ask": may_ask,
         "no_key": PLAIN_HTTP if settings.secrets_dir else NO_FOLDER,
-        "no_key_is_http": bool(settings.secrets_dir),
+        "no_key_is_http": bool(settings.secrets_dir), **more,
     }
     if step == "providers":
         context["row"] = _provider_form(request, providers, typed)
@@ -314,9 +343,178 @@ def _save_keys(request: Request, step: str, form: dict, pasted: dict, answers: d
     answers["secrets"] = {**(old if isinstance(old, dict) else {}), **written}
 
 
+# ---- publish, prove and lock ----
+
+def plain_failure(failure: str) -> str | None:
+    """What a failure means, or None when it isn't a known one."""
+    # The part about the previous config says nothing about these answers.
+    tried = failure.partition("--- restore stderr")[0]
+    line = re.search("^claude gateway: (.*)", tried, re.M)
+    return next((meaning for start, meaning in KNOWN_FAILURES.items()
+                 if line and re.match(start, line[1])), None)
+
+
+def sign_in_digest(document: dict) -> str:
+    """Stands for the sign-in settings that a person has proven. They hold no secret, only a
+    reference to one."""
+    oidc = json.dumps(document["gateway"]["oidc"], sort_keys=True)
+    return hashlib.sha256(oidc.encode()).hexdigest()
+
+
+async def _published(store: Store) -> dict | None:
+    """The version of the setup that the gateway tries, refused or runs."""
+    return next((v for v in await store.list_versions(1) if v["created_by"] == ACTOR
+                 and v["state"] in ("candidate", "failed", "active")), None)
+
+
+async def _progress(store: Store, version: dict) -> str:
+    if version["state"] != "candidate":
+        return version["state"]
+    return "waiting" if await store.gateway_polls() else "no_gateway"
+
+
+def _is_changed(answers: dict, version: dict) -> bool:
+    """Whether the answers now give another document than this version."""
+    try:
+        document = build_document(answers)
+    except (StepError, ConfigError):
+        return True
+    return json.loads(json.dumps(document)) != version["document"]
+
+
+async def _finish_page(request: Request, error: str | None = None, **more) -> HTMLResponse:
+    store, answers = request.app.state.store, await _answers(request)
+    if version := await _published(store):
+        more |= {
+            "version": version, "progress": await _progress(store, version),
+            "is_changed": _is_changed(answers, version),
+            "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
+            "meaning": plain_failure(version["failure"] or "")}
+    return _step_page(request, "finish", answers, error=error, **more)
+
+
 @router.get("/finish", dependencies=[Depends(require_setup)])
 async def finish_page(request: Request):
-    return _step_page(request, "finish", await _answers(request))
+    return await _finish_page(request)
+
+
+async def _publish(request: Request) -> None:
+    """Make a version of the answers and hand it to the gateway. Raises before it stores
+    anything when the answers can't be used."""
+    store = request.app.state.store
+    answers = await _answers(request, to_save=True)
+    # Without a pasted key, the gateway's variables must have it, and only the gateway sees them.
+    step = first_unfinished(answers, may_paste_key(request))
+    if step == "secrets":
+        names = ", ".join(name.upper() for name in missing_secrets(answers))
+        raise StepError(f"These keys are missing: {names}")
+    if step:
+        raise StepError(f"The step {STEP_NAMES[step]} needs an answer")
+    document = build_document(answers)
+    rendered = render_checked(document)
+    waiting = next((v for v in await store.list_versions(1) if v["state"] == "candidate"), None)
+    if waiting and waiting["created_by"] != ACTOR:
+        raise StepError("Another version waits for the gateway, and the setup didn't publish it. "
+                        "Start again when the gateway has tried it")
+    if waiting:
+        with contextlib.suppress(StoreError):    # the gateway has just tried it
+            await store.cancel_candidate(waiting["id"])
+            await store.audit(ACTOR, "cancel", waiting["id"], {})
+    version = await store.create_version(document, rendered, sha256_of(rendered), ACTOR,
+                                         "first setup")
+    await store.audit(ACTOR, "publish", version["id"], {})
+    await store.submit_candidate(version["id"])
+
+
+@router.post("/publish", dependencies=[Depends(require_setup)])
+async def publish(request: Request):
+    async with request.app.state.setup_lock:
+        _require_open(request)
+        try:
+            await _publish(request)
+        except (StepError, ConfigError, StoreError) as e:
+            return await _finish_page(request, f"{_readable(str(e))}.")
+    return RedirectResponse("/setup/finish#gateway", status_code=303)
+
+
+@router.get("/status", dependencies=[Depends(require_setup)])
+async def status(request: Request):
+    store = request.app.state.store
+    if not (version := await _published(store)):
+        raise HTTPException(404, "nothing is published yet")
+    return {"state": await _progress(store, version), "version": version["id"],
+            "failure": version["failure"]}
+
+
+def _is_older(admin: SignedInAdmin, version: dict) -> bool:
+    """Whether the person signed in before this version ran. Such a sign-in says nothing about its
+    settings: a wrong client secret stops the next one, and the token still works."""
+    issued = decode_jwt_payload_unverified(admin.token).get("iat")
+    return isinstance(issued, (int, float)) and issued < int(version["published_at"].timestamp())
+
+
+def _refusal(admin: SignedInAdmin) -> dict:
+    """The groups of a person whom the gateway doesn't take as an admin, the groups that it wants,
+    and what to do."""
+    groups = [g for g in admin.groups if isinstance(g, str)] if isinstance(
+        admin.groups, list) else []
+    wanted = admin_groups()
+    if not groups:
+        hint = ("Your sign-in provider sent no groups. Check the provider's own settings for "
+                "groups, and the choice on Sign-in.")
+    elif admin.is_admin:
+        hint = ("You are in the right group, so the gateway may still be starting. Try again in a "
+                "few seconds. If that doesn't help, sign in again.")
+    elif {g.casefold() for g in groups} & {g.casefold() for g in wanted}:
+        hint = ("They differ only in upper and lower case, and that counts. Enter the group "
+                "exactly as your sign-in has it.")
+    elif any(map(_is_object_id, groups)) and not any(map(_is_object_id, wanted)):
+        hint = ("Your provider sends the ID of a group, not its name. Enter the group's object "
+                "ID.")
+    else:
+        hint = "Neither list has a group of the other. Enter one of your groups."
+    return {"groups": groups, "wanted": wanted, "hint": hint, "fits": admin.is_admin}
+
+
+def _is_object_id(group: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", group))
+
+
+@router.get("/proof", dependencies=[Depends(require_setup)])
+async def proof(request: Request):
+    """Close the setup when the gateway takes the signed-in person as an admin."""
+    state = request.app.state
+    # Held to the end. While nobody can publish and no version waits, the active one stays.
+    async with state.setup_lock:
+        _require_open(request)
+        if not (admin := get_signed_in_admin(request)):
+            return await _finish_page(request, "You aren't signed in, or your sign-in has ended. "
+                                               "Sign in at the end of this page.")
+        versions = {v["state"]: v for v in await state.store.list_versions(1)}
+        active = versions.get("active")
+        if "candidate" in versions or not active or active["created_by"] != ACTOR:
+            return await _finish_page(request, "The gateway doesn't run your answers yet. Wait "
+                                               "until it does, then sign in again.")
+        if _is_older(admin, active):
+            return await _finish_page(request, "You signed in before the gateway started with "
+                                               "these answers. Sign in again at the end of this "
+                                               "page.")
+        use_admin_groups_of(active["document"])  # a poll may have put an older list back
+        if not admin.is_admin:
+            return await _finish_page(request, "You signed in, but you aren't in a group that may "
+                                               "change settings.", refusal=_refusal(admin))
+        try:
+            await GatewayClient(bearer_token=admin.token).list_spend_limits(limit=1)
+        except GatewayError as e:
+            if e.status_code in (401, 403):
+                return await _finish_page(request, f"The gateway refused you as an admin: "
+                                                   f"{e.message}", refusal=_refusal(admin))
+            return await _finish_page(request, f"The gateway didn't refuse you, but it gave no "
+                                               f"answer either. {e.message}", try_proof=True)
+        await state.store.complete_setup(f"oidc:{admin.sub}", sign_in_digest(active["document"]))
+        state.setup_state = "closed"
+    request.session.pop(SESSION_KEY_UNLOCK, None)
+    return RedirectResponse("/spend/dashboard", status_code=303)
 
 
 # These two match any name, so a route with a fixed name goes above them.

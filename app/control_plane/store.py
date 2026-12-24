@@ -53,6 +53,9 @@ STALE_CLAIM = "5 minutes"
 # the table, PRUNE_POD is the knob -- never STALE_POD.
 STALE_POD = "10 minutes"
 PRUNE_POD = "24 hours"
+# The first setup tells a person after this time that no gateway asks for a config. A replica that
+# tries a version doesn't poll for a minute or two.
+QUIET_POD = "2 minutes"
 
 # A firewall can drop an idle connection without telling either side. The keepalives stop it from
 # doing so. If it happens anyway, the query fails after 10 s (in ms, on Linux only), and not after
@@ -233,6 +236,15 @@ class Store:
                 "FROM control_plane.pod_status ORDER BY pod"
             )
             return await cur.fetchall()
+
+    async def gateway_polls(self) -> bool:
+        """Whether any replica has asked for its config lately."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM control_plane.pod_status "
+                f"WHERE seen_at > now() - interval '{QUIET_POD}') AS polls"
+            )
+            return (await cur.fetchone())["polls"]
 
     async def submit_candidate(self, version_id: int) -> dict:
         async with self._pool.connection() as conn:

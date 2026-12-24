@@ -40,7 +40,7 @@ from app.config import settings
 from app.control_plane.internal_api import _db_error
 from app.control_plane.internal_api import router as internal_router
 from app.control_plane.routes import router as config_router
-from app.control_plane.setup_routes import open_setup, setup_state
+from app.control_plane.setup_routes import open_setup, setup_state, setup_unlocked
 from app.control_plane.setup_routes import router as setup_router
 from app.control_plane.store import Store
 from app.gateway_client import GatewayClient, GatewayError
@@ -186,14 +186,19 @@ async def signin_page(request: Request):
 @app.post("/signin/start")
 async def signin_start(request: Request):
     client = GatewayClient()
+    in_setup = setup_unlocked(request)
     try:
         device = await client.start_device_authorization()
     except GatewayError as e:
-        return templates.TemplateResponse(
-            request, "signin.html", {"error": f"Could not start sign-in: {e.message}"})
+        why = e.message
+        if e.status_code == 429:                 # the gateway counts by address, so for everybody
+            why = ("the gateway has had too many sign-ins from this console. Wait up to 10 "
+                   "minutes, then try again.")
+        return templates.TemplateResponse(request, "signin.html", {
+            "error": f"Could not start sign-in: {why}", "in_setup": in_setup})
     _pending_devices[device.device_code] = {"device": device}
     return templates.TemplateResponse(
-        request, "device_code.html", {"device": device, "admin": None}
+        request, "device_code.html", {"device": device, "admin": None, "in_setup": in_setup}
     )
 
 
@@ -230,6 +235,8 @@ async def signin_poll(request: Request):
         return JSONResponse({"status": "error", "message": (
             "Your sign-in token is too large for a browser cookie, because you are in too many "
             "groups. Your identity provider can limit the groups that it sends.")})
+    if setup_unlocked(request):                  # it also explains a wrong group
+        return JSONResponse({"status": "complete", "redirect": "/setup/proof"})
     if not admin.is_admin:
         return JSONResponse({"status": "complete", "redirect": "/not-authorized"})
     return JSONResponse({"status": "complete", "redirect": "/spend/dashboard"})

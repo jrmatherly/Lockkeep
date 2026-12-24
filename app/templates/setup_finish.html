@@ -14,8 +14,28 @@
 {% block content %}
 <div class="page-header">
   <h1>Check your answers</h1>
-  <p class="page-header__description">You can go back to any step. Nothing reaches the gateway yet.</p>
+  <p class="page-header__description">You can go back to any step. {% if version %}<a href="#gateway">The end of this page</a> shows what the gateway does with your answers.{% else %}When everything is right, <a href="#gateway">start the gateway</a> at the end of this page.{% endif %}</p>
 </div>
+{% if try_proof %}
+<p><a class="btn btn--primary" href="/setup/proof">Try again</a></p>
+{% endif %}
+{% if refusal %}
+<div class="container">
+  <div class="container__header"><h2>Your groups</h2></div>
+  <div class="container__body">
+    <p>{{ refusal.hint }}</p>
+    <dl class="setup-summary" id="your-groups">
+      {{ item("Groups in your sign-in", refusal.groups|join("\n"), "None") }}
+      {{ item("Groups that may change settings", refusal.wanted|join("\n"), "None") }}
+    </dl>
+    {% if refusal.fits %}
+    <p><a href="/setup/proof">Try again</a></p>
+    {% else %}
+    <p>To correct it, change the group on <a href="/setup/people">People</a>, start the gateway again, and sign in again.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 {% if unfinished %}
 <div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.</div>
 {% endif %}
@@ -73,4 +93,36 @@
 {{ item("Keys", "All saved") }}
 {% endfor %}
 {% endcall %}
+
+<div class="container" id="gateway">
+  <div class="container__header"><h2>The gateway</h2></div>
+  <div class="container__body">
+    {% if not version %}
+    <p>The gateway tries your answers. If it can't start with them, you see why and can correct them.</p>
+    {% elif progress in ("waiting", "no_gateway") %}
+    <div data-setup-wait>
+      <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
+      <div class="alert alert--warning" role="status" data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}><strong>No gateway has asked for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more.</div>
+      <noscript><p><a href="/setup/finish#gateway">Check again</a></p></noscript>
+    </div>
+    {% elif progress == "failed" %}
+    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {{ meaning or "" }} Correct this, then start it again.</div>
+    <p id="failure-name">What the gateway said:</p>
+    <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
+    {% elif not is_changed %}
+    <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close for good.</p>
+    <form method="post" action="/signin/start">
+      <button type="submit" class="btn btn--primary">Sign in to finish</button>
+    </form>
+    {% endif %}
+    {% if version and is_changed %}
+    <div class="alert alert--info">The gateway doesn't have your last change yet. Start it again to use the change.</div>
+    {% endif %}
+    {% if not version or progress == "failed" or is_changed %}
+    <form method="post" action="/setup/publish">
+      <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

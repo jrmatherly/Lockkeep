@@ -841,6 +841,14 @@ details.raw-json pre {
   padding: var(--space-s);
   white-space: pre-wrap;
 }
+.signin-help {
+  text-align: left;
+}
+.setup-failure {
+  max-height: 320px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 
 /* ---- Narrow screens ----
    Beside a 240px side nav a phone leaves the content about 44px, and every form pushed the

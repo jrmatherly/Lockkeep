@@ -1,5 +1,6 @@
 """The setup pages: who gets in, what is saved, and where a pasted key may appear."""
 import asyncio
+import hashlib
 import html
 import json
 import logging
@@ -11,6 +12,7 @@ import types
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import psycopg
 import pytest
 import yaml
@@ -18,12 +20,14 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from app import auth, main
+from app.auth import admin_groups_of as real_admin_groups_of
 from app.auth import may_paste_key, same_origin
 from app.control_plane import setup_routes
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
                                               build_document, missing_secrets)
 from app.control_plane.store import Store
+from app.gateway_client import GatewayClient, GatewayError
 from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
 from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
                                        SIGN_INS)
@@ -332,7 +336,7 @@ def test_the_unlock_counts_in_the_size_of_the_cookie():
 def test_a_form_from_another_place_is_refused(first_run, monkeypatch):
     monkeypatch.setattr(main.settings, "public_url", LOCAL)
     posts = {r.path for r in setup_routes.router.routes if "POST" in r.methods}
-    assert posts >= {"/setup/unlock", "/setup/{step}"}
+    assert posts >= {"/setup/unlock", "/setup/publish", "/setup/{step}"}
     with client(origin=None) as c:
         for origin in (None, "null", "https://other.example.com", "http://localhost:9000"):
             headers = {"Origin": origin} if origin else {}
@@ -964,3 +968,473 @@ def test_every_choice_has_a_name_on_the_page():
     assert set(setup_routes.STEP_NAMES) == set(STEPS)
     choices = {(p, a) for p, spec in PROVIDER_FIELDS.items() for a in spec["auth"]}
     assert set(setup_routes.AUTH_CHOICES) == choices
+
+
+# ---- publish, prove and lock ----
+
+SUPERVISOR = {"Authorization": "Bearer test-supervisor-token"}
+NO_LIMITS = {"data": []}
+
+
+@pytest.fixture
+def gateway(first_run, monkeypatch):
+    """The gateway's admin API gives `answer`, and the console reads the real admin groups."""
+    fake = types.SimpleNamespace(answer=lambda: httpx.Response(200, json=NO_LIMITS), bearers=[])
+
+    async def handle(self, request):
+        assert request.url.path == "/v1/organizations/spend_limits"
+        fake.bearers.append(request.headers["authorization"])
+        return fake.answer()
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    monkeypatch.setattr(auth, "admin_groups_of", real_admin_groups_of)
+    return fake
+
+
+def refusal(status: int, message: str = "not allowed"):
+    return lambda: httpx.Response(status, json={
+        "error": {"type": "authentication_error", "message": message}})
+
+
+def answer_all(c: TestClient, **people) -> None:
+    unlock(c)
+    for step in STEPS[:-1]:
+        pasted = {"sign_in": {"paste_client_secret": KEY}, "providers": {"paste_api_key": KEY},
+                  "people": people}
+        assert save(c, step, **pasted.get(step, {})).status_code == 303
+
+
+def publish(c: TestClient) -> None:
+    assert location(c.post("/setup/publish")) == "/setup/finish#gateway"
+
+
+def poll(c: TestClient, what: str = "candidate"):
+    return c.get(f"/internal/config/{what}", params={"pod": "p"}, headers=SUPERVISOR)
+
+
+def report(c: TestClient, version: int, failure: str | None = None) -> int:
+    return c.post(f"/internal/config/{version}/report", headers=SUPERVISOR,
+                  json={"pod": "p", "ok": failure is None, "failure": failure}).status_code
+
+
+def canary(c: TestClient, failure: str | None = None) -> int:
+    """What the supervisor does with a version. Gives its ID."""
+    poll(c, "active")
+    version = poll(c).json()["id"]
+    assert report(c, version, failure) == 200
+    return version
+
+
+def sign_in(c: TestClient, *groups: str, issued: float = 60, **claims) -> str:
+    """Finish a sign-in at the gateway, `issued` seconds from now. Gives the page that follows."""
+    async def token(self, device_code):
+        return {"access_token": gateway_token({
+            "sub": "person-1", "groups": list(groups), "iat": time.time() + issued, **claims})}
+    main._pending_devices["device"] = {}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(GatewayClient, "poll_token", token)
+        r = c.post("/signin/poll", json={"device_code": "device"}).json()
+    assert r["status"] == "complete"
+    return r["redirect"]
+
+
+def rows(columns: str, table: str) -> list[tuple]:
+    with psycopg.connect(TEST_DB) as conn:
+        return conn.execute(f"SELECT {columns} FROM control_plane.{table} ORDER BY id").fetchall()
+
+
+def states() -> list[tuple]:
+    return rows("id, state, created_by", "config_versions")
+
+
+def status(c: TestClient) -> dict:
+    return c.get("/setup/status").json()
+
+
+def assert_open(c: TestClient) -> None:
+    assert c.get("/setup/finish").status_code == 200 and answers()
+    assert "setup_complete" not in [action for action, in rows("action", "audit_events")]
+
+
+@requires_db
+def test_the_setup_publishes_its_answers(gateway):
+    with client() as c:
+        answer_all(c)
+        assert c.get("/setup/status").status_code == 404
+        assert 'action="/setup/publish"' in c.get("/setup/finish").text
+        publish(c)
+        assert states() == [(1, "candidate", "setup")]
+        assert rows("actor, action, version_id", "audit_events") == [("setup", "publish", 1)]
+        assert rows("document", "config_versions")[0][0] == build_document(answers())
+        assert KEY not in str(rows("*", "config_versions"))
+        assert status(c) == {"state": "no_gateway", "version": 1, "failure": None}
+        poll(c, "active")
+        assert status(c) == {"state": "waiting", "version": 1, "failure": None}
+        page = c.get("/setup/finish").text
+        assert "data-setup-wait" in page and "Check again" in page
+        assert 'action="/signin/start"' not in page and 'action="/setup/publish"' not in page
+        canary(c)
+        assert status(c) == {"state": "active", "version": 1, "failure": None}
+        page = c.get("/setup/finish").text
+        assert 'action="/signin/start"' in page and "data-setup-wait" not in page
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - interval '3 min'")
+        assert status(c)["state"] == "active"
+        publish(c)
+        assert status(c)["state"] == "no_gateway"
+
+
+@requires_db
+@pytest.mark.parametrize("seconds, shown", [(5, False), (70, True)])
+def test_a_silent_gateway_gets_a_list_of_what_to_check(gateway, seconds, shown):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.config_versions "
+                         "SET state_at = now() - make_interval(secs => %s)", (seconds,))
+        page = c.get("/setup/finish").text
+        block = re.search(r'<div[^>]*data-setup-silent( hidden)?>(.*?)</div>', page, re.S)
+        assert (block[1] is None) == shown
+        assert "CONTROL_PLANE_URL" in block[2] and "CONTROL_PLANE_TOKEN" in block[2]
+
+
+@requires_db
+@pytest.mark.parametrize("problem, message", [
+    ("no key", "OIDC_CLIENT_SECRET"), ("no answer", "People"),
+    ("no folder", "can't read its folder")])
+def test_an_unfinished_setup_publishes_nothing(first_run, gateway, monkeypatch, problem, message):
+    with client() as c:
+        answer_all(c)
+        if problem == "no key":
+            (first_run / answers()["secrets"]["oidc_client_secret"]).unlink()
+        elif problem == "no answer":
+            left = {k: v for k, v in answers().items() if k != "people"}
+            with psycopg.connect(TEST_DB, autocommit=True) as conn:
+                conn.execute("UPDATE control_plane.setup SET answers = %s", (json.dumps(left),))
+        else:
+            monkeypatch.setattr(main.settings, "secrets_dir", str(first_run / "none"))
+        text = refused(c.post("/setup/publish"))
+        assert message in text and "PROVIDER_MAIN_KEY" not in text
+    assert states() == [] and rows("action", "audit_events") == []
+
+
+@requires_db
+@pytest.mark.parametrize("why", ["no folder", "plain HTTP"])
+def test_keys_from_variables_are_left_to_the_gateway(gateway, monkeypatch, why):
+    origin = LOCAL
+    if why == "no folder":
+        monkeypatch.setattr(main.settings, "secrets_dir", "")
+    else:
+        origin = "http://console.example.com"
+        monkeypatch.setattr(main.settings, "public_url", origin)
+    with client(origin=origin) as c:
+        unlock(c)
+        for step in STEPS[:-1]:
+            save(c, step)
+        publish(c)
+        failure = "claude gateway: undefined env var in config: OIDC_CLIENT_SECRET"
+        canary(c, failure)
+        page = c.get("/setup/finish").text
+        assert failure in page and "variable" in page
+
+
+@requires_db
+def test_a_second_publish_cancels_the_waiting_version(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        assert poll(c).json()["id"] == 1               # a replica tries it already
+        save(c, "people", admin_groups="other")
+        assert "doesn't have your last change" in c.get("/setup/finish").text
+        publish(c)
+        assert states() == [(1, "draft", "setup"), (2, "candidate", "setup")]
+        assert rows("actor, action, version_id", "audit_events") == [
+            ("setup", "publish", 1), ("supervisor:p", "canary_claim", 1), ("setup", "cancel", 1),
+            ("setup", "publish", 2)]
+        assert report(c, 1) == 409
+        assert status(c)["version"] == 2 and canary(c) == 2
+        assert "doesn't have your last change" not in c.get("/setup/finish").text
+
+
+@requires_db
+def test_a_waiting_version_of_somebody_else_is_left_alone(gateway):
+    async def other():
+        s = await Store.open(TEST_DB)
+        await s.create_version({"x": "private"}, "x", "sha", "oidc:other", "")
+        await s.submit_candidate(1)
+        await s.close()
+    asyncio.run(other())
+    with client() as c:
+        answer_all(c)
+        text = refused(c.post("/setup/publish"))
+        assert "Another version" in text and "private" not in text and "oidc:other" not in text
+        assert c.get("/setup/status").status_code == 404
+        assert states() == [(1, "candidate", "oidc:other")]
+        # One that is active isn't the setup's, so nobody can finish with it.
+        canary(c)
+        assert sign_in(c, "admins") == "/setup/proof"
+        assert "doesn't run your answers" in refused(c.get("/setup/proof"))
+        assert gateway.bearers == []
+        assert_open(c)
+
+
+@requires_db
+def test_a_failed_version_shows_the_reason_and_can_be_corrected(gateway):
+    failure = "claude gateway: expected 200 OK, got: 404 Not Found\n<script>x</script>"
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c, failure)
+        assert status(c) == {"state": "failed", "version": 1, "failure": failure}
+        page = c.get("/setup/finish").text
+        assert html.escape(failure) in page and "<script>x" not in page
+        assert "sign-in provider" in page and 'action="/setup/publish"' in page
+        assert 'action="/signin/start"' not in page
+        assert set(answers()) == {*STEPS}
+        changed = "doesn't have your last change"
+        assert changed not in page
+        save(c, "sign_in", issuer="https://id.example.com/right", paste_client_secret=KEY)
+        assert changed in c.get("/setup/finish").text
+        publish(c)
+        assert canary(c) == 2 and status(c)["state"] == "active"
+
+
+@pytest.mark.parametrize("failure, known", [
+    ("claude gateway: getaddrinfo ENOTFOUND id.example.com", "address"),
+    ("claude gateway: connect ECONNREFUSED 192.0.2.10:443", "address"),
+    ("claude gateway: outgoing request timed out after 3500ms", "address"),
+    ("claude gateway: expected 200 OK, got: 404 Not Found", "address"),
+    ("claude gateway: could not connect to Postgres: Failed", "GATEWAY_POSTGRES_URL"),
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "SECRETS_DIR"),
+    ("claude gateway: undefined env var in config: X", "variable"),
+    ("claude gateway: something new", None),
+    ("[gateway] info: expected 200 OK, got: 404", None),
+    ("did not become ready\n--- restore stderr (last lines) ---\n"
+     "claude gateway: undefined env var in config: X", None),
+])
+def test_only_a_known_failure_gets_a_plain_sentence(failure, known):
+    said = setup_routes.plain_failure(f"gateway exited with status 1\nfirst line\n{failure}")
+    assert (known in said) if known else said is None
+
+
+@requires_db
+def test_the_proof_finishes_the_setup_for_good(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        assert sign_in(c, "admins", "other") == "/setup/proof"
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert gateway.bearers == [f"Bearer {gateway_token_of(c)}"]
+        assert auth.SESSION_KEY_UNLOCK not in session_of(c)
+        with psycopg.connect(TEST_DB) as conn:
+            row = conn.execute("SELECT answers, completed_by, proven_sign_in, completed_at "
+                               "FROM control_plane.setup").fetchone()
+        document = rows("document", "config_versions")[0][0]
+        assert row[:3] == ({}, "oidc:person-1", setup_routes.sign_in_digest(document)) and row[3]
+        assert rows("actor, action", "audit_events")[-1] == ("oidc:person-1", "setup_complete")
+        for path in ("", "/finish", "/status", "/proof", "/publish", "/unlock", *(
+                f"/{step}" for step in STEPS)):
+            assert c.get(f"/setup{path}").status_code == 404, path
+            assert c.post(f"/setup{path}").status_code in (404, 405), path
+        assert c.get("/config").status_code == 200
+    with client() as c:                                # a restart
+        assert c.get("/setup").status_code == 404
+
+
+def session_of(c: TestClient) -> dict:
+    return json.loads(auth._b64url_decode(c.cookies["session"].split(".")[0]))
+
+
+def gateway_token_of(c: TestClient) -> str:
+    return session_of(c)[auth.SESSION_KEY_TOKEN]
+
+
+def test_the_digest_covers_the_whole_sign_in_section_and_nothing_else():
+    oidc = {"issuer": "https://id.example.com", "client_id": "é"}
+    digest = setup_routes.sign_in_digest({"gateway": {"oidc": oidc}})
+    assert digest == hashlib.sha256(json.dumps(oidc, sort_keys=True).encode()).hexdigest()
+    turned = {"gateway": {"oidc": dict(reversed(oidc.items())), "admin": 1}, "site": 1}
+    assert setup_routes.sign_in_digest(turned) == digest
+    assert setup_routes.sign_in_digest({"gateway": {"oidc": {**oidc, "scopes": []}}}) != digest
+
+
+@requires_db
+def test_two_proofs_at_once_finish_it_once(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        with ThreadPoolExecutor() as pool:
+            found = list(pool.map(lambda _: c.get("/setup/proof").status_code, range(3)))
+        assert sorted(found) == [303, 404, 404]
+        assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
+
+
+@requires_db
+@pytest.mark.parametrize("status_code", [401, 403])
+@pytest.mark.parametrize("groups, wanted, hint", [
+    (["staff", "<b>x</b>"], "admins", "Neither"),
+    (["Admins"], "admins", "upper and lower case"),
+    (["00000000-0000-4000-8000-000000000001"], "admins", "object ID"),
+    ([], "admins", "sent no groups"),
+    (["admins"], "admins", "The gateway refused"),
+])
+def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, hint):
+    gateway.answer = refusal(status_code, "<i>no</i>")
+    with client() as c:
+        answer_all(c, admin_groups=wanted)
+        publish(c)
+        canary(c)
+        assert sign_in(c, *groups) == "/setup/proof"
+        r = c.get("/setup/proof")
+        assert refused(r)
+        lists = re.search(r'id="your-groups">(.*?)</dl>', r.text, re.S)[1]
+        for group in (*groups, wanted):
+            assert html.escape(group) in lists
+        assert "<b>x" not in r.text and "<i>no" not in r.text
+        assert hint in r.text
+        assert ("change the group on" in r.text) == (groups != [wanted])
+        assert_open(c)
+        # The corrected group works after a new publish and a new sign-in.
+        gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
+        save(c, "people", admin_groups="right")
+        publish(c)
+        canary(c)
+        sign_in(c, "right", issued=120)
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+@pytest.mark.parametrize("groups", [("new",), ("admins",), ("admins", "new")])
+def test_nobody_finishes_while_a_version_waits(gateway, groups):
+    """The gateway already runs the waiting version, or will soon, with other groups."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        assert sign_in(c, *groups) == "/setup/proof"
+        assert "doesn't run your answers" in refused(c.get("/setup/proof"))
+        canary(c)
+        save(c, "people", admin_groups="new")
+        publish(c)
+        poll(c)
+        sign_in(c, *groups)
+        r = c.get("/setup/proof")
+        assert "Wait" in refused(r) and "data-setup-wait" in r.text
+        assert_open(c)
+        canary(c)
+        sign_in(c, *groups)
+        done = c.get("/setup/proof").status_code == 303
+        assert done == ("new" in groups)
+
+
+@requires_db
+def test_a_sign_in_from_before_the_publish_proves_nothing(gateway):
+    """The new version may have a client secret that lets nobody in, and a token outlives it."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins", issued=-60)
+        r = c.get("/setup/proof")
+        assert "before the gateway started with these answers" in refused(r)
+        assert 'action="/signin/start"' in r.text and gateway.bearers == []
+        assert_open(c)
+
+
+@requires_db
+@pytest.mark.parametrize("answer", ["refused", "error", "busy"])
+def test_a_gateway_that_does_not_answer_refuses_nobody(gateway, answer):
+    def fail():
+        raise httpx.ConnectError("connection refused")
+    gateway.answer = {"refused": fail, "error": refusal(502, "bad <gateway>"),
+                      "busy": refusal(429)}[answer]
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        r = c.get("/setup/proof")
+        assert "didn't refuse you" in refused(r) and 'id="your-groups"' not in r.text
+        assert 'href="/setup/proof"' in r.text and "<gateway>" not in r.text
+        assert_open(c)
+        gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_only_somebody_with_the_code_can_finish(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        with TestClient(main.app, base_url=LOCAL, follow_redirects=False) as other:
+            assert sign_in(other, "admins") == "/spend/dashboard"
+            assert location(other.get("/spend/dashboard")) == "/setup"
+            for path in ("/setup/proof", "/setup/status", "/setup/finish"):
+                assert location(other.get(path)) == "/setup"
+            assert location(other.post("/setup/publish", headers={"Origin": LOCAL})) == "/setup"
+
+
+@requires_db
+def test_the_proof_needs_a_sign_in_that_has_not_ended(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        assert "sign in" in refused(c.get("/setup/proof")).lower()
+        sign_in(c, "admins", exp=time.time() - 1)
+        assert "sign in" in refused(c.get("/setup/proof")).lower()
+        assert gateway.bearers == []
+        assert_open(c)
+
+
+@requires_db
+@pytest.mark.parametrize("path", ["publish", "proof"])
+def test_what_waited_for_the_end_of_the_setup_does_nothing(gateway, path):
+    with client() as c, ThreadPoolExecutor() as pool:
+        answer_all(c)
+        state = c.app.state
+        c.portal.call(state.setup_lock.acquire)
+        waiting = pool.submit(c.request, "POST" if path == "publish" else "GET", f"/setup/{path}")
+        time.sleep(0.3)
+        assert not waiting.done()
+        state.setup_state = "closed"
+        c.portal.call(state.setup_lock.release)
+        assert waiting.result().status_code == 404
+    assert states() == []
+
+
+@requires_db
+def test_a_database_error_of_the_publish_leads_back_to_it(gateway, monkeypatch):
+    async def fail(*args):
+        raise psycopg.OperationalError("connection lost")
+    with client() as c:
+        answer_all(c)
+        monkeypatch.setattr(c.app.state.store, "create_version", fail)
+        r = c.post("/setup/publish")
+        assert r.status_code == 503 and 'href="/setup/finish">Try again' in r.text
+
+
+@requires_db
+def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
+    async def start(self):
+        return types.SimpleNamespace(
+            device_code="device", user_code="ABCD", expires_in=600, interval=5,
+            verification_uri="https://gateway.example.com/device",
+            verification_uri_complete="https://gateway.example.com/device?user_code=ABCD")
+
+    async def busy(self):
+        raise GatewayError(429, "slow_down", "too many", None)
+    with client() as c:
+        monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
+        assert "client secret" not in c.post("/signin/start").text
+        unlock(c)
+        page = c.post("/signin/start").text
+        assert "client secret" in page and "Who may use Claude" in page
+        assert 'href="/setup/finish"' in page and "10 codes" in page
+        monkeypatch.setattr(GatewayClient, "start_device_authorization", busy)
+        page = c.post("/signin/start").text
+        assert "10 minutes" in page and 'href="/setup/finish"' in page
+        assert 'http-equiv="refresh"' not in page

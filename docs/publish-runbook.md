@@ -23,6 +23,10 @@ new version first. The others take it only if that replica becomes ready.
 | `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |
 
+**`setup` in the history** is the first setup of the console. It publishes before anybody is an admin, so the
+versions and changes that it made have this name and not a person's. The person is in the change
+`setup_complete`: the first admin whom the gateway accepted. After that, only a signed-in admin can publish.
+
 ## Roll back
 
 **Roll back to this** copies an old version and publishes the copy in the same way. It copies the whole

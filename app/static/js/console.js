@@ -47,6 +47,42 @@
     update();
   });
 
+  // Setup: ask every 2 seconds whether the gateway has tried the answers, then show the result.
+  var setupWait = document.querySelector("[data-setup-wait]");
+  if (setupWait) {
+    var silent = setupWait.querySelector("[data-setup-silent]");
+    var silentSince = silent.hidden ? null : 0;
+    var askSetup = function () {
+      fetch("/setup/status").then(function (r) {
+        if (r.redirected || r.status === 404) {   // locked, or finished in another window
+          location.href = "/";
+          return;
+        }
+        if (!r.ok) throw new Error(r.status);
+        return r.json().then(function (now) {
+          if (now.state === "failed" || now.state === "active") {
+            // Only a reload shows the new page when the address stays the same.
+            if (location.pathname === "/setup/finish") location.reload();
+            else location.href = "/setup/finish#gateway";
+            return;
+          }
+          if (now.state !== "no_gateway") silentSince = null;
+          else if (silentSince === null) silentSince = Date.now();
+          silent.hidden = silentSince === null || Date.now() - silentSince < 60000;
+          setTimeout(askSetup, 2000);
+        });
+      }).catch(function () {
+        setTimeout(askSetup, 2000);
+      });
+    };
+    setTimeout(askSetup, 2000);
+  }
+
+  // The last line of the gateway's output says why it stopped.
+  document.querySelectorAll("[data-scroll-end]").forEach(function (el) {
+    el.scrollTop = el.scrollHeight;
+  });
+
   // Edit-prefill: copy a configured cap into the create form. The gateway
   // upserts on create, so saving replaces the existing cap for that scope.
   // Unlimited caps prefill an empty amount; the field's `required` forces
