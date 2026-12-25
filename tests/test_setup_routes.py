@@ -93,6 +93,7 @@ def location(r) -> str:
 def assert_finished(r) -> None:
     """The first setup has ended, and the test of a model is next. A repair ends elsewhere."""
     assert unquote(location(r)).startswith("/models?success=The setup is finished")
+    assert " " not in location(r)
 
 
 def request(origin: str | None, host: str = "localhost:8080") -> Request:

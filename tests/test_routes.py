@@ -11,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import set_admin_groups
+from app.config import settings
+from app.control_plane.secret_files import SecretFiles
 from app.gateway_client import GatewayClient, GatewayError, GatewayUnreachable
 from app.main import app
 from tests.conftest import (ADMIN_GROUP, admin_claims, gateway_token, requires_db,
@@ -1401,6 +1403,8 @@ def test_an_error_without_text_shows_only_its_name(monkeypatch):
 # ---- a test message to a model ----
 
 SERVED = "claude-sonnet-5"
+READABLE = ("req_0123456789: ModelNotReadyException at projects/example/locations/"
+            "us-east5/publishers/anthropic/models/claude-opus-4-5@20251101")
 HELLO = {"model": SERVED, "stop_reason": "end_turn",
          "content": [{"type": "text", "text": "Hello!"}]}
 
@@ -1426,10 +1430,18 @@ def model_gateway(monkeypatch):
 
 
 def _test_model(c: TestClient, model: str = SERVED) -> str:
-    """Where the test of a model leads."""
+    """The page that the test of a model gives. No address holds the result."""
     r = c.post("/models/test", data={"model": model}, follow_redirects=False)
-    assert r.status_code == 303
-    return r.headers["location"]
+    assert r.status_code == 200 and "location" not in r.headers
+    return html.unescape(r.text)
+
+
+def _alert(page: str, kind: str) -> str:
+    """The text of the page's only result."""
+    [(found, text)] = re.findall(r'<div class="alert alert--(error|success)">(.*?)</div>', page,
+                                 re.S)
+    assert found == kind
+    return text
 
 
 def _json(status: int, body: dict) -> httpx.Response:
@@ -1449,9 +1461,7 @@ def test_a_click_sends_one_short_message_with_the_persons_own_token(model_gatewa
         button = re.search(r'action="/models/test".*?<button[^>]*>(.*?)</button>', page, re.S)[1]
         assert "a few tokens" in button and "your own spend" in button
         assert f'<option value="{SERVED}">' in page
-        location = _test_model(c)
-        assert location.startswith("/models?success=")
-        assert f"{SERVED} answered: Hello!" in html.unescape(c.get(location).text)
+        assert _alert(_test_model(c), "success") == f"{SERVED} answered: Hello!"
     [request] = model_gateway.sent
     assert (request.method, request.url.path) == ("POST", "/v1/messages")
     assert request.headers["authorization"] == f"Bearer {gateway_token(admin_claims())}"
@@ -1467,19 +1477,22 @@ def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
     with client() as c:
         if claims:
             c.cookies.set("session", session_cookie(claims), domain="testserver.local")
-        assert _test_model(c) == "/signin"
+        r = c.post("/models/test", data={"model": SERVED}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/signin"
     assert model_gateway.sent == []
 
 
 def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):
     with signed_in() as c:
         for model in ("typed-by-hand", "", SERVED.upper()):
-            location = unquote(_test_model(c, model))
-            assert location.startswith("/models?error=") and "list" in location
-            assert not model or model not in location
+            page = _test_model(c, model)
+            error = _alert(page, "error")
+            assert "list" in error and f'<option value="{SERVED}">' in page
+            assert not model or model not in error
+        assert "typed-by-hand" not in _test_model(c, "typed-by-hand")
         model_gateway.models = httpx.Response(403, json={"error": {"message": "not an admin"}})
-        location = unquote(_test_model(c, "typed-by-hand"))
-        assert "not an admin" in location and "typed-by-hand" not in location
+        page = _test_model(c, "typed-by-hand")
+        assert "not an admin" in _alert(page, "error") and "typed-by-hand" not in page
     assert model_gateway.sent == []
 
 
@@ -1493,10 +1506,9 @@ def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):
 def test_the_page_shows_the_start_of_the_answer_as_text(model_gateway, content, shown):
     model_gateway.answer = _json(200, {**HELLO, "content": content})
     with signed_in() as c:
-        page = c.get(_test_model(c)).text
-    alert = re.search(r'<div class="alert alert--success">(.*?)</div>', page, re.S)[1]
-    assert html.unescape(alert) == f"{SERVED} answered: {shown}"
-    assert "<script>alert" not in page
+        r = c.post("/models/test", data={"model": SERVED})
+    assert html.unescape(_alert(r.text, "success")) == f"{SERVED} answered: {shown}"
+    assert "<script>alert" not in r.text
 
 
 @pytest.mark.parametrize("content", [
@@ -1506,9 +1518,10 @@ def test_an_answer_without_text_is_an_answer(model_gateway, content):
     model_gateway.answer = httpx.Response(200, json={**HELLO, "content": content,
                                                      "stop_reason": "max_tokens"})
     with signed_in() as c:
-        location = unquote(_test_model(c))
-    assert location.startswith(f"/models?success={SERVED} answered, but without text")
-    assert "SECRET" not in location
+        page = _test_model(c)
+    alert = _alert(page, "success")
+    assert alert.startswith(f"{SERVED} answered, but without text, for example because")
+    assert "SECRET" not in page
 
 
 @pytest.mark.parametrize("answer, shown", [
@@ -1520,8 +1533,12 @@ def test_an_answer_without_text_is_an_answer(model_gateway, content):
      "all upstreams failed (1 attempted)"),
     (_refused("claude-sonnet-4-5-20250929 is\nan invalid_request_error_type"),
      "claude-sonnet-4-5-20250929 is an invalid_request_error_type"),
+    (_refused(READABLE), READABLE),
     (_refused("a \ud800 b"), "a ? b"),
     (_refused("x " * 9999), "x x x"),
+    (_refused(""), "the gateway gave no reason (HTTP 400)"),
+    (httpx.Response(502, json={"error": {"message": " \n"}}),
+     "the gateway gave no reason (HTTP 502)"),
     (httpx.Response(502, text="<html>SECRET-PAGE</html>"), "HTTP 502 without a message"),
     (httpx.Response(200, json={"content": "SECRET-PAGE"}), "isn't what a gateway sends"),
     (httpx.Response(200, json={"content": [{"type": "text", "text": 5}]}),
@@ -1532,35 +1549,87 @@ def test_an_answer_without_text_is_an_answer(model_gateway, content):
 def test_a_failed_test_shows_the_gateways_own_message(model_gateway, answer, shown):
     model_gateway.answer = answer
     with signed_in() as c:
-        location = _test_model(c)
-        page = html.unescape(c.get(location).text)
-    assert location.startswith("/models?error=") and len(location) < 2000
-    assert f"The test of {SERVED} failed: " in page and shown in page
+        page = _test_model(c)
+    alert = _alert(page, "error")
+    assert alert.startswith(f"The test of {SERVED} failed: ") and shown in alert
+    assert len(alert) < 400
     assert "SECRET-PAGE" not in page and "received the change" not in page
 
 
-@pytest.mark.parametrize("key", [
-    "sk-ant-api03-short", "example-key-0123456789abcdef0123456789abcdef",
-    "AbCdEfGhIjKlMnOpQrStUvWx",
-    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", gateway_token(admin_claims())])
-def test_a_key_that_a_provider_repeats_stays_out_of_the_address(model_gateway, key):
+def _test_that_repeats(c, gateway, text: str) -> list[str]:
+    """What the page says when an error and an answer repeat this text."""
+    gateway.answer = httpx.Response(401, json={"error": {"message": text}})
+    error = _alert(_test_model(c), "error")
+    gateway.answer = httpx.Response(200, json={**HELLO, "content": [
+        {"type": "text", "text": text}]})
+    return [error, _alert(_test_model(c), "success")]
+
+
+@pytest.mark.parametrize("key", ["Example-Key-1234", "aB3$kL9!mN2#pQ7&xY5*zW1^",
+                                 "two words\nand a line", "K" * 400])
+def test_a_saved_key_that_a_provider_repeats_is_hidden(model_gateway, tmp_path, monkeypatch, key):
     """An error of Anthropic's API, or of a proxy in its place, reaches the console unchanged."""
-    model_gateway.answer = httpx.Response(401, json={"error": {"message": (
-        f"Invalid key: {key}, see https://help.example.com/keys?key={key}")}})
+    SecretFiles(tmp_path).write("anthropic_api_key", key)
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path))
     with signed_in() as c:
-        location = unquote(_test_model(c))
-    assert "Invalid key: [hidden]" in location and "https://help.example.com/keys" in location
-    for part in re.split("[./]", key):
-        assert part not in location
+        for text in _test_that_repeats(c, model_gateway, f"Bad key {key}, sorry"):
+            assert text.endswith(": Bad key [redacted], sorry")
 
 
-def test_the_page_keeps_the_result_of_a_test_beside_its_own_error(model_gateway):
-    model_gateway.models = httpx.ConnectError("refused")
+@pytest.mark.parametrize("text, shown", [
+    ("see https://user:Pa55@proxy.example.com/v1", "see https[redacted]proxy.example.com/v1"),
+    ("https://proxy.example.com/sk-ant-api03-example/v1", "https://proxy.example.com/[redacted]"),
+    ("not Bearer abc", "not [redacted]"),
+])
+def test_a_text_that_looks_like_a_key_is_hidden(model_gateway, text, shown):
     with signed_in() as c:
-        page = html.unescape(c.get("/models?error=The test failed").text)
-    assert "The test failed Could not load the model catalog" in page
-    assert page.count('class="alert alert--error"') == 1
-    assert 'action="/models/test"' not in page             # there is no model to choose
+        for found in _test_that_repeats(c, model_gateway, text):
+            assert found.endswith(f": {shown}")
+
+
+def test_a_key_is_hidden_before_the_text_is_cut(model_gateway):
+    with signed_in() as c:
+        for before in (270, 50):                 # an error is cut at 300, an answer at 80
+            text = f"{'x' * before} https://user:Pa55-{'y' * 300}@proxy.example.com"
+            for found in _test_that_repeats(c, model_gateway, text):
+                assert "Pa55" not in found
+
+
+def test_a_folder_for_keys_that_can_not_be_read_hides_the_text(
+        model_gateway, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path / "missing"))
+    with signed_in() as c:
+        for text in _test_that_repeats(c, model_gateway, "Bad key Example-Key-1234"):
+            assert "can't read its folder for keys" in text and "Bad key" not in text
+    assert "missing" in caplog.text and "Bad key" not in caplog.text
+
+
+def test_the_tested_model_stays_selected(model_gateway):
+    model_gateway.models = httpx.Response(200, json={"data": [{"id": "a"}, {"id": SERVED}]})
+    with signed_in() as c:
+        assert " selected" not in c.get("/models").text
+        for model_gateway.answer in (httpx.Response(200, json=HELLO), _refused("no")):
+            page = _test_model(c)
+            assert re.findall('<option value="(.*?)" selected>', page) == [SERVED]
+
+
+def test_a_test_is_sent_once_for_two_clicks(model_gateway):
+    """The script disables the button. Without a script the form is a plain one."""
+    script = (Path(__file__).parent.parent / "app/static/js/console.js").read_text()
+    with signed_in() as c:
+        page = c.get("/models").text
+    assert '<form method="post" action="/models/test" data-submit-once>' in page
+    assert "form[data-submit-once]" in script
+
+
+@pytest.mark.parametrize("models", [httpx.ConnectError("refused"),
+                                    httpx.Response(200, json={"data": []})])
+def test_a_page_without_models_offers_to_load_it_again(model_gateway, models):
+    model_gateway.models = models
+    with signed_in() as c:
+        for page in (c.get("/models?success=The setup is finished").text, _test_model(c)):
+            assert '<a href="/models">Reload the page</a>' in page
+            assert 'action="/models/test"' not in page     # there is no model to choose
 
 
 def test_the_page_of_served_models_leads_to_the_spend_limits(model_gateway):

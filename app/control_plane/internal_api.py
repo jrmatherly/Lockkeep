@@ -162,15 +162,25 @@ NOT_STORED = ("The failure text is not stored, because the console could not che
               "console could not read.")
 
 
+def without_saved_keys(text: str) -> str | None:
+    """The text without the pasted keys, or None when the console can't read them. They go before
+    `redact` and before a cut, because they can have any shape."""
+    if not settings.secrets_dir:
+        return text
+    try:
+        return SecretFiles(Path(settings.secrets_dir)).redact(text)
+    except OSError as e:
+        logging.getLogger("uvicorn.error").warning(
+            "a text was left out, because it could not be checked for keys: %s", e)
+        return None
+
+
 def stored_failure(text: str) -> str:
-    """The failure text without secrets. The pasted keys go first, because they can have any shape.
-    Then a long text is cut, at a space: half a secret may no longer look like one."""
-    if settings.secrets_dir:
-        try:
-            text = SecretFiles(Path(settings.secrets_dir)).redact(text)
-        except OSError as e:                     # the result of the canary matters more
-            logging.getLogger("uvicorn.error").warning("failure text not stored: %s", e)
-            return NOT_STORED
+    """The failure text without secrets. A long text is cut at a space: half a secret may no longer
+    look like one."""
+    text = without_saved_keys(text)
+    if text is None:                             # the result of the canary matters more
+        return NOT_STORED
     if len(text) <= FAILURE_MAX:
         return redact(text)
     head = text[:FAILURE_MAX]

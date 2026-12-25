@@ -116,12 +116,16 @@ message means that nothing was read.
 
 The gateway doesn't call a model provider when it starts, so a wrong key shows only with the first message. On
 **Served models**, choose a model and select **Send a test message**. The console sends one short message through
-the gateway with your own token, and shows the first 80 characters of the answer. If the model gives no text,
-because it used the few tokens to think, the page says so. That is an answer too.
+the gateway with your own token, and shows the first 80 characters of the answer. If the model gives no text, for
+example because it used the few tokens to think, the page says so. That is an answer too.
 
 Each test costs a few tokens and counts toward your own spend. If you have reached your cap, or the model can't
-answer, the page shows the gateway's own message. A part that looks like a key is replaced with `[hidden]`, because
-some providers repeat a wrong key in their error.
+answer, the page shows the gateway's own message.
+
+Some providers repeat a wrong key in their error. The page shows `[redacted]` in place of a key that is saved on
+[Keys](configuration-pages.md#keys), a password in a link and a text with a known form of a key, such as `sk-`. It
+can't recognize every other key, for example one that is only in the gateway's environment. If the console can't
+read its folder for keys, the page says so and leaves the text out.
 
 If the gateway says `all upstreams failed`, no provider could be reached or gave a usable answer. The gateway's log
 has the reason.

@@ -193,7 +193,7 @@ def _end(request: Request) -> str:
     request.app.state.setup_state = "closed"
     request.session.pop(SESSION_KEY_UNLOCK, None)
     return "/spend/dashboard" if was_repair else (
-        "/models?success=The setup is finished. Now test whether a model answers.")
+        "/models?success=" + quote("The setup is finished. Now test whether a model answers."))
 
 
 async def _end_if_finished(request: Request) -> None:

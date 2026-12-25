@@ -18,12 +18,12 @@
   <div class="container__header"><h2>Test a model</h2></div>
   <div class="container__body">
     <p>This sends one short message through the gateway to the model, and shows the start of the answer. It can take up to a minute.</p>
-    <form method="post" action="/models/test">
+    <form method="post" action="/models/test" data-submit-once>
       <div class="form-field">
         <label for="model">Model</label>
         <select id="model" name="model">
           {% for model in catalog %}
-          <option value="{{ model.id }}">{{ model.label }}</option>
+          <option value="{{ model.id }}"{% if model.id == chosen %} selected{% endif %}>{{ model.label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -67,7 +67,7 @@
       </tbody>
     </table>
     {% else %}
-    <div class="empty-state">The gateway gave no list of models, or an empty one.</div>
+    <div class="empty-state">The gateway gave no list of models, or an empty one. <a href="/models">Reload the page</a> to ask again.</div>
     {% endif %}
   </div>
 </div>

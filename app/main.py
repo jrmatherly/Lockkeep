@@ -15,7 +15,6 @@ import asyncio
 import contextlib
 import hashlib
 import logging
-import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -39,8 +38,9 @@ from app.auth import (
     use_admin_groups_of,
 )
 from app.config import settings
-from app.control_plane.internal_api import _db_error, setup_error_page
+from app.control_plane.internal_api import _db_error, setup_error_page, without_saved_keys
 from app.control_plane.internal_api import router as internal_router
+from app.control_plane.model import redact
 from app.control_plane.routes import router as config_router
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.secrets_routes import router as secrets_router
@@ -579,76 +579,79 @@ async def spend_limits_delete(request: Request, spend_limit_id: str):
 # can send one short message to such a model.
 
 
-# An error of Anthropic's API, or of a proxy in its place, reaches the console unchanged and can
-# repeat a key. A link stays, because `admin.blocked_message` often has one.
-# shortcut: a key that is short or made of plain words gets through. Compare with the saved key
-# files when a provider turns out to repeat such a key.
-MAYBE_KEY = re.compile(r"https?://[^\s?#]+|\bsk-[\w-]+|[A-Za-z0-9_+/=.-]{20,}")
-WORD_OR_NUMBER = re.compile(r"[A-Z]?[a-z]{0,30}|[A-Z]{0,20}|v?\d{1,8}")
-
-
-def _without_keys(message: str) -> str:
-    def hide(found: re.Match) -> str:
-        text = found[0]
-        is_plain = text.startswith("http") or not text.startswith("sk-") and all(
-            WORD_OR_NUMBER.fullmatch(part) for part in re.split(r"[_+/=.-]", text))
-        return text if is_plain else "[hidden]"
-    return MAYBE_KEY.sub(hide, message)
+NOT_SHOWN = ("[The console can't read its folder for keys, so it can't check this text for them "
+             "and doesn't show it. The console's log names the file or folder.]")
 
 
 def _start_of(text: str, length: int) -> str:
-    return " ".join(text.split())[:length]
+    """The start of a text from a model or its provider, on one line and without keys. Anthropic's
+    API, or a proxy in its place, can repeat one."""
+    # shortcut: a key without a known shape stays when only the gateway's environment holds it. The
+    # gateway sends the same text to all its clients. Upgrade when it hides such a key from them.
+    text = without_saved_keys(text)
+    if text is None:
+        return NOT_SHOWN
+    line = " ".join(redact(text).split())[:length]
+    return line.encode(errors="replace").decode()    # half of a character pair has no bytes
 
 
 @app.get("/models", response_class=HTMLResponse)
-async def models_page(request: Request, error: str = "", success: str = ""):
+async def models_page(request: Request, success: str = ""):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
 
-    load_error = error or None
+    error = None
     catalog = []
     try:
         client = GatewayClient(bearer_token=admin.token)
         catalog = await client.list_models()
     except GatewayError as e:
-        load_error = " ".join(filter(None, [
-            error, f"Could not load the model catalog: {e.message}"]))
+        error = f"Could not load the model catalog: {e.message}"
 
     return render(
         request,
         "models.html",
         active_nav="models",
         catalog=catalog,
-        error=load_error,
+        error=error,
         success=success or None,
     )
 
 
-@app.post("/models/test")
+@app.post("/models/test", response_class=HTMLResponse)
 async def models_test(request: Request, model: str = Form("")):
+    """The page itself and no redirect: an address ends up in logs, and the result can hold text
+    of a model provider."""
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
 
     client = GatewayClient(bearer_token=admin.token)
-    served = []
+    catalog, error, success = [], None, None
     try:
-        served = [m["id"] for m in await client.list_models()]
-        if model not in served:
-            result = "error", "The gateway's list doesn't have this model. Choose another one."
+        catalog = await client.list_models()
+        if model not in [m["id"] for m in catalog]:
+            error = "The gateway's list doesn't have this model. Choose another one."
         elif text := _start_of(await client.send_test_message(model), 80):
-            result = "success", f"{model} answered: {text}"
+            success = f"{model} answered: {text}"
         else:
-            result = "success", (f"{model} answered, but without text. The test allows only a few "
-                                 "tokens, and a model can use them all to think.")
+            success = (f"{model} answered, but without text, for example because the test allows "
+                       "only a few tokens and it used them all to think.")
     except GatewayError as e:
-        message = _start_of(_without_keys(e.message), 300)
-        what = f"The test of {model}" if served else "The test"     # else `model` is typed text
-        result = "error", f"{what} failed: {message}"
-    # An answer can hold half of a character, which an address can't.
-    return RedirectResponse(f"/models?{result[0]}={quote(result[1], errors='replace')}",
-                            status_code=303)
+        what = f"The test of {model}" if catalog else "The test"    # else `model` is typed text
+        why = _start_of(e.message, 300) or f"the gateway gave no reason (HTTP {e.status_code})"
+        error = f"{what} failed: {why}"
+
+    return render(
+        request,
+        "models.html",
+        active_nav="models",
+        catalog=catalog,
+        chosen=model,
+        error=error,
+        success=success,
+    )
 
 
 # ---- Groups (READ-ONLY rollup) ----
