@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import (
     SESSION_KEY_SIGN_IN_VERSION, SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups,
@@ -30,8 +31,8 @@ from app.auth import (
     same_origin, use_admin_groups_of)
 from app.config import settings
 from app.control_plane.internal_api import NOT_STORED
-from app.control_plane.model import ConfigError, _at, render_checked, sha256_of
-from app.control_plane.secret_files import SecretFile, SecretFiles
+from app.control_plane.model import ConfigError, _at, check_rendered, render_checked, sha256_of
+from app.control_plane.secret_files import SecretFile, SecretFiles, files_used, name_of
 from app.control_plane.setup_checks import address_warning, discovery_problem, redirect_url
 from app.control_plane.setup_document import (
     PROVIDER_FIELDS, REPAIR_STEPS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _rows,
@@ -91,6 +92,9 @@ PLAIN_HTTP = ("You can't paste a key here, because this page came over plain HTT
 
 ACTOR = "setup"      # whoever has the setup code. A person is always `oidc:` and an ID
 SILENT_AFTER = timedelta(seconds=60)
+# shortcut: a repair offers only this many versions, and the last one whose sign-in worked. Add a
+# "Show all" when somebody needs an older one.
+EARLIER_SHOWN = 10
 # The start of the gateway's first line from "claude gateway:", and what it means. While it starts,
 # the gateway asks only its database and the sign-in provider.
 KNOWN_FAILURES = {
@@ -262,6 +266,24 @@ def key_files(must_read: bool = False) -> dict[str, SecretFile]:
                             "Check that the folder in SECRETS_DIR exists and lets the console's "
                             "user read it") from None
         return {}
+
+
+def missing_keys(document: dict) -> str:
+    """The names of the keys whose files the document needs and the folder doesn't have. Raises a
+    StepError when the folder can't be read."""
+    if not settings.secrets_dir or not (used := files_used(document)):
+        return ""                                # without the folder, nobody can tell
+    return ", ".join(sorted({name_of(file) for file in used - set(key_files(must_read=True))}))
+
+
+def older_keys(in_use: set[str], target: dict) -> str:
+    """For the question before a roll back: which keys change back with this version. `in_use` has
+    the key files of the active one."""
+    files = files_used(target["document"]) - in_use
+    if not files:
+        return ""
+    names = ", ".join(sorted({name_of(file) for file in files}))
+    return f" These keys go back to the value that version {target['id']} used: {names}."
 
 
 async def _answers(request: Request, to_save: bool = False) -> tuple[dict, dict | None]:
@@ -465,6 +487,14 @@ def sign_in_digest(document: dict) -> str:
     return hashlib.sha256(json.dumps(proven, sort_keys=True).encode()).hexdigest()
 
 
+async def last_proven(store: Store) -> int | None:
+    """The ID of the last earlier version with the sign-in settings that a person has proven."""
+    proven = (await store.get_setup())["proven_sign_in"]
+    good = (v["id"] for v in await store.superseded_sign_ins()
+            if sign_in_digest({"gateway": v}) == proven)
+    return next(good, None)
+
+
 def _is_ours(request: Request, version: dict) -> bool:
     """A repair may end with an active version that a person made: the mistake may have been at the
     provider."""
@@ -484,8 +514,16 @@ async def _progress(store: Store, version: dict) -> str:
     return "waiting" if await store.gateway_polls() else "no_gateway"
 
 
-def _is_changed(answers: dict, base: dict | None, version: dict) -> bool:
-    """Whether the answers now give another document than this version."""
+async def _has_no_answers(request: Request) -> bool:
+    """Whether nobody has saved a change in this repair, or going back has dropped it."""
+    return _is_repair(request) and not (await request.app.state.store.get_setup())["answers"]
+
+
+async def _is_changed(request: Request, answers: dict, base: dict | None, version: dict) -> bool:
+    """Whether the answers now give another document than this version. A repair without saved
+    answers changes nothing, also when these pages can't show the sign-in of the version."""
+    if await _has_no_answers(request):
+        return False
     try:
         document = build_document(answers, base)
     except (StepError, ConfigError):
@@ -500,13 +538,40 @@ async def _is_settled(request: Request) -> bool:
     return not _is_repair(request) or bool(await request.app.state.store.settled_version())
 
 
+def _why_not(version: dict) -> str | None:
+    """Why the gateway can't go back to this version."""
+    try:
+        check_rendered(version["rendered"])      # a rule may be newer than the version
+        if names := missing_keys(version["document"]):
+            return f"The key file is gone for {names}, and the gateway can't start without it"
+    except (ConfigError, StepError) as e:
+        return str(e)
+    return None
+
+
+async def _earlier(request: Request) -> list[dict]:
+    """The versions that a repair can go back to."""
+    if not _is_repair(request):
+        return []
+    store = request.app.state.store
+    proven = await last_proven(store)
+    versions = await store.earlier_versions(EARLIER_SHOWN, proven)
+    # In a thread, because the event loop also answers the gateway.
+    reasons = await run_in_threadpool(lambda: [_why_not(v) for v in versions])
+    return [{**v, "is_proven": v["id"] == proven, "why_not": why_not}
+            for v, why_not in zip(versions, reasons)]
+
+
 async def _finish_page(request: Request, error: str | None = None, **more) -> HTMLResponse:
     store = request.app.state.store
     answers, base = await _answers(request)
+    in_use = files_used(base or {})
+    more["earlier"] = [{**v, "older_keys": older_keys(in_use, v)} for v in await _earlier(request)]
     if version := await _published(request):
         more = {
             "version": version, "progress": await _progress(store, version),
-            "is_changed": _is_changed(answers, base, version),
+            "is_changed": await _is_changed(request, answers, base, version),
+            "is_copy": await _has_no_answers(request),
             "is_settled": await _is_settled(request),
             "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
             "meaning": plain_failure(version["failure"] or ""),
@@ -517,6 +582,19 @@ async def _finish_page(request: Request, error: str | None = None, **more) -> HT
 @router.get("/finish", dependencies=[Depends(require_setup)])
 async def finish_page(request: Request):
     return await _finish_page(request)
+
+
+async def _make_way(store: Store) -> None:
+    """Cancel the setup's own version that waits for the gateway. A StepError when it is another
+    person's."""
+    waiting = next((v for v in await store.list_versions(1) if v["state"] == "candidate"), None)
+    if waiting and waiting["created_by"] != ACTOR:
+        raise StepError("Another version waits for the gateway, and the setup didn't publish it. "
+                        "Start again when the gateway has tried it")
+    if waiting:
+        with contextlib.suppress(StoreError):    # the gateway has just tried it
+            await store.cancel_candidate(waiting["id"])
+            await store.audit(ACTOR, "cancel", waiting["id"], {})
 
 
 async def _publish(request: Request) -> None:
@@ -533,14 +611,7 @@ async def _publish(request: Request) -> None:
         raise StepError(f"These keys are missing: {names}")
     document = build_document(answers, base)
     rendered = render_checked(document)
-    waiting = next((v for v in await store.list_versions(1) if v["state"] == "candidate"), None)
-    if waiting and waiting["created_by"] != ACTOR:
-        raise StepError("Another version waits for the gateway, and the setup didn't publish it. "
-                        "Start again when the gateway has tried it")
-    if waiting:
-        with contextlib.suppress(StoreError):    # the gateway has just tried it
-            await store.cancel_candidate(waiting["id"])
-            await store.audit(ACTOR, "cancel", waiting["id"], {})
+    await _make_way(store)
     version = await store.create_version(document, rendered, sha256_of(rendered), ACTOR,
                                          "setup reopened" if base is not None else "first setup")
     await store.audit(ACTOR, "publish", version["id"], {})
@@ -553,6 +624,35 @@ async def publish(request: Request):
         try:
             await _publish(request)
         except (StepError, ConfigError, StoreError) as e:
+            return await _finish_page(request, f"{_readable(str(e))}.")
+    return RedirectResponse("/setup/finish#gateway", status_code=303)
+
+
+async def _go_back(request: Request, number: str) -> None:
+    """Hand the gateway a copy of an earlier version. Raises before it stores anything when that
+    can't work."""
+    store = request.app.state.store
+    source = next((v for v in await _earlier(request) if str(v["id"]) == number), None)
+    if source is None:
+        raise StepError("The setup can't go back to this version. Choose one from the list")
+    if source["why_not"]:
+        raise StepError(f"The setup can't go back to version {number}. {source['why_not']}")
+    await _make_way(store)
+    # The stored text, as in a roll back on Gateway config.
+    copy = await store.create_version(source["document"], source["rendered"],
+                                      source["rendered_sha"], ACTOR,
+                                      f"setup reopened: copy of v{number}")
+    await store.audit(ACTOR, "rollback", copy["id"], {"from_version": source["id"]})
+    await store.save_setup_answers({})           # they belong to the version that it leaves
+    await store.submit_candidate(copy["id"])
+
+
+@router.post("/back", dependencies=[Depends(require_setup)])
+async def go_back(request: Request):
+    async with _open_and_locked(request):
+        try:
+            await _go_back(request, str((await request.form()).get("version", "")))
+        except (StepError, StoreError) as e:
             return await _finish_page(request, f"{_readable(str(e))}.")
     return RedirectResponse("/setup/finish#gateway", status_code=303)
 
@@ -622,9 +722,11 @@ async def proof(request: Request):
         except StepError as e:                   # nobody can tell whether something changed
             return await _finish_page(request, f"{e}.", is_changed=None)
         # The end of the setup drops the answers, so a change would be lost. The newest version
-        # isn't the active one when the gateway refused it.
+        # isn't the active one when the gateway refused it. A refused way back leaves no change.
         version = await _published(request)
-        if version["id"] != active["id"] or _is_changed(answers, base, active):
+        if not await _has_no_answers(request) and (
+                version["id"] != active["id"]
+                or await _is_changed(request, answers, base, active)):
             return await _finish_page(request, "The gateway doesn't have your last change yet. "
                                                "Start the gateway again first, then sign in.")
         if not await _is_settled(request):
@@ -682,6 +784,12 @@ async def save_step(request: Request, step: str):
         old = None
         try:
             old, base = await _answers(request, to_save=True)
+            version = await _published(request)
+            if version and version["state"] == "candidate" and await _has_no_answers(request):
+                # The pages have the sign-in of the version that this leaves, and would save it.
+                raise StepError("Nothing was saved, because the gateway still tries an earlier "
+                                "version. Save this again when the gateway has tried version "
+                                f"{version['id']}")
             answers = check_step(step, form, old)
             if pasted:                           # after the check, which drops outdated keys
                 _save_keys(request, step, form, pasted, answers)

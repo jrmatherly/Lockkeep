@@ -63,7 +63,7 @@ sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 | `CONTROL_PLANE_EXPORT_TOKEN` | for the export and the Office service | A read-only token. It must differ from the one above |
 | `SECRETS_DIR` | no | The folder for keys that are pasted into the console. The console's image has `/secrets` for this. Mount the same folder in the gateway at `/secrets`, read-only. A new named volume gets the right permissions from the image. Any other folder must be writable by user 10001 and have group 1000 and the setgid bit (`chown 10001:1000`, `chmod 2750`) |
 | `SETUP_TOKEN` | no | The code that opens the setup pages, of a new install and of a repair with `SETUP_REOPEN`, with at least 16 characters. Without it, the console makes a new code at each start and writes it to its log while the setup is open |
-| `SETUP_REOPEN` | no | A new value, such as today's date, opens a finished setup again at the next start, to repair the sign-in and the admin groups. The setup code opens the pages. When the gateway accepts an admin, the console stores the value, and the same one opens nothing again. See [Get back in](docs/setup.md#get-back-in) |
+| `SETUP_REOPEN` | no | A new value, such as today's date, opens a finished setup again at the next start, to repair the sign-in and the admin groups, or to go back to an earlier version. The setup code opens the pages. When the gateway accepts an admin, the console stores the value, and the same one opens nothing again. See [Get back in](docs/setup.md#get-back-in) |
 | `GROUP_NAMES` | no | Display names for group IDs, as JSON |
 
 Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on

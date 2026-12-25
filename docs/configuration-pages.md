@@ -118,8 +118,7 @@ place, such as `another_name.00000000`, and go on as in [Add a key](#add-a-key).
 
 - the active version or the candidate
 - the last version that ran before the active one
-- the version in **Roll back to version N**, while the console asks for a
-  [test of the sign-in](publish-runbook.md#change-the-sign-in)
+- the last earlier version whose sign-in worked, which a [repair](setup.md#go-back-to-an-earlier-version) offers first
 - a [setup that is open](setup.md#get-back-in)
 
 A draft or an older version may lose its file. The page names these versions before you delete it. The console then

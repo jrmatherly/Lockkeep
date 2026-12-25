@@ -42,7 +42,8 @@ new draft. Publish the draft, not the old version. Without `SECRETS_DIR`, the co
 **`setup` in the history** is the first setup of the console, or [a repair of the sign-in](setup.md#get-back-in). Both
 publish without a signed-in admin, so the versions and changes that they made have this name and not a person's. The
 person is in the change `setup_complete`: the admin whom the gateway accepted at the end. A version from a repair has
-the note `setup reopened`. Every other publish needs a signed-in admin.
+the note `setup reopened`, and one that went back to version N has `setup reopened: copy of vN` and the change
+`rollback`. Every other publish needs a signed-in admin.
 
 ## Change the sign-in
 

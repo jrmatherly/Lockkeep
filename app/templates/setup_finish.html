@@ -17,10 +17,16 @@
 </form>
 {% endmacro %}
 
+{% macro finish() %}
+<form method="post" action="/signin/start">
+  <button type="submit" class="btn btn--primary">Sign in to finish</button>
+</form>
+{% endmacro %}
+
 {% block content %}
 <div class="page-header">
   <h1>{{ "Repair the sign-in" if repair else "Check your answers" }}</h1>
-  <p class="page-header__description">{% if repair %}This is what the active version has, with your changes. Change what is wrong.{% else %}You can go back to any step.{% endif %} {% if version %}<a href="#gateway">The end of this page</a> shows what the gateway does with your answers.{% else %}When everything is right, <a href="#gateway">start the gateway</a> at the end of this page.{% endif %}</p>
+  <p class="page-header__description">{% if repair %}This is what the active version has, with your changes. Change what is wrong.{% if earlier %} If the mistake isn't here, <a href="#earlier">go back to an earlier version</a>.{% endif %}{% else %}You can go back to any step.{% endif %} {% if version %}<a href="#gateway">The end of this page</a> shows what the gateway does with your answers.{% else %}When everything is right, <a href="#gateway">start the gateway</a> at the end of this page.{% endif %}</p>
 </div>
 {% if try_proof %}
 <p><a class="btn btn--primary" href="/setup/proof">Try again</a></p>
@@ -43,7 +49,7 @@
 </div>
 {% endif %}
 {% if unfinished %}
-<div class="alert alert--warning"><strong>Something is still missing.</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.{% if problem %} The reason: {{ problem }}.{% endif %}</div>
+<div class="alert alert--warning"><strong>{{ "Correct this before you start the gateway with a change from these pages." if is_changed is false else "Something is still missing." }}</strong> Go to <a href="/setup/{{ unfinished }}">{{ step_names[unfinished] }}</a>.{% if problem %} The reason: {{ problem }}.{% endif %}</div>
 {% endif %}
 {% for name in without_model %}
 <div class="alert alert--warning"><strong>No model for {{ name }}.</strong> The gateway doesn't know which model IDs this provider uses, so nobody gets an answer from it. Add its models under <a href="/setup/providers">Model providers</a>.</div>
@@ -111,6 +117,32 @@
 {% endcall %}
 {% endif %}
 
+{% if earlier %}
+<div class="container" id="earlier">
+  <div class="container__header"><h2>Go back to an earlier version</h2></div>
+  <div class="container__body">
+    <p>This is for a mistake that these pages don't show, such as a wrong address of the gateway or a wrong range in <span class="mono">access_control</span>. Choose the last version from before the mistake. The gateway tries a copy of it. Everything in the config goes back to that version, also model providers, policies and keys. Your changes on these pages are dropped.</p>
+    <dl class="setup-summary setup-summary--full">
+      {% for v in earlier %}
+      <dt>Version {{ v.id }}</dt>
+      <dd>
+        {% if v.is_proven %}<strong>The last one with sign-in settings that worked.</strong><br>{% endif %}
+        {% if v.published_at %}Started {{ v.published_at.strftime('%Y-%m-%d %H:%M') }}{% else %}No start date{% endif %}{% if v.note %}<br>{{ v.note }}{% endif %}
+        {% if v.why_not %}
+        <br><span class="text-secondary">You can't go back to it: {{ v.why_not }}.</span>
+        {% else %}
+        <form method="post" action="/setup/back" data-confirm="Go back to version {{ v.id }}? Everything in the config goes back to it, not only the sign-in.{{ v.older_keys }} Your changes on these pages are dropped.">
+          <input type="hidden" name="version" value="{{ v.id }}">
+          <button type="submit" class="btn btn--normal">Go back to version {{ v.id }}</button>
+        </form>
+        {% endif %}
+      </dd>
+      {% endfor %}
+    </dl>
+  </div>
+</div>
+{% endif %}
+
 <div class="container" id="gateway">
   <div class="container__header"><h2>The gateway</h2></div>
   <div class="container__body">
@@ -121,16 +153,20 @@
       <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
       <div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
       <div data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}>
-      <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself, or you can start again here.</div>
-      {% if is_changed is false %}{{ start() }}{% endif %}
+      <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself{% if not is_copy %}, or you can start again here{% endif %}.</div>
+      {% if is_changed is false and not is_copy %}{{ start() }}{% endif %}
       </div>
       <noscript><p><a href="/setup/finish#gateway">Check again</a></p></noscript>
     </div>
     {% elif progress == "failed" %}
-    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {% if is_stored %}{{ meaning or "" }} Correct this, then start it again.{% else %}{{ version.failure }}{% endif %}</div>
+    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {% if is_stored %}{{ meaning or "" }} {% if is_copy %}Correct this and go back to it again, or <a href="#earlier">go back to another version</a>.{% else %}Correct this, then start it again{% if earlier %}, or <a href="#earlier">go back to another version</a>{% endif %}.{% endif %}{% else %}{{ version.failure }}{% endif %}</div>
     {% if is_stored %}
     <p id="failure-name">What the gateway said:</p>
     <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
+    {% endif %}
+    {% if is_copy and is_settled %}
+    <p>The gateway still runs the active version. If that one is right, because you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>
+    {{ finish() }}
     {% endif %}
     {% elif is_changed is false and not is_settled %}
     <p><strong>Not every replica runs this version yet,</strong> or none has asked for its config lately, so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
@@ -140,14 +176,12 @@
     {% else %}
     <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close. The next page lets you send a test message to a model.</p>
     {% endif %}
-    <form method="post" action="/signin/start">
-      <button type="submit" class="btn btn--primary">Sign in to finish</button>
-    </form>
+    {{ finish() }}
     {% endif %}
     {% if version and is_changed %}
     <div class="alert alert--info">The gateway doesn't have your last change yet. Start it again to use the change.</div>
     {% endif %}
-    {% if not version or progress == "failed" or is_changed is not false %}
+    {% if not version or progress == "failed" and not is_copy or is_changed is not false %}
     {{ start() }}
     {% endif %}
   </div>

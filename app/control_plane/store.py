@@ -222,6 +222,19 @@ class Store:
             )
             return await cur.fetchall()
 
+    async def earlier_versions(self, limit: int, also: int | None) -> list[dict]:
+        """Version `also`, then the last `limit` versions that ran before the active one, the last
+        one first."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "WITH earlier AS (SELECT *, row_number() OVER "
+                "(ORDER BY published_at DESC NULLS LAST, id DESC) AS place "
+                "FROM control_plane.config_versions WHERE state = 'superseded') "
+                "SELECT * FROM earlier WHERE place <= %s OR id = %s "
+                "ORDER BY id IS NOT DISTINCT FROM %s DESC, place", (limit, also, also)
+            )
+            return await cur.fetchall()
+
     async def key_file_uses(self) -> list[dict]:
         """Every version with the key files that it may need, newest first. This finds more than
         `files_used`: the name at the end of any path counts. The database searches, because all

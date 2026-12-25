@@ -844,6 +844,9 @@ details.raw-json pre {
   max-height: 240px;
   overflow-y: auto;
 }
+.setup-summary--full dd {
+  max-height: none;
+}
 .setup-summary dt,
 .setup-summary dd {
   overflow-wrap: anywhere;

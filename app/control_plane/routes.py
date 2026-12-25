@@ -74,24 +74,15 @@ from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments
 from app.control_plane.policy.sections import (
     SECTIONS, apply_section, check_complete, section_form)
-from app.control_plane.secret_files import files_used, name_of
+from app.control_plane.secret_files import files_used
 from app.control_plane.setup_document import StepError
-from app.control_plane.setup_routes import key_files, sign_in_digest
+from app.control_plane.setup_routes import (
+    last_proven, missing_keys, older_keys, sign_in_digest)
 from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yaml, validate_site
 from app.control_plane.starter import starter_sections
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
 from app.gateway_client import GatewayClient, GatewayError
-
-
-def _older_keys(in_use: set[str], target: dict) -> str:
-    """For the question before a roll back: which keys change back with this version. `in_use` has
-    the key files of the active one."""
-    files = files_used(target["document"]) - in_use
-    if not files:
-        return ""
-    names = ", ".join(sorted({name_of(file) for file in files}))
-    return f" These keys go back to the value that version {target['id']} used: {names}."
 
 
 async def _untested_sign_in(store: Store) -> tuple[dict | None, int | None]:
@@ -101,9 +92,7 @@ async def _untested_sign_in(store: Store) -> tuple[dict | None, int | None]:
     active = await store.get_active() if proven else None
     if active is None or sign_in_digest(active["document"]) == proven:
         return None, None
-    good = (v["id"] for v in await store.superseded_sign_ins()
-            if sign_in_digest({"gateway": v}) == proven)
-    return active, next(good, None)
+    return active, await last_proven(store)
 
 
 async def _find_untested_sign_in(request: Request) -> None:
@@ -119,7 +108,7 @@ async def _find_untested_sign_in(request: Request) -> None:
         target = await store.get_version(back_to) if back_to else None
         request.state.untested_sign_in = {
             "version": active["id"], "back_to": back_to,
-            "older_keys": (_older_keys(files_used(active["document"]), target)
+            "older_keys": (older_keys(files_used(active["document"]), target)
                            if target else ""),
             "is_settled": bool(await store.settled_version())}
     except psycopg.Error as e:                   # the page has its own queries, and its own banner
@@ -179,7 +168,7 @@ async def config_page(request: Request, error: str = "", success: str = "",
             active = next((v for v in versions if v["state"] == "active"), None)
             in_use = files_used(active["document"]) if active else set()
             for v in versions:
-                v["older_keys"] = _older_keys(in_use, v)
+                v["older_keys"] = older_keys(in_use, v)
             for p in await store.list_pods():
                 # No poll in STALE_POD (rolled, crashed, or cannot reach us): do not judge
                 # its sha against active -- see STALE_POD in store.py.
@@ -464,14 +453,11 @@ def _check_candidate(version: dict, admin) -> None:
     check_rendered(version["rendered"])          # save AND publish
     if problem := lockout_problem(version["document"], admin.groups, admin.email):
         raise ConfigError(problem)
-    if not settings.secrets_dir or not (used := files_used(version["document"])):
-        return                                   # without the folder, nobody can tell
     try:
-        gone = used - set(key_files(must_read=True))
+        names = missing_keys(version["document"])
     except StepError as e:
         raise ConfigError(str(e)) from None
-    if gone:
-        names = ", ".join(sorted({name_of(file) for file in gone}))
+    if names:
         raise ConfigError(f"the key file is gone for {names}, and the gateway can't start without "
                           "it. Open the version, select Keys of this version, and paste the key "
                           "again. That makes a new draft. Publish the draft, not this version")
