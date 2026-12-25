@@ -7,10 +7,10 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 # The fixtures are samples for other computers, with links that lead nowhere here. A copy without
-# git has an empty list, and pytest then skips the test.
+# .git has an empty list, and pytest then skips the test. Any other git error stops it.
 DOCS = [ROOT / name for name in subprocess.run(
-    ["git", "ls-files", "*.md", ":!tests/fixtures"], cwd=ROOT, capture_output=True,
-    text=True).stdout.splitlines()]
+    ["git", "ls-files", "*.md", ":!tests/fixtures"], cwd=ROOT,
+    check=(ROOT / ".git").exists(), capture_output=True, text=True).stdout.splitlines()]
 
 
 def text_of(doc: Path) -> str:
