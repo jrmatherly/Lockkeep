@@ -20,9 +20,12 @@ The provider gives you the values for the setup:
 | **Client secret** | The secret of that application. The setup stores it in a file, and no page shows it again |
 | **Groups claim** | The place in the token where the provider lists a person's groups or roles. Only **Keycloak** and **Another provider** ask for it |
 | **Scopes** | Only **Another provider** asks for it. Leave it blank for App Roles of Entra ID. In a repair, Pocket ID also appears as **Another provider**: keep the scopes that are there, because they have `groups` |
-| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens |
+| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens. Such a client also needs **Allow UserInfo with lightweight access token** in Keycloak |
 | **Who may change settings**, in step 5 | The admin group, written exactly as the provider sends it |
 | **Who may use Claude**, in step 5 | Optional. Leave it blank until your first sign-in works. Blank means everybody who can sign in at the provider |
+
+On Kubernetes, you don't paste the client secret. It is `OIDC_CLIENT_SECRET` in `gateway-keys`: see
+[Change a key](kubernetes.md#change-a-key).
 
 In a repair, the page can also show the box **Leave out what this page doesn't ask for**.
 [Get back in](setup.md#get-back-in) describes it.
@@ -56,8 +59,9 @@ Entra can tell the gateway who is an admin in two ways.
 | A groups claim | The object ID of a security group | **Microsoft Entra ID** |
 | App Roles | A name that you choose, such as `lockkeep-admin` | **Another provider** |
 
-Use App Roles if you want a name, or if a person can be in more than 200 groups. Microsoft leaves the groups out of
-a token that would hold more than 200. See Microsoft's
+Use App Roles if you want a name, or if an admin can be in more than about 40 groups, nested ones included. The
+console keeps the sign-in in a browser cookie, and a longer list doesn't fit. Microsoft itself leaves the groups out
+of a token that would hold more than 200. See Microsoft's
 [Group overages](https://learn.microsoft.com/en-us/security/zero-trust/develop/configure-tokens-group-claims-app-roles#group-overages).
 
 ### Register the application
@@ -91,6 +95,10 @@ admin is signed in any more, [get back in](setup.md#get-back-in), and paste the 
    yourself as a member.
 5. Copy the **Object Id** of the group from the list of groups.
 
+**Members of a group inside this group become admins too,** because Microsoft lists nested groups in the token. So
+don't put a large group into it. See Microsoft's
+[Configure group claims](https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-fed-group-claims).
+
 In the setup, choose **Microsoft Entra ID**:
 
 - **The provider's address (issuer)** is `https://login.microsoftonline.com/<tenant-id>/v2.0`, with your
@@ -122,7 +130,10 @@ In the setup, choose **Another provider**, because the choice **Microsoft Entra 
 - **Also ask the userinfo endpoint** stays unticked.
 - **Who may change settings**, in step 5, is the **Value** of the role, `lockkeep-admin`.
 
-If you move from way 1 to way 2 in a repair, the setup keeps the client secret.
+If you move from way 1 to way 2 in a repair, the setup keeps the client secret. The token then has roles in place of
+object IDs, and each setting that still names an object ID fits nobody. So replace the object IDs in **Who may use
+Claude**, in the caps of groups on **Spend limits**, in policies and in the grants on **MCP catalog**. Give each person a
+role that these name.
 
 Microsoft describes the roles in
 [Add app roles to your application](https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-app-roles-in-apps).
@@ -144,6 +155,7 @@ pages.
 | "Sign-in could not be completed." The log has `AADSTS7000222` | The secret has expired. [Create a new one](#create-the-client-secret) |
 | The last setup page says that your provider sends the ID of a group, not its name | Enter the **Object Id** of the group on **People**, or use App Roles |
 | The last setup page shows "Groups in your sign-in: None" | Way 1: add the groups claim, and check that you are a member of the group. Way 2: check that the role is assigned to you and that **Groups claim** is `roles`. If you are in more than 200 groups, use way 2 |
+| "Your sign-in token is too large for a browser cookie" | You are in too many groups. Use way 2 |
 | The console shows a long ID in place of your email address | Your account probably has no email address at Microsoft. The tested account had none, and its token had no `email`. If it has one, add `email` as an optional claim under **Token configuration**, which wasn't tried. Microsoft's [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#payload-claims) describes the claim |
 | Microsoft's own page shows an error before you come back | Compare the redirect address of the app registration with the one in the setup. The platform must be **Web** |
 
@@ -154,7 +166,7 @@ role. Keycloak ran in development mode over plain HTTP, beside the [local stack]
 Keycloak over HTTPS, in production mode or behind a proxy, and lightweight access tokens. With a client role, the
 role arrived in the list of groups on the last setup page, but the setup wasn't finished with one.
 
-The gateway reads a person's roles, not Keycloak's groups. The examples use the realm `example`, the client
+This guide uses Keycloak's roles, not its groups. The examples use the realm `example`, the client
 `lockkeep` and the role `lockkeep-admins`.
 
 ### Create the realm and the client
@@ -270,7 +282,7 @@ The setup asks Pocket ID for the scope `groups` by itself.
 
 ### During the sign-in
 
-Pocket ID shows a page with what the application asks for. Leave `groups` ticked. A person who unticks it sends no
+At the first sign-in, Pocket ID shows a page with what the application asks for. Leave `groups` ticked. A person who unticks it sends no
 groups, and is then no admin. See Pocket ID's
 [Scopes and claims](https://pocket-id.org/docs/guides/scopes-and-claims).
 
@@ -282,6 +294,6 @@ None of these rows was tried. They follow from Pocket ID's documentation and fro
 |---|---|
 | Pocket ID says that the `redirect_uri` is not registered for this client | Paste the setup's redirect address under **Callback URLs** of the client |
 | Pocket ID says "You're not allowed to access this service." | On the tab **Access** of the client, tick a group that the person is in |
-| The last setup page shows "Groups in your sign-in: None" | Sign in again, and leave `groups` ticked |
+| The last setup page shows "Groups in your sign-in: None" | Pocket ID remembers your first answer. Revoke the application under **My apps** there, sign in again, and leave `groups` ticked |
 | The last setup page lists your groups, but not the one that you entered | Enter the **Name** of the group on **People**, not its **Friendly name**. Or add yourself to the group |
 | "Sign-in could not be completed." The log has `id_token email is not verified` | The gateway refuses a token that says that the email isn't verified. Select **Email address is verified** on the person's page in Pocket ID |

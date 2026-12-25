@@ -182,8 +182,9 @@ The first tab continues by itself and opens **Served models**. You are signed in
 are gone.
 
 If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered, and
-says what to correct. If the list says **None**, the provider sent no groups. Don't enter a group from the list only
-because it is there. A group that everybody has makes everybody an admin.
+says what to correct. If the list says **None**, the gateway found no groups in your sign-in: the provider sent none,
+or the groups claim on **Sign-in** is wrong. Don't enter a group from the list only because it is there. A group that
+everybody has makes everybody an admin.
 
 If your provider's own page shows an error, check the redirect address first. The provider must have exactly the
 address that the **Sign-in** step shows.
@@ -195,8 +196,8 @@ the gateway's log:
 docker compose logs gateway | grep "token exchange failed"
 ```
 
-[The provider guide](providers.md) lists the reasons that were seen with Microsoft Entra ID and Keycloak, and what
-to correct for each.
+[The provider guide](providers.md) lists reasons for a failed sign-in with each of its three providers, and what to
+correct.
 
 ## What to do next
 

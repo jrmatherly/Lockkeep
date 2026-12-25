@@ -24,7 +24,8 @@ again](setup.md#get-back-in). If no version is active later, the console has no 
 **Not authorized**. A console that runs without a database lets everybody who signs in open its pages. The
 gateway then decides what they see, and there are no configuration pages to change anything.
 
-Many providers list only direct membership in the token. If a member of a nested group lands on **Not
+Many providers list only direct membership in the token. Microsoft Entra ID lists nested groups too, so members of a
+group inside an admin group are admins as well. With the others, if a member of a nested group lands on **Not
 authorized**, add that person to the group directly, or have the provider send nested groups too.
 
 ## Where the groups come from
@@ -65,12 +66,12 @@ App Roles and lightweight access tokens. For these, choose **Another provider** 
 | Okta, org authorization server | `[openid, profile, email, offline_access, groups]` | Allow your groups in the app's groups claim filter. See Okta's [Customize tokens with a groups claim](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/) | `userinfo_fallback: true` and `scope_on_refresh: true`. Okta returns an ID token on a refresh only if asked again | Documentation |
 | Okta, custom authorization server | The default | Have the server return `email` and `groups` in the ID token. The same page of Okta describes it | `scope_on_refresh: true`, for the same reason | Documentation |
 | Google Workspace | `[openid, profile, email]` | Set `google_groups`, with `service_account_json_path` and `admin_email`. A group is then its email address. The service account needs [domain-wide delegation](https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation) | `issuer` is `https://accounts.google.com`. Set `extra_auth_params: { access_type: offline, prompt: consent }`, because Google ignores `offline_access` | Documentation |
-| Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Set `userinfo_fallback: true` if the client uses lightweight access tokens. See [Keycloak](providers.md#keycloak) | Tested, with realm roles |
+| Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Set `userinfo_fallback: true` if the client uses lightweight access tokens, and turn on **Allow UserInfo with lightweight access token** for the client in Keycloak. That case is untested. See [Keycloak](providers.md#keycloak) | Tested, with realm roles |
 | Dex | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Dex lists the groups under `groups` | Nothing | Tested |
 | Pocket ID | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Pocket ID lists the group names under `groups` | `issuer` is Pocket ID's `APP_URL`. A person can untick `groups` during sign-in, and is then no admin. See [Pocket ID](providers.md#pocket-id) | Tested, with an imported config |
 
 **Tested** means that a sign-in through the console passed with this provider.
-[The provider guide](providers.md) gives the date and the versions for Microsoft Entra ID, Keycloak and Pocket ID,
+[The provider guide](providers.md) gives the date and what is known about the versions for Microsoft Entra ID, Keycloak and Pocket ID,
 and what wasn't tried. Dex is the provider of the [local stack](../dev/README.md), and `dev/check_signin.py` signs
 in with it. **Documentation** means that the row repeats what these pages say, and isn't tested with this console:
 
