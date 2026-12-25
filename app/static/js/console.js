@@ -20,7 +20,7 @@
     toggleScopeFields();
   }
 
-  // Setup: only the server knows whether it takes a key, and only the browser knows whether the
+  // Pasted keys: only the server knows whether it takes one, and only the browser knows whether the
   // page came over a safe connection. Without one, the reason takes the place of the key fields.
   if (!window.isSecureContext) {
     document.querySelectorAll("[data-secure-only]").forEach(function (el) {

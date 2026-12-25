@@ -39,6 +39,7 @@
       <a class="side-nav__link {% if active_nav == 'policy' %}side-nav__link--active{% endif %}" href="/config/policy">Managed policy</a>
       <a class="side-nav__link {% if active_nav == 'mcp' %}side-nav__link--active{% endif %}" href="/config/mcp">MCP catalog</a>
       <a class="side-nav__link {% if active_nav == 'models_catalog' %}side-nav__link--active{% endif %}" href="/config/models">Model catalog</a>
+      <a class="side-nav__link {% if active_nav == 'secrets' %}side-nav__link--active{% endif %}" href="/config/secrets">Keys</a>
       <a class="side-nav__link {% if active_nav == 'fleet' %}side-nav__link--active{% endif %}" href="/config/fleet">Fleet lane</a>
       <a class="side-nav__link {% if active_nav == 'served' %}side-nav__link--active{% endif %}" href="/config/served">Served config</a>
     </aside>
@@ -53,7 +54,7 @@
         <div class="setup-actions">
           <form method="post" action="/signin/start"><button type="submit" class="btn btn--normal btn--small">Test sign-in</button></form>
           {% if untested.back_to %}
-          <form method="post" action="/config/versions/{{ untested.back_to }}/rollback" data-confirm="Roll back to version {{ untested.back_to }}? This brings the whole old document back, not only the sign-in. A copy becomes the candidate."><button type="submit" class="btn btn--normal btn--small">Roll back to version {{ untested.back_to }}</button></form>
+          <form method="post" action="/config/versions/{{ untested.back_to }}/rollback" data-confirm="Roll back to version {{ untested.back_to }}? This brings the whole old document back, not only the sign-in.{{ untested.older_keys }} A copy becomes the candidate."><button type="submit" class="btn btn--normal btn--small">Roll back to version {{ untested.back_to }}</button></form>
           {% endif %}
         </div>
       </div>

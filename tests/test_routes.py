@@ -992,7 +992,7 @@ def test_a_warning_escapes_html(truncate_db, monkeypatch):
 
 
 CONFIG_PAGES = ("/config", "/config/policy", "/config/mcp", "/config/models", "/config/fleet",
-                "/config/served")
+                "/config/served", "/config/secrets")
 GATEWAY_PAGES = ("/spend/dashboard", "/spend/limits", "/spend/audit", "/groups", "/models")
 
 

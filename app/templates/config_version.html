@@ -72,5 +72,6 @@
 </div>
 {% if v.document.policy %}<p><a href="/config/versions/{{ v.id }}/export.tar">Download the fragment tree (tar)</a></p>{% endif %}
 {% if v.document.site is mapping %}<p><a href="/config/versions/{{ v.id }}/site.yaml">Download site.yaml</a></p>{% endif %}
+<p><a href="/config/secrets?version={{ v.id }}">Keys of this version</a></p>
 <p><a href="/config">&larr; All versions</a></p>
 {% endblock %}

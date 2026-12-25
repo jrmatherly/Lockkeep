@@ -25,6 +25,10 @@ version's own lists, for **Publish** and for **Roll back to this**:
 | `oidc.allowed_groups` | If the list is there, it has one of your groups. Otherwise the gateway refuses your next sign-in |
 | `oidc.allowed_email_domains` | If the list is there, it has the domain of your email address. A subdomain is another domain. The console can't check this if your sign-in has no email address, or if the list has a `${NAME}` reference |
 
+**It also refuses a version that needs a key file that is gone,** because the gateway couldn't start with it. The message
+names the key. To correct it, open the version, select **Keys of this version**, and paste the key again. Without
+`SECRETS_DIR`, the console can't check this.
+
 | State | Meaning |
 |---|---|
 | `draft` | Saved, and used by nobody |
@@ -72,8 +76,13 @@ If every admin is locked out anyway, [open the setup again](setup.md#get-back-in
 document, so it also brings back that version's policy, MCP servers, Desktop settings and site details. Open
 the version and read its diff first.
 
-The console checks the old version with its current rules, also whether it would lock you out. If it refuses, save
-a corrected draft instead.
+**A key that you replaced goes back too.** If the old version used another file for a key, the question before the roll
+back names that key. If the old key isn't valid at the provider any more, requests to that provider fail after the roll
+back. [Replace the key](configuration-pages.md#keys) in the old version instead: open it, and select **Keys of this
+version**.
+
+The console checks the old version with its current rules, also whether it would lock you out and
+whether its key files are still there. If it refuses, save a corrected draft instead.
 
 ## What the first replica can't tell you
 

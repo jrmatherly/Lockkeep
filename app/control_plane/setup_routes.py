@@ -116,6 +116,9 @@ def _reopen_value() -> str:
 
 async def open_setup(app: FastAPI, store: Store, active: dict | None) -> None:
     """Take the state from the database. While the setup is open, there is a code for it."""
+    # Held from a check to what it allows: by a save of the setup, or one of two at once would be
+    # lost, and by whoever writes or deletes a key file or hands a version to the gateway.
+    app.state.setup_lock = asyncio.Lock()
     row = await store.get_setup()
     reopened = bool(row["completed_at"] and _reopen_value()
                     and _reopen_value() != row.get("reopened_with"))
@@ -131,8 +134,6 @@ async def open_setup(app: FastAPI, store: Store, active: dict | None) -> None:
     app.state.setup_code = settings.setup_token.strip() or secrets.token_urlsafe(16)
     app.state.setup_state = "reopened" if reopened else "first_run"
     app.state.setup_opened_at = time.time()
-    # Held from the read of the answers to the save, or one of two saves at once would be lost.
-    app.state.setup_lock = asyncio.Lock()
     address = f"{settings.public_url.rstrip('/')}/setup"
     if reopened:
         log.warning("the setup is open again, because SETUP_REOPEN has a new value. Open %s to "
@@ -243,7 +244,7 @@ async def unlock(request: Request):
 
 # ---- the steps ----
 
-def _key_files(must_read: bool = False) -> dict[str, SecretFile]:
+def key_files(must_read: bool = False) -> dict[str, SecretFile]:
     if not settings.secrets_dir:
         return {}
     try:
@@ -276,7 +277,7 @@ async def _answers(request: Request, to_save: bool = False) -> dict:
         request.state.setup_base = active["document"] if active else {}
         answers = answers or answers_of(_base(request))
     if isinstance(names := answers.get("secrets"), dict):
-        files = _key_files(to_save and bool(names))
+        files = key_files(to_save and bool(names))
         answers["secrets"] = {name: file for name, file in names.items()
                               if isinstance(file, str) and file in files}
     return answers
@@ -295,7 +296,7 @@ def _saved_keys(answers: dict) -> dict[tuple[str, str | None], SecretFile]:
     names = answers.get("secrets")
     if not names or not isinstance(names, dict):
         return {}
-    files = _key_files()
+    files = key_files()
     return {key: files[names[name]] for name, key in needed_secrets(answers).items()
             if names.get(name) in files}
 
@@ -377,7 +378,7 @@ def _readable(message: str) -> str:
     return (f'"{LABELS[field]}"{space}{rule}' if field in LABELS else message).rstrip(".")
 
 
-def _check_key(setting: str, value: str) -> None:
+def check_key(setting: str, value: str) -> None:
     if len(value.strip()) < KEY_MIN:
         raise StepError(f"{KEY_NAMES[setting]} needs at least {KEY_MIN} characters")
     if setting == "service_account_json":
@@ -388,6 +389,28 @@ def _check_key(setting: str, value: str) -> None:
         if not is_object:
             raise StepError("The service account key must be the whole JSON object from the file "
                             "that Google gave you")
+
+
+def write_key(name: str, value: str) -> SecretFile:
+    """Save a pasted key in a new file. A StepError says why it can't."""
+    try:
+        return SecretFiles(Path(settings.secrets_dir)).write(name, value)
+    except ValueError as e:
+        raise StepError(str(e)) from None
+    except OSError as e:
+        log.error("a pasted key could not be saved: %s: %s", type(e).__name__, e.strerror)
+        raise StepError("The console couldn't write the key to its folder, so nothing was saved. "
+                        "Check that the folder in SECRETS_DIR exists, has space, and lets the "
+                        "console's user write to it") from None
+
+
+def drop_unused_key(file: str) -> None:
+    """Delete a file that was just written for nothing. An error goes to the log."""
+    try:
+        SecretFiles(Path(settings.secrets_dir)).delete(file)
+    except OSError as e:
+        log.warning("the unused key file %s could not be removed: %s: %s", file,
+                    type(e).__name__, e.strerror)
 
 
 def _save_keys(request: Request, step: str, form: dict, pasted: dict, answers: dict) -> None:
@@ -405,24 +428,15 @@ def _save_keys(request: Request, step: str, form: dict, pasted: dict, answers: d
     if set(pasted) - set(names):
         raise StepError("You pasted a key that this choice doesn't use")
     for setting, value in pasted.items():
-        _check_key(setting, value)
-    files, written = SecretFiles(Path(settings.secrets_dir)), {}
+        check_key(setting, value)
+    written = {}
     try:
         for setting, value in pasted.items():
-            written[names[setting]] = files.write(names[setting], value).file
-    except (OSError, ValueError) as e:
+            written[names[setting]] = write_key(names[setting], value).file
+    except StepError:
         for file in written.values():
-            try:
-                files.delete(file)
-            except OSError as left:
-                log.warning("the unused key file %s could not be removed: %s: %s", file,
-                            type(left).__name__, left.strerror)
-        if isinstance(e, ValueError):
-            raise StepError(str(e)) from None
-        log.error("a pasted key could not be saved: %s: %s", type(e).__name__, e.strerror)
-        raise StepError("The console couldn't write the key to its folder, so nothing was saved. "
-                        "Check that the folder in SECRETS_DIR exists, has space, and lets the "
-                        "console's user write to it") from None
+            drop_unused_key(file)
+        raise
     old = answers.get("secrets")
     answers["secrets"] = {**(old if isinstance(old, dict) else {}), **written}
 

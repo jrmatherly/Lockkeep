@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.control_plane import secret_files
-from app.control_plane.secret_files import SecretFiles, files_used
+from app.control_plane.secret_files import SecretFiles, files_used, with_key_file
 from app.control_plane.validate_gateway_config import FILE_REF
 from tests.test_validate_gateway_config import PEM, PEM_LINES
 
@@ -101,6 +101,44 @@ def test_delete_removes_one_file_and_only_a_key(files, tmp_path):
         with pytest.raises(ValueError):
             files.delete(bad)
     assert files.list() == [keep]
+
+
+def test_the_list_survives_a_file_that_disappears_but_redact_fails(files, tmp_path, monkeypatch):
+    keep, gone = files.write(NAME, "one"), files.write(NAME, VALUE)
+    real = secret_files.Path.is_file
+
+    def then_it_goes(path, **kwargs):
+        found = real(path, **kwargs)
+        if path.name == gone.file:
+            path.unlink()
+        return found
+    monkeypatch.setattr(secret_files.Path, "is_file", then_it_goes)
+    assert files.list() == [keep]
+    (tmp_path / gone.file).write_text(VALUE)
+    with pytest.raises(OSError, match="can't be read"):
+        files.redact(f"bad key {VALUE}")
+
+
+def test_only_the_partial_files_of_a_crash_are_removed(files, tmp_path, caplog):
+    kept = {f"{NAME}.0123abcd", ".hidden", f".{NAME}.FFFFFFFF", f".{NAME}.0123abcd.swp",
+            f"x.{NAME}.0123abcd", ".gitkeep"}
+    for name in kept | {f".{NAME}.0123abcd", f".{NAME}.00000000"}:
+        (tmp_path / name).write_text(VALUE)
+    (tmp_path / ".a.00000000").mkdir()               # it can't be removed like a file
+    files.remove_partials()
+    assert {p.name for p in tmp_path.iterdir()} == kept | {".a.00000000"}
+    assert ".a.00000000 could not be removed" in caplog.text and VALUE not in caplog.text
+
+
+def test_a_new_file_replaces_every_file_of_the_same_key_and_nothing_else(files):
+    new = files.write("key", "x")
+    document = {"z": "${file:/secrets/key.00000001}", "a": [
+        "/secrets/key.00000002", "/secrets/other_key.00000001", "/secrets/key.json",
+        "key.00000001",
+        "gr\u00fcn", 1.5, None]}
+    changed = with_key_file(document, new)
+    assert changed == {"z": new.ref, "a": [new.path, *document["a"][1:]]}
+    assert list(changed) == ["z", "a"] and document["z"].endswith("00000001}")
 
 
 def test_files_used_finds_references_and_plain_paths():

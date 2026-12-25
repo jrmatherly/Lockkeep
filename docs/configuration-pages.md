@@ -13,7 +13,7 @@ of the document they edit, and so in who gets the change.
 | Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
-| The gateway itself | `gateway.yaml` | Gateway config, Model catalog |
+| The gateway itself | `gateway.yaml` | Gateway config, Model catalog, Keys |
 | Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
@@ -23,7 +23,7 @@ point at it. It isn't published yet.
 
 | Section | What it holds | Page |
 |---|---|---|
-| `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, and Model catalog for `models` |
+| `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, Model catalog for `models`, and Keys for a pasted key |
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
 | `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
@@ -82,6 +82,34 @@ Some fields can also take their whole value from a file:
 - `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
   `auth`. Only a key that the console saved, as `${file:/secrets/<name>.<8 hex digits>}`.
 - `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`. Any mounted file, as `${file:/path}`.
+
+## Keys
+
+This page replaces a key that somebody pasted into the console: the client secret of the sign-in, or the key of a
+model provider. The value goes into a new file in the folder `SECRETS_DIR`, and the new draft differs only in the name
+of that file. No page shows a value. The list of changes on **Gateway config** names the person, the key and the file.
+
+1. Create the new key at the provider. Keep the old one valid.
+2. On **Keys**, paste the new value and select **Save as a new draft**. The page stays on the draft, so you can replace
+   a second key in the same version. An AWS access key has two parts.
+3. [Publish](publish-runbook.md#publish) the draft. After a new client secret, the console asks for a
+   [test of the sign-in](publish-runbook.md#change-the-sign-in).
+4. When the version is `active` and works, turn the old key off at the provider.
+
+The page takes a key only over `https://` or on `localhost`. A key that the document takes from a variable can't be
+replaced here. The page lists the variables. Change the value where the gateway gets it, and restart the gateway.
+Without `SECRETS_DIR`, every key comes from there. The page can't add a key for a new provider. Use a
+variable for that.
+
+**Saved files** lists each file with the versions that use it. You can delete a file unless one of these needs it:
+
+- the active version or the candidate
+- the last version that ran before the active one
+- a [setup that is open](setup.md#get-back-in)
+
+A draft or an older version may lose its file. The page names these versions before you delete it. The console then
+refuses to publish them or to roll back to them. To use such a version again, open it on **Gateway config**, select
+**Keys of this version**, and paste the key again.
 
 ## Model catalog
 

@@ -57,6 +57,27 @@ def test_a_dead_connection_fails_soon(truncate_db):
     assert int(options["keepalives_idle"]) <= 60             # before a firewall forgets it
 
 
+def test_the_database_finds_the_same_key_files_as_the_console(truncate_db):
+    from app.control_plane.secret_files import files_used
+    documents = [{"gateway": {"a": "${file:/secrets/key.00000001}", "b": [
+        "/secrets/key.00000001", "/secrets/sa_2.0123abcd", f"/secrets/{'x' * 41}.00000000"]}},
+        {"gateway": {"a": "${KEY}", "b": "/secrets/KEY.00000001", "c": "/secrets/sa.json"}}]
+
+    async def go():
+        s = await _open()
+        for document in documents:
+            await s.create_version(document, "", "sha", "x", "")
+        rows = await s.key_file_uses()
+        await s.close()
+        return rows
+
+    rows = run(go())
+    assert [(r["id"], r["state"], r["published_at"]) for r in rows] == [
+        (2, "draft", None), (1, "draft", None)]
+    assert [set(r["files"]) for r in rows] == [files_used(d) for d in reversed(documents)]
+    assert set(rows[1]["files"]) == {"key.00000001", "sa_2.0123abcd"}
+
+
 def test_create_is_draft_and_listed(truncate_db):
     async def go():
         s = await _open()

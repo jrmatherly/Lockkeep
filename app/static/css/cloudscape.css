@@ -712,6 +712,15 @@ details.raw-json pre {
 .catalog-table input[type="text"] {
   min-width: 200px;
 }
+/* On a phone, a file name must not break into pieces, and a sentence needs some width. The table
+   scrolls instead. */
+.key-table td {
+  min-width: 220px;
+}
+.key-table td:nth-child(-n+2) {
+  min-width: 0;
+  white-space: nowrap;
+}
 .provider-ids {
   align-items: flex-end;
 }
@@ -809,6 +818,9 @@ details.raw-json pre {
 }
 .setup-rows > li > div:first-child {
   flex: 1 1 240px;
+}
+.setup-rows > li > .key-form {
+  flex: 1 1 320px;
 }
 .setup-actions {
   display: flex;

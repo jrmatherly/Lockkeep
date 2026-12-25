@@ -326,7 +326,9 @@ the console writes a new one to its log.
     "SELECT id, state, published_at, note FROM control_plane.config_versions ORDER BY id DESC LIMIT 20"
   ```
 
-  Choose one that is `superseded`, because such a version has run before. Write its number in place of `3`:
+  Choose one that is `superseded`, because such a version has run before. If somebody deleted files on **Keys**, only
+  the superseded version with the newest `published_at` is sure to have its key files, and the gateway can't start
+  without them. Write the number in place of `3`:
 
   ```bash
   docker compose exec -T postgres psql -U postgres -d claude_gateway -v old=3 -v ON_ERROR_STOP=1 -1 <<'SQL'
@@ -357,8 +359,8 @@ the keys themselves,** because it holds them.
 
 `umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
-Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, because
-nothing deletes them yet.
+Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, until you
+delete them on the page [Keys](configuration-pages.md#keys).
 
 To bring it back into a new, empty install, start with the old `.env`:
 
@@ -386,7 +388,8 @@ After a restart of the computer, it starts by itself together with Docker.
 
 ## What doesn't work yet
 
-- **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
+- **No page adds a key for a new provider after the setup.** The page [Keys](configuration-pages.md#keys) only replaces
+  one that is there. For a new provider, give the gateway a variable. Add the key to `.env`, such as
   `LOCKKEEP_ANTHROPIC_KEY=...`, and create the file `compose.override.yaml`. Don't use the name `ANTHROPIC_API_KEY`:
   if your shell has a variable with that name, Compose prefers it to the one in `.env`.
 
@@ -397,5 +400,5 @@ After a restart of the computer, it starts by itself together with Docker.
         LOCKKEEP_ANTHROPIC_KEY: ${LOCKKEEP_ANTHROPIC_KEY}
   ```
 
-  Run `./install.sh`. Then write `${LOCKKEEP_ANTHROPIC_KEY}` in place of the old `${file:...}` in the config, and
+  Run `./install.sh`. Then add the provider with `${LOCKKEEP_ANTHROPIC_KEY}` as its key to the config, and
   publish it, as in [After the setup](#after-the-setup).

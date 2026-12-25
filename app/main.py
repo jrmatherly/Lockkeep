@@ -41,6 +41,8 @@ from app.config import settings
 from app.control_plane.internal_api import _db_error, setup_error_page
 from app.control_plane.internal_api import router as internal_router
 from app.control_plane.routes import router as config_router
+from app.control_plane.secret_files import SecretFiles
+from app.control_plane.secrets_routes import router as secrets_router
 from app.control_plane.setup_routes import (
     open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
@@ -95,6 +97,8 @@ async def lifespan(app: FastAPI):
     app.state.store_error = None
     app.state.store_retry = None
     app.state.setup_state = "closed"
+    if settings.secrets_dir:
+        SecretFiles(Path(settings.secrets_dir)).remove_partials()
     set_admin_groups([] if settings.control_plane_database_url else None)
     if settings.control_plane_database_url and not await _open_store(app):
         app.state.store_retry = asyncio.create_task(_retry_store(app))
@@ -129,6 +133,7 @@ app.include_router(internal_router)
 # that nothing handles, and Postgres quotes the failing row, which holds the document.
 app.add_exception_handler(psycopg.Error, _db_error)
 app.include_router(config_router)
+app.include_router(secrets_router)
 app.include_router(setup_router)
 
 # What works during a first run. The supervisor needs /internal, and the setup ends with a sign-in.
