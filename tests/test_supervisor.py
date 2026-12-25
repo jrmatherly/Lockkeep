@@ -1059,3 +1059,26 @@ def test_boot_exits_when_the_fallback_never_becomes_ready(tmp_path):
     s = h.make(fallback_path=fallback)
     with pytest.raises(SystemExit, match="fallback config did not become ready"):
         s.boot()
+
+
+def test_the_gateway_starts_without_the_token_of_the_supervisor(tmp_path, monkeypatch):
+    out = tmp_path / "env"
+    claude = tmp_path / "claude"
+    claude.write_text(f"#!/bin/sh\nenv > {out}\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("CONTROL_PLANE_URL", "http://console.example.com")
+    monkeypatch.setenv("CONTROL_PLANE_TOKEN", "example-token")
+    monkeypatch.setenv("GATEWAY_JWT_SECRET", "example-jwt")
+    monkeypatch.setenv("CLAUDE_BIN", str(claude))
+    monkeypatch.setattr(supervisor.signal, "signal", lambda *args: None)
+    tokens = []
+    monkeypatch.setattr(supervisor, "_http",
+                        lambda base, token: tokens.append(token) or (None, None))
+    monkeypatch.setattr(supervisor.Supervisor, "run_forever",
+                        lambda self: self.spawn(tmp_path / "gateway.yaml").wait(10))
+    supervisor.main()
+    env = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+    assert "CONTROL_PLANE_TOKEN" not in env and "example-token" not in out.read_text()
+    assert env["GATEWAY_JWT_SECRET"] == "example-jwt" and "PATH" in env
+    assert env["CONTROL_PLANE_URL"] == "http://console.example.com"
+    assert tokens == ["example-token"]

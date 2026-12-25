@@ -74,6 +74,11 @@ FILE_KEYS = re.compile(r"oidc\.client_secret|upstreams\[[0-9]+\]\.auth\."
 # A certificate is public, so it may come from any file that somebody mounted.
 CERTIFICATES = ("oidc.ca_cert_pem", "oidc.client_assertion.certificate_pem")
 MOUNTED_REF = re.compile(r"\$\{file:/[^}]+\}")
+# The supervisor's own token, which it keeps from the gateway.
+SUPERVISOR_REF = "${CONTROL_PLANE_TOKEN}"
+OWN_SECTIONS = ("session", "store")
+# The names that the setup writes there. They stay set on the gateway when a document uses others.
+OWN_REFS = frozenset({"${GATEWAY_JWT_SECRET}", "${GATEWAY_POSTGRES_URL}"})
 # Matched as text, not with urllib: it reads `http://example.com\@localhost` as localhost, and the
 # gateway's URL parser reads it as example.com. No `@`, because a sign-in name can be a secret.
 # A malformed punycode name (xn--a) passes here, and the canary catches it.
@@ -317,8 +322,19 @@ def _check(d: dict, text: str, refuse, warn) -> None:
         for path, _ in _refs(node, sent):
             refuse(f"secrets: {path} must not contain ${{...}}. Users or devices receive this "
                    "text, and the gateway would put the value in it")
+    own = OWN_REFS.union(*(ENV_REF.findall(ref) for section in OWN_SECTIONS
+                           for _, ref in _refs(d.get(section), section)))
     for section, node in d.items():
         for path, ref in _refs(node, shown(section)):
+            if not path.startswith(SENT_TO_USERS):
+                if SUPERVISOR_REF in ref:
+                    refuse(f"secrets: {path} holds {SUPERVISOR_REF}. That token belongs to the "
+                           "supervisor, and the gateway doesn't get it. Give this setting a "
+                           "variable of its own")
+                elif section not in OWN_SECTIONS and own.intersection(ENV_REF.findall(ref)):
+                    refuse(f"secrets: {path} holds a variable of session or store. Those are the "
+                           "gateway's own secrets, and it could send them to another server. Give "
+                           "this setting a variable of its own")
             if ("${file:" not in ref or path in literals or path.startswith(SENT_TO_USERS)
                     or _reads_key_file(path, ref)
                     or path in CERTIFICATES and MOUNTED_REF.fullmatch(ref)):

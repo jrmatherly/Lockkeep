@@ -507,6 +507,8 @@ def main() -> None:
             "5-minute stale-claim window; keep it <= 130"
         )
     fetch, post = _http(base, token)
+    # A config can send any variable of the gateway to a server that it names.
+    gateway_env = {k: v for k, v in env.items() if k != "CONTROL_PLANE_TOKEN"}
 
     def spawn(config_path: Path):
         # stdout is inherited (kubectl logs); stderr is teed so a failed canary
@@ -514,7 +516,8 @@ def main() -> None:
         # everything the binary prints -- config.load, [gateway] info lines, and
         # validation errors -- goes to stderr; stdout is empty.
         child = subprocess.Popen(
-            [claude_bin, "gateway", "--config", str(config_path)], stderr=subprocess.PIPE
+            [claude_bin, "gateway", "--config", str(config_path)], stderr=subprocess.PIPE,
+            env=gateway_env,
         )
         child.tail = Tail(child.stderr)
         return child

@@ -77,6 +77,12 @@ imported, not the settings on Fleet lane.
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
 literal secret, and a reference in text that reaches users or devices.
 
+**The gateway's own secrets stay in the gateway.** A variable that `session` or `store` uses can't stand anywhere else,
+and neither can `${GATEWAY_JWT_SECRET}` or `${GATEWAY_POSTGRES_URL}`. Otherwise, a provider's address or header could
+send them to another server. The console refuses `${CONTROL_PLANE_TOKEN}` everywhere, because it belongs to the
+supervisor. Give each setting a variable of its own. The console doesn't know what a variable holds, so don't put one
+secret into two variables, and set only the variables that your config needs on the gateway.
+
 Some fields can also take their whole value from a file:
 
 - `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's

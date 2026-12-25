@@ -499,6 +499,41 @@ REFUSALS += [(22, change, f"secrets: {path} must not contain ${{file:") for path
     ("oidc.client_assertion.certificate_pem", certificate(certificate_pem=f"{FILE} x")),
 ]]
 
+JWT, DATABASE, TOKEN = "${GATEWAY_JWT_SECRET}", "${GATEWAY_POSTGRES_URL}", "${CONTROL_PLANE_TOKEN}"
+OWN = "holds a variable of session or store"
+SUPERVISOR = "holds ${CONTROL_PLANE_TOKEN}"
+# Where the gateway would send its own secret to another server, or use it for something else.
+OWN_SECRETS = [
+    *[(path, words, put(*keys, value.replace("REF", ref)))
+      for ref, words in ((JWT, OWN), (DATABASE, OWN), (TOKEN, SUPERVISOR))
+      for path, keys, value in (
+          ("upstreams[0].base_url", ("upstreams", 0, "base_url"), "https://a.example.com/REF"),
+          ("upstreams[0].auth.api_key", ("upstreams", 0, "auth", "api_key"), "REF"),
+          ("oidc.issuer", ("oidc", "issuer"), "https://idp.example.com/REF"),
+          ("oidc.client_secret", ("oidc", "client_secret"), "REF"),
+          ("telemetry.forward_to[0].url", (*FORWARD, "url"), "https://t.example.com/REF"),
+          ("admin.write_keys[0].key", ("admin", "write_keys", 0, "key"), "REF"))],
+    *[(f"{path}.headers.{name}", words, put(*keys, "headers", header))
+      for ref, words in ((JWT, OWN), (TOKEN, SUPERVISOR))
+      for path, keys in (("upstreams[0]", ("upstreams", 0)), ("telemetry.forward_to[0]", FORWARD))
+      for name, header in (("Authorization", {"Authorization": f"Bearer {ref}"}),
+                           ("(hidden)", {"x-a": f"x {ref}"}), ("(hidden)", {ref: "x"}))],
+    # Each key of a rotation, and a name that only this document uses.
+    *[("upstreams[0].auth.api_key", OWN, several(
+        put("session", "jwt_secret", ["${SIGNING_NEW}", "${SIGNING_OLD}"]),
+        put("upstreams", 0, "auth", "api_key", used)))
+      for used in ("${SIGNING_NEW}", "${SIGNING_OLD}")],
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", REF))),
+    # The variable is still set on the gateway when session takes another one.
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("session", "jwt_secret", DATABASE), put("upstreams", 0, "auth", "api_key", JWT))),
+    ("session.jwt_secret", SUPERVISOR, put("session", "jwt_secret", TOKEN)),
+    ("session.jwt_secret[1]", SUPERVISOR, put("session", "jwt_secret", [JWT, TOKEN])),
+    ("store.postgres_url", SUPERVISOR, put("store", "postgres_url", TOKEN)),
+]
+REFUSALS += [(22, change, f"secrets: {path} {words}") for path, words, change in OWN_SECRETS]
+
 # The same URL rule guards the public address, the sign-in provider and every upstream.
 URL_KEYS = [(3, "listen: public_url", ("listen", "public_url")),
             (4, "oidc: issuer", ("oidc", "issuer")),
@@ -525,6 +560,25 @@ def test_each_refusal_names_its_own_rule(rule, change, words):
     assert any(words in f for f in failures), (words, failures)
     # A refusal from the backstop is a validator bug, not the rule firing.
     assert not any(f.startswith("internal:") for f in failures), failures
+
+
+def test_a_secret_of_the_gateway_in_text_for_users_gets_one_refusal():
+    for ref in (JWT, TOKEN):
+        [failure] = v.validate_text(changed(FULL, put("admin", "blocked_message", ref)))
+        assert "Users or devices receive this text" in failure
+
+
+def test_the_refusal_of_an_own_secret_does_not_name_a_typed_variable():
+    [failure] = v.validate_text(changed(
+        FULL, put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", REF)))
+    assert "SOME_SECRET" not in failure and "variable of its own" in failure
+
+
+@pytest.mark.parametrize("section", ["session", "store"])
+@pytest.mark.parametrize("bad", [None, JWT, 5, [JWT, [None, {"${X}": 1}]], {JWT: JWT}, {5: JWT}])
+def test_a_malformed_section_with_an_own_secret_is_no_crash(section, bad):
+    failures = v.validate_text(changed(FULL, put(section, bad)))
+    assert failures and not any(f.startswith("internal:") for f in failures), failures
 
 
 WARNINGS = [

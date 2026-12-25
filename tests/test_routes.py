@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from app.auth import set_admin_groups
@@ -222,6 +223,21 @@ def test_rollback_refuses_a_source_that_fails_the_validator_and_creates_no_draft
     assert [v["id"] for v in _store_run(lambda s: s.list_versions())] == [vid]
     # Refused BEFORE the draft is created, so there is nothing to audit either.
     assert _store_run(lambda s: s.list_audit()) == []
+
+
+@requires_db
+@pytest.mark.parametrize("action", ["publish", "rollback"])
+def test_a_stored_version_that_sends_an_own_secret_is_refused_with_the_reason(truncate_db, action):
+    """It was saved before the rule existed."""
+    document = yaml.safe_load(FIXTURE.read_text())
+    document["upstreams"][0]["auth"] = {"api_key": "${GATEWAY_JWT_SECRET}"}
+    vid = _store_run(lambda s: s.create_version(
+        {"gateway": document}, yaml.safe_dump(document), "sha", "oidc:tester", "old"))["id"]
+    with signed_in() as c:
+        page = html.unescape(c.post(f"/config/versions/{vid}/{action}").text)
+    assert "upstreams[0].auth.api_key holds a variable of session or store" in page
+    assert "GATEWAY_JWT_SECRET" not in page
+    assert [v["state"] for v in _store_run(lambda s: s.list_versions())] == ["draft"]
 
 
 @requires_db

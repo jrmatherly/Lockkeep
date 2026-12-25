@@ -84,7 +84,8 @@ back. [Replace the key](configuration-pages.md#keys) in the old version instead:
 version**.
 
 The console checks the old version with its current rules, also whether it would lock you out and
-whether its key files are still there. If it refuses, save a corrected draft instead.
+whether its key files are still there. If it refuses, the message names the setting and the rule. Save a corrected
+draft instead.
 
 ## What the first replica can't tell you
 
