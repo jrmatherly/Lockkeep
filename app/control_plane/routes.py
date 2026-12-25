@@ -179,7 +179,7 @@ async def config_page(request: Request, error: str = "", success: str = "",
                 # cannot tell which, so it says neither.
                 elif not p["current_sha"]:
                     served = "unversioned"
-                elif active and p["current_sha"] == active["rendered_sha"]:
+                elif active and not p["may_differ"] and p["current_sha"] == active["rendered_sha"]:
                     served = "active"
                 else:
                     served = "behind"

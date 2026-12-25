@@ -215,7 +215,8 @@ def _admin_session(request: Request) -> dict | None:
 
 
 async def _settled_version() -> dict | None:
-    """The version that a sign-in goes through now, when every replica runs it."""
+    """The version that a sign-in goes through now, or None when the console can't confirm that
+    every replica runs it."""
     try:
         return await app.state.store.settled_version() if app.state.store else None
     except psycopg.Error as e:
@@ -233,8 +234,9 @@ async def _sign_in_problem(
     not_yet = "The sign-in finished, but it doesn't count yet, because "
     if version is None:
         return (f"{not_yet}the console couldn't confirm that every replica ran the active version "
-                "from the start of the sign-in to its end. Wait until Gateway pods shows that "
-                "version for every replica, then test again."), False
+                "from the start of the sign-in to its end. Wait until Gateway pods shows at "
+                "least one replica as active, and every other one as active or stale, then test "
+                "again."), False
     store = app.state.store
     try:
         digest = sign_in_digest(version["document"])

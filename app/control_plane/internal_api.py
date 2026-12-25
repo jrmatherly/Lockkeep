@@ -9,8 +9,9 @@ its only writes are the canary claim (GET /config/candidate stamps
 canary_pod/state_at, reclaiming stale claims; a FRESH claim or steal also writes a
 supervisor:<pod> canary_claim audit row), the canary report, and the
 `pod_status` upsert (telemetry keyed by pod, not audited): the active poll
-stores what the pod says it runs, and the claim stores the candidate that the pod
-gets; none touch config content. The routes share the
+stores what the pod says it runs and whether the answer holds another config, the
+claim stores the candidate that it gets, and a good report that it runs it; none
+touch config content. The routes share the
 console's port, so whoever reaches the console reaches them -- the
 token is the boundary. With no token configured every call is 401
 (the bearer check runs before the store lookup); the 404 below is defence in
@@ -133,8 +134,10 @@ async def active_config(
             raise HTTPException(
                 status_code=422, detail=f"current_id must be a version id, got {current_id!r}"
             )
-        await store.record_pod(pod, current_sha or None, int(current_id) if current_id else None)
     v = await store.get_active()
+    if pod:
+        await store.record_pod(pod, current_sha or None, int(current_id) if current_id else None,
+                               may_differ=v is not None and v["rendered_sha"] != current_sha)
     # Also here: a report whose answer the database lost has changed the active version, and
     # nothing else would say so. A poll that read the row just before a promotion can put the
     # older list back, until the next poll.

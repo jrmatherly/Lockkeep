@@ -1936,7 +1936,8 @@ def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(s
         assert _proven() == "old" and signs_in.asked == 0 and _who(c) == "again"
         page = c.get("/config").text
         assert UNTESTED in page
-        assert ("Not every replica runs version 1 yet" in page) == (not change.startswith("pub"))
+        unsettled = "confirm yet that every replica runs version 1" in page
+        assert unsettled == (not change.startswith("pub"))
 
 
 @requires_db
@@ -1967,13 +1968,106 @@ def test_a_replica_that_may_run_a_withdrawn_version_proves_nothing(signs_in, end
             if ending == "stolen":
                 _polls(c, "q", active)
         page = c.get("/config").text
-        assert "Not every replica runs version 1 yet" in page
+        assert "confirm yet that every replica runs version 1" in page
         assert re.search(r'"mono">p</td>.*?versions/2">v2</a>.*?>behind<', page, re.S)
         _start(c)
         assert "doesn't count yet" in _finish(c) and _proven() == "old"
         _polls(c, "p", active)                                    # it went back
         _start(c)
         assert "success=" in _finish(c) and _proven() == _digest(1)
+
+
+@requires_db
+@pytest.mark.parametrize("next_poll", ["it took version 2", "it didn't take it"])
+def test_a_replica_that_was_handed_another_version_proves_nothing(signs_in, next_poll):
+    """It said version 1, and the answer was version 2. After a roll back to 1, its old word fits
+    the active version again, but it may run version 2 until its next poll."""
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        _publish(c, pods=("p", "q"))
+        first = _store_run(lambda s: s.get_active())["rendered_sha"]
+        _publish(c, *NEW_CLIENT, pods=("p",))
+        second = _store_run(lambda s: s.get_active())["rendered_sha"]
+        _polls(c, "q", first)                                     # and gets version 2
+        c.post("/config/versions/1/rollback")
+        _run_version(c, 3, "p")
+        page = c.get("/config").text
+        assert re.search(r'"mono">p</td>.*?>active<', page, re.S)
+        assert re.search(r'"mono">q</td>.*?>behind<', page, re.S)
+        _start(c)
+        assert "doesn't count yet" in _finish(c) and _proven() == "old"
+        if next_poll == "it took version 2":
+            _polls(c, "q", second)                                # and gets version 3
+            _start(c)
+            assert "doesn't count yet" in _finish(c) and _proven() == "old"
+        _polls(c, "q", first)
+        assert not re.search(r'"mono">q</td>.*?>behind<', c.get("/config").text, re.S)
+        _start(c)
+        assert "success=" in _finish(c) and _proven() == _digest(3)
+
+
+@requires_db
+def test_a_replica_that_never_got_what_it_was_offered_proves_nothing(signs_in):
+    """The answer with the candidate got lost, and then another replica made the same config
+    active. The row names that config, but the replica runs the old one."""
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        _publish(c, pods=("p", "q"))
+        text = MINIMAL.read_text().replace(*NEW_CLIENT)
+        c.post("/config/import", data={"yaml": text, "note": ""})
+        c.post("/config/versions/2/publish")
+        r = c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post("/config/versions/2/cancel")
+        c.post("/config/versions/2/publish")
+        _run_version(c, 2, "q")
+        assert re.search(r'"mono">p</td>.*?>behind<', c.get("/config").text, re.S)
+        _start(c)
+        assert "doesn't count yet" in _finish(c) and _proven() == "old"
+        _polls(c, "p", r.json()["sha256"])
+        _start(c)
+        assert "success=" in _finish(c) and _proven() == _digest(2)
+
+
+def _quiet_for(minutes: int, pod: str) -> None:
+    import psycopg
+    from tests.conftest import TEST_DB
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.pod_status SET seen_at = now() - "
+                     "make_interval(mins => %s) WHERE pod = %s", (minutes, pod))
+
+
+@requires_db
+@pytest.mark.parametrize("q", ["runs its own file since before the first version",
+                               "is quiet for 9 minutes", "went silent while it tried a version"])
+def test_a_replica_that_may_still_answer_a_sign_in_counts(signs_in, q):
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        if q.startswith("runs"):
+            _polls(c, "q", "")
+            _publish(c)
+        else:
+            _publish(c, pods=("p", "q"))
+        if q.startswith("is quiet"):
+            _polls(c, "q", "older")
+            _quiet_for(9, "q")
+        elif q.startswith("went silent"):
+            c.post("/config/import", data={"yaml": MINIMAL.read_text().replace(*NEW_CLIENT),
+                                           "note": ""})
+            c.post("/config/versions/2/publish")
+            c.get("/internal/config/candidate", params={"pod": "q"}, headers=AUTH)
+            _quiet_for(11, "q")
+        _start(c)
+        assert "doesn't count yet" in _finish(c) and _proven() == "old"
+
+
+@requires_db
+def test_a_replica_that_has_not_asked_since_a_publish_is_behind(signs_in):
+    with signed_in() as c:
+        _publish(c, pods=("p", "q"))
+        _publish(c, *NEW_CLIENT, pods=("p",))
+        page = c.get("/config").text
+        assert re.search(r'"mono">p</td>.*?>active<', page, re.S)
+        assert re.search(r'"mono">q</td>.*?>behind<', page, re.S)
 
 
 @requires_db

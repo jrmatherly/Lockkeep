@@ -171,7 +171,7 @@
     <p>The gateway returns to the active version now. If that one is right, because you corrected the mistake at your provider, you can sign in with it in a moment. <a href="/setup/finish#gateway">Check again</a></p>
     {% endif %}
     {% elif is_changed is false and not is_settled %}
-    <p><strong>Not every replica runs this version yet,</strong> or none has asked for its config lately, so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
+    <p><strong>The console can't confirm yet that every replica runs this version,</strong> so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
     {% elif is_changed is false %}
     {% if repair %}
     <p><strong>The gateway runs with these settings, as version {{ version.id }}.</strong> If one of them is wrong, change it first. If they are right, or if you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>

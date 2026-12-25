@@ -97,7 +97,7 @@
 <div class="container">
   <div class="container__header">
     <h2>Gateway pods</h2>
-    <span class="text-secondary">What each replica serves, by the control plane's sha (reported on its poll); <span class="mono">behind</span> = another version than the active one. From the start of a try, a replica shows the version that it tries, until its next poll says what it serves. This also holds when the try fails or is cancelled; <span class="mono">unversioned</span> = no sha yet (booting, last-good, or the mounted fallback); <span class="mono">stale</span> = no poll for {{ stale_pod }} (rolled, crashed, or serving but unable to reach the console &mdash; its last sha is shown; the row is forgotten {{ prune_pod }} later, on the next poll)</span>
+    <span class="text-secondary">What each replica serves, by the control plane's sha (reported on its poll); <span class="mono">behind</span> = it shows another version than the active one, or the console gave it another one and it hasn't said yet which one it runs. From the start of a try, a replica shows the version that it tries, until its next poll says what it serves. This also holds when the try fails or is cancelled; <span class="mono">unversioned</span> = no sha yet (booting, last-good, or the mounted fallback); <span class="mono">stale</span> = no poll for {{ stale_pod }} (rolled, crashed, or serving but unable to reach the console &mdash; its last sha is shown; the row is forgotten {{ prune_pod }} later, on the next poll)</span>
   </div>
   <div class="container__body" style="padding:0;">
     {% if pods %}
