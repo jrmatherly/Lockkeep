@@ -185,7 +185,7 @@ def test_without_a_folder_the_page_says_that_keys_come_from_the_environment(fold
         monkeypatch.setattr(main.settings, "secrets_dir", "")
         page = text_of(c)
         assert "SECRETS_DIR" in page and "environment" in page
-        assert "ANTHROPIC_API_KEY" in page and "<input" not in page
+        assert "ANTHROPIC_API_KEY" in page and "<input" not in page and "To add a key" not in page
         assert "error=" in go(c, f"{PAGE}/{API}/replace?version=1", key=NEW)
         assert "error=" in go(c, f"{PAGE}/delete", file=f"{API}.00000000")
 
@@ -198,6 +198,7 @@ def test_over_plain_http_the_page_has_no_field_for_a_key(folder, monkeypatch):
         draft(c, config(write(folder, API)))
         page = text_of(c)
         assert "plain HTTP" in page and "password" not in page and API in page
+        assert "To add a key" not in page
         before = names(folder)
         there = go(c, f"{PAGE}/{API}/replace?version=1", key=NEW)
         assert "plain HTTP" in there and NEW not in there
@@ -314,6 +315,20 @@ def test_two_files_of_one_name_are_not_replaced_together(folder, monkeypatch):
         _run_version(c, 3, "p")
     used = files_used(document(3))
     assert first in used and second not in used and len(used) == 2
+
+
+@requires_db
+def test_a_key_for_a_new_provider_is_added_as_the_page_says(folder):
+    with client() as c:
+        publish(c, config())
+        page = text_of(c)
+        file = re.search(r"To add a key .*?\$\{file:/secrets/(.*?)\}", page, re.S)[1]
+        second = {"name": "second", "provider": "anthropic", "auth": {"api_key": ref(file)}}
+        draft(c, config(upstreams=[second]))
+        assert "gone" in go(c, "/config/versions/2/publish")
+        go(c, f"{PAGE}/{file.partition('.')[0]}/replace?version=2", key=NEW)
+        assert "success=" in go(c, "/config/versions/3/publish")
+    assert files_used(document(3)) == names(folder)
 
 
 @requires_db

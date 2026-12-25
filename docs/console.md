@@ -49,15 +49,10 @@ To change the provider later:
 1. Register a confidential OpenID Connect web application with the new provider. Give it one redirect address,
    the gateway's address followed by `/oauth/callback`.
 2. Copy the YAML of the active version from **Gateway config**, without its `managed:` block.
-3. In its `oidc` section, change the `issuer`, the `client_id` and the `client_secret`. The secret is a `${NAME}`
-   reference to a variable of the gateway, because the setup's page for pasting it is closed.
-4. If the new provider names the admins' group in another way, add the new name to `admin.admin_groups` and keep the
-   old one for now. Do the same in `oidc.allowed_groups` if you have it. The console refuses a version without any
-   of your groups. If your email address changes too, list both domains in `oidc.allowed_email_domains`, if you have
-   that list.
-5. Import the file on **Gateway config** and publish it. Then select **Test sign-in** at the top of the page, before
-   you sign out of the console. When it works, remove the old names. [Change the
-   sign-in](publish-runbook.md#change-the-sign-in) has the details.
+3. In its `oidc` section, change the `issuer` and the `client_id`. [Add a key](configuration-pages.md#add-a-key)
+   describes what to write for the new `client_secret`, and where to paste it.
+4. Go on with the groups, the publish and the test, as [Change the sign-in](publish-runbook.md#change-the-sign-in)
+   describes.
 
 The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means
 that you leave `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
@@ -124,8 +119,8 @@ answer, the page shows the gateway's own message.
 
 Some providers repeat a wrong key in their error. The page shows `[redacted]` in place of a key that is saved on
 [Keys](configuration-pages.md#keys), a password in a link and a text with a known form of a key, such as `sk-`. It
-can't recognize every other key, for example one that is only in the gateway's environment. If the console can't
-read its folder for keys, the page says so and leaves the text out.
+can't recognize every other key, for example one that is only in the gateway's environment, or a saved one that the
+provider shortened or changed. If the console can't read its folder for keys, the page says so and leaves the text out.
 
 If the gateway says `all upstreams failed`, no provider could be reached or gave a usable answer. The gateway's log
 has the reason.

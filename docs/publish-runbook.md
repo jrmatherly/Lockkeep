@@ -37,11 +37,10 @@ names the key. To correct it, open the version, select **Keys of this version**,
 | `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |
 
-**`setup` in the history** is the first setup of the console. It publishes before anybody is an admin, so the
-versions and changes that it made have this name and not a person's. The person is in the change
-`setup_complete`: the first admin whom the gateway accepted. After that, only a signed-in admin can publish. A
-version with the note `setup reopened` comes from [a repair of the sign-in](setup.md#get-back-in), which ends with
-another `setup_complete`.
+**`setup` in the history** is the first setup of the console, or [a repair of the sign-in](setup.md#get-back-in). Both
+publish without a signed-in admin, so the versions and changes that they made have this name and not a person's. The
+person is in the change `setup_complete`: the admin whom the gateway accepted at the end. A version from a repair has
+the note `setup reopened`. Every other publish needs a signed-in admin.
 
 ## Change the sign-in
 
@@ -60,12 +59,13 @@ message until an admin has signed in once.
 
 **To move to another provider,** or to other admin groups:
 
-1. Register the gateway with the new provider, and change the `oidc` section as [Set up your identity
+1. For another provider, register the gateway there, and change the `oidc` section as [Set up your identity
    provider](console.md#set-up-your-identity-provider) describes.
 2. In `admin.admin_groups`, list the old admin group and the new one together. If `oidc.allowed_groups` is there, add
    the new groups to it too, and keep the old ones. If `oidc.allowed_email_domains` is there and your email address
    changes, list both domains.
-3. Publish the version, and test the sign-in as above. You now sign in through the new provider.
+3. Import the config, and paste the client secret of a new provider. Publish the version, and test the sign-in as
+   above. With a new provider, you now sign in there.
 4. Remove the old groups and the old domain from the lists, and publish again.
 
 If every admin is locked out anyway, [open the setup again](setup.md#get-back-in).

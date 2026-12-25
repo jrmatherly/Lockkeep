@@ -98,16 +98,11 @@ of that file. No page shows a value. The list of changes on **Gateway config** n
 
 The page takes a key only over `https://` or on `localhost`. A key that the document takes from a variable can't be
 replaced here. The page lists the variables. Change the value where the gateway gets it, and restart the gateway.
-Without `SECRETS_DIR`, every key comes from there. The page can't add a key for a new provider. Use a
-variable for that.
+Without `SECRETS_DIR`, every key comes from there, also the key of a new provider.
 
 **If more than one file has the same name,** as `provider_anthropic_key.0123abcd` and `provider_anthropic_key.4567cdef`
-in an imported config, the page shows each file and replaces none of them. To replace one:
-
-1. In the YAML of the config, write a new name in place of that file, such as `another_name.00000000`. Such a file
-   doesn't have to exist yet.
-2. Import the YAML on **Gateway config**, and open the new draft.
-3. Select **Keys of this version**, and paste the new value.
+in an imported config, the page shows each file and replaces none of them. To replace one, write a new name in its
+place, such as `another_name.00000000`, and go on as in [Add a key](#add-a-key).
 
 **Saved files** lists each file with the versions that use it. You can delete a file unless one of these needs it:
 
@@ -124,6 +119,30 @@ refuses to publish them or to roll back to them. To use such a version again, op
 An imported config can write the path of a file in an unusual way, such as `/run/../secrets/NAME` or `secrets/NAME`.
 **Saved files** still counts that use, so the rules above hold. But the page can't replace such a key, and the console
 doesn't notice before a publish that its file is gone. Write the path as `/secrets/NAME`.
+
+The path of a service account's file can also be a variable of the gateway, such as `/secrets/${NAME}`. The console can't
+see which file that is. So **Saved files** doesn't count this use, and lets you delete the file.
+
+### Add a key
+
+A new model provider needs a key that the document doesn't have yet, and so does a new sign-in provider. Write the name
+of a file that doesn't exist yet into the config, and then paste the key:
+
+1. On **Gateway config**, open the active version. Copy its YAML without the `managed:` block, and make your change.
+2. In place of the key, write a name of your own and eight zeros. The name can have lowercase letters, digits and `_`:
+
+   ```yaml
+   upstreams:
+     - name: second
+       provider: anthropic
+       auth:
+         api_key: ${file:/secrets/provider_second_key.00000000}
+   ```
+
+   For a new sign-in provider, write `client_secret: ${file:/secrets/oidc_client_secret.00000000}`. Don't leave the old
+   secret there, or the gateway would send it to the new provider.
+3. Import the YAML, open the new draft, and select **Keys of this version**. The page says that the file is gone.
+4. Paste the key and select **Save as a new draft**. Then publish that draft.
 
 ## Model catalog
 

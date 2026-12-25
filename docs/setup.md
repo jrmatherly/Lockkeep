@@ -207,8 +207,9 @@ Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message
 **Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 
 **Change a setting later.** [Which configuration page to use](configuration-pages.md) helps you choose the page,
-and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway. If a change ever locks
-out every admin, see [Get back in](#get-back-in).
+and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway. A new model provider also
+needs its key: see [Add a key](configuration-pages.md#add-a-key). If a change ever locks out every admin, see
+[Get back in](#get-back-in).
 
 ## Use an https address
 
@@ -269,10 +270,12 @@ Whoever controls the console can change what runs on people's computers, so let 
    the `X-Forwarded-For` header. Without this, everybody shares one limit on sign-ins, just when everybody has to
    sign in again. Then select **Save draft**.
 4. Select **Publish** next to the new version, and wait until it is `active`.
-5. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
-6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
-   address is a part of each sign-in. Until an admin has done it, the configuration pages say that nobody has signed
-   in with the new version yet.
+5. The top of the page now says that nobody has signed in with the new version yet. Select **Test sign-in** there, and
+   sign in. Go on only when this message is gone. If the sign-in fails, select **Roll back to version N**. The next step
+   ends your session, and [Get back in](#get-back-in) can't correct the gateway's address.
+6. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
+7. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
+   address is a part of each sign-in.
 
 ## Get back in
 
@@ -330,7 +333,8 @@ the console writes a new one to its log.
     "SELECT id, state, published_at, note FROM control_plane.config_versions ORDER BY id DESC LIMIT 20"
   ```
 
-  Choose one that is `superseded`, because such a version has run before. The one with
+  If a version is `candidate`, wait until it isn't, and list them again. The gateway tries it first, and that can undo
+  your change. Then choose one that is `superseded`, because such a version has run before. The one with
   the newest `published_at` still has its key files. If somebody deleted files on **Keys**, an older one may not, and
   the gateway can't start without them. Write the number in place of `3`:
 
@@ -345,6 +349,40 @@ the console writes a new one to its log.
 
   It prints `UPDATE 1` twice. `UPDATE 0` means that the number was wrong and nothing changed. The gateway takes the
   version on its next poll, and you can sign in. The console doesn't list this change.
+
+**It can't bring back a lost key file either,** for example after a restore without the folder with the keys. The setup
+pages don't say that a file is missing, and they have no field for a model provider's key. The gateway keeps running,
+but it can't start again. Its log then says `ENOENT: no such file or directory, open '/secrets/...'`.
+
+- **With a [backup](#back-it-up),** bring back the folder with the keys, and start the gateway again:
+
+  ```bash
+  docker compose run --rm --no-deps -T --user 10001:1000 console tar -C /secrets -xf - < ../lockkeep-backup/secrets.tar
+  docker compose restart gateway
+  ```
+
+- **Without one,** or for a key that is newer than the backup, an admin who is still signed in to the console can paste
+  the keys again. Open the active version on **Gateway config**, select **Keys of this version**, paste each key whose
+  file is gone, and publish the last draft. The gateway tries it, although it can't start with the active version.
+- **If nobody is signed in,** write the files yourself. List the files that the active version needs, and the files that
+  are there:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -At -c \
+    "SELECT DISTINCT found[1] FROM control_plane.config_versions,
+     regexp_matches(rendered, '/secrets/([a-z0-9_]+[.][0-9a-f]{8})', 'g') AS found WHERE state = 'active'"
+  docker compose exec -T console ls /secrets
+  ```
+
+  For each one that is missing, save the key alone in a file `key.txt`. If you don't have the old key any more, create a
+  new one at the provider. Write the name from the list in place of `provider_anthropic_key.0123abcd`:
+
+  ```bash
+  docker compose exec -T console sh -c 'umask 227; cat > /secrets/provider_anthropic_key.0123abcd' < key.txt
+  rm key.txt
+  ```
+
+  Then run `docker compose restart gateway`, and sign in.
 
 ## Back it up
 
@@ -389,20 +427,3 @@ If you lost the database and have no backup, see [Recovery](../gateway/README.md
 | **Delete it with all its data and keys** | `docker compose down -v` |
 
 After a restart of the computer, it starts by itself together with Docker.
-
-## What doesn't work yet
-
-- **No page adds a key for a new provider after the setup.** The page [Keys](configuration-pages.md#keys) only replaces
-  one that is there. For a new provider, give the gateway a variable. Add the key to `.env`, such as
-  `LOCKKEEP_ANTHROPIC_KEY=...`, and create the file `compose.override.yaml`. Don't use the name `ANTHROPIC_API_KEY`:
-  if your shell has a variable with that name, Compose prefers it to the one in `.env`.
-
-  ```yaml
-  services:
-    gateway:
-      environment:
-        LOCKKEEP_ANTHROPIC_KEY: ${LOCKKEEP_ANTHROPIC_KEY}
-  ```
-
-  Run `./install.sh`. Then add the provider with `${LOCKKEEP_ANTHROPIC_KEY}` as its key to the config, and
-  publish it, as in [After the setup](#after-the-setup).
