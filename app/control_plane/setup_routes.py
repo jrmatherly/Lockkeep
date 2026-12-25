@@ -495,7 +495,8 @@ def _is_changed(answers: dict, base: dict | None, version: dict) -> bool:
 
 async def _is_settled(request: Request) -> bool:
     """Whether a sign-in shows that the active version works. In a repair, a replica that still has
-    the old settings could take it. The first setup has no older version."""
+    the old settings could take it. The first setup doesn't check this. It normally has one
+    replica, and one that is gone would hold it up for 10 minutes."""
     return not _is_repair(request) or bool(await request.app.state.store.settled_version())
 
 

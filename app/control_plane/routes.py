@@ -474,7 +474,7 @@ def _check_candidate(version: dict, admin) -> None:
         names = ", ".join(sorted({name_of(file) for file in gone}))
         raise ConfigError(f"the key file is gone for {names}, and the gateway can't start without "
                           "it. Open the version, select Keys of this version, and paste the key "
-                          "again")
+                          "again. That makes a new draft. Publish the draft, not this version")
 
 
 @router.post("/config/versions/{version_id}/publish")

@@ -28,7 +28,7 @@
       <div class="form-field">
         <label for="yaml">gateway.yaml</label>
         <textarea id="yaml" name="yaml" rows="14" class="mono" required placeholder="listen:&#10;  public_url: https://..."></textarea>
-        <div class="form-field__hint">A secret must be a <span class="mono">${ENV_NAME}</span> reference, or the <span class="mono">${file:/secrets/&hellip;}</span> reference of a key that the console saved (see <a href="/config/secrets">Keys</a>). A literal key is rejected. The document is stored as parsed YAML; comments are not preserved.</div>
+        <div class="form-field__hint">A secret must be a <span class="mono">${ENV_NAME}</span> reference, or the <span class="mono">${file:/secrets/&hellip;}</span> reference of a key that the console saved or that you paste afterwards (see <a href="/config/secrets">Keys</a>). A literal key is rejected. The document is stored as parsed YAML; comments are not preserved.</div>
       </div>
       <div class="form-field">
         <label for="note">Note</label>

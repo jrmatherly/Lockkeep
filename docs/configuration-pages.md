@@ -80,7 +80,8 @@ literal secret, and a reference in text that reaches users or devices.
 Some fields can also take their whole value from a file:
 
 - `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
-  `auth`. Only a key that the console saved, as `${file:/secrets/<name>.<8 hex digits>}`.
+  `auth`. Only a key that the console saved, or one that you [paste afterwards](#add-a-key), as
+  `${file:/secrets/<name>.<8 hex digits>}`.
 - `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`. Any mounted file, as `${file:/path}`.
 
 ## Keys
@@ -114,7 +115,7 @@ place, such as `another_name.00000000`, and go on as in [Add a key](#add-a-key).
 
 A draft or an older version may lose its file. The page names these versions before you delete it. The console then
 refuses to publish them or to roll back to them. To use such a version again, open it on **Gateway config**, select
-**Keys of this version**, and paste the key again.
+**Keys of this version**, and paste the key again. That makes a new draft. Publish the draft, not the old version.
 
 An imported config can write the path of a file in an unusual way, such as `/run/../secrets/NAME` or `secrets/NAME`.
 **Saved files** still counts that use, so the rules above hold. But the page can't replace such a key, and the console
@@ -129,7 +130,8 @@ A new model provider needs a key that the document doesn't have yet, and so does
 of a file that doesn't exist yet into the config, and then paste the key:
 
 1. On **Gateway config**, open the active version. Copy its YAML without the `managed:` block, and make your change.
-2. In place of the key, write a name of your own and eight zeros. The name can have lowercase letters, digits and `_`:
+2. In place of the key, write a name of your own and eight zeros. The name can have lowercase letters, digits and `_`,
+   at most 40 characters:
 
    ```yaml
    upstreams:
@@ -141,6 +143,15 @@ of a file that doesn't exist yet into the config, and then paste the key:
 
    For a new sign-in provider, write `client_secret: ${file:/secrets/oidc_client_secret.00000000}`. Don't leave the old
    secret there, or the gateway would send it to the new provider.
+
+   The JSON file of a Google service account takes the path alone, without `${file:}`:
+
+   - Google as the sign-in provider needs two files: the client secret as above, and
+     `service_account_json_path: /secrets/google_service_account.00000000` under `google_groups`.
+   - Vertex takes `service_account_json: /secrets/provider_second_key.00000000` under `auth`.
+
+   An AWS access key has two parts, `aws_access_key_id` and `aws_secret_access_key`. Give each part its own name. With
+   one name for both, **Keys** shows a single field.
 3. Import the YAML, open the new draft, and select **Keys of this version**. The page says that the file is gone.
 4. Paste the key and select **Save as a new draft**. Then publish that draft.
 

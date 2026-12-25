@@ -380,11 +380,12 @@ without it. The gateway keeps running, but it can't start again. Its log then sa
   new one at the provider. Write the name from the list in place of `provider_anthropic_key.0123abcd`:
 
   ```bash
-  docker compose exec -T console sh -c 'umask 227; cat > /secrets/provider_anthropic_key.0123abcd' < key.txt &&
-    rm key.txt
+  test -s key.txt && docker compose exec -T console sh -c \
+    'f=/secrets/provider_anthropic_key.0123abcd; umask 227; rm -f "$f"; cat > "$f"' < key.txt && rm key.txt
   ```
 
-  Then run `docker compose restart gateway`, and sign in.
+  If `key.txt` is still there afterwards, the key isn't saved yet. Often the file was empty. Correct it, and run the
+  command again. Then run `docker compose restart gateway`, and sign in.
 
 ## Back it up
 

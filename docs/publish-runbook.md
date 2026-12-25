@@ -26,8 +26,8 @@ version's own lists, for **Publish** and for **Roll back to this**:
 | `oidc.allowed_email_domains` | If the list is there, it has the domain of your email address. A subdomain is another domain. The console can't check this if your sign-in has no email address, or if the list has a `${NAME}` reference |
 
 **It also refuses a version that needs a key file that is gone,** because the gateway couldn't start with it. The message
-names the key. To correct it, open the version, select **Keys of this version**, and paste the key again. Without
-`SECRETS_DIR`, the console can't check this.
+names the key. To correct it, open the version, select **Keys of this version**, and paste the key again. That makes a
+new draft. Publish the draft, not the old version. Without `SECRETS_DIR`, the console can't check this.
 
 | State | Meaning |
 |---|---|
@@ -65,7 +65,9 @@ message until an admin has signed in once.
    the new groups to it too, and keep the old ones. If `oidc.allowed_email_domains` is there and your email address
    changes, list both domains.
 3. Import the config, and paste the client secret of a new provider. Publish the version, and test the sign-in as
-   above. With a new provider, you now sign in there.
+   above. With a new provider, you now sign in there. If only `admin.admin_groups` changed, the console shows no
+   message and no **Test sign-in**. Sign out and sign in again instead. The old group still lets you in, and your
+   session then has the new group too.
 4. Remove the old groups and the old domain from the lists, and publish again.
 
 If every admin is locked out anyway, [open the setup again](setup.md#get-back-in).
