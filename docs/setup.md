@@ -302,8 +302,9 @@ repair it. You need nothing but access to the computer that runs Lockkeep.
 **Everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
 are signed in keep working, except that the gateway restarts once when you change something.
 
-- An address on the same server keeps the client secret, unless you paste a new one. A provider on another server
-  needs its own. The page then also names the settings of the old provider that the new version leaves out.
+- An address on the same server keeps the client secret, unless you paste a new one. If the gateway signs in with a
+  certificate, a client secret that you paste replaces it. A provider on another server needs its own secret. The last
+  page names the settings that the new version leaves out because of that.
 - **Leave out what this page doesn't ask for** on **Sign-in** is for a mistake in another setting of the sign-in, such
   as `allowed_email_domains`, `groups_jsonpath` or `discovery_url`. The page lists their names. If you tick the box,
   the new version has none of them, and you can add the right ones on **Gateway config** later. Without
@@ -351,8 +352,9 @@ the console writes a new one to its log.
   version on its next poll, and you can sign in. The console doesn't list this change.
 
 **It can't bring back a lost key file either,** for example after a restore without the folder with the keys. The setup
-pages don't say that a file is missing, and they have no field for a model provider's key. The gateway keeps running,
-but it can't start again. Its log then says `ENOENT: no such file or directory, open '/secrets/...'`.
+pages have no field for a model provider's key, and they show a missing file only after the gateway tried to start
+without it. The gateway keeps running, but it can't start again. Its log then says
+`ENOENT: no such file or directory, open '/secrets/...'`.
 
 - **With a [backup](#back-it-up),** bring back the folder with the keys, and start the gateway again:
 

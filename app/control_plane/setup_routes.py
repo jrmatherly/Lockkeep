@@ -101,8 +101,11 @@ KNOWN_FAILURES = {
     "can reach it.",
     r"could not connect to Postgres": "The gateway can't connect to its database. Check "
     "GATEWAY_POSTGRES_URL on the gateway.",
-    r"ENOENT: no such file or directory, open '/secrets/": "The gateway doesn't see a key that "
-    "the console saved. The folder in the console's SECRETS_DIR must be the gateway's /secrets.",
+    r"ENOENT: no such file or directory, open '/secrets/": "The gateway can't find the file "
+    "of a key. In a new install, the folder in the console's SECRETS_DIR is probably not the "
+    "gateway's /secrets. If the gateway worked before, the file is probably lost. The first line "
+    'below that starts with "claude gateway: ENOENT" names it, and "Get back in" in docs/setup.md '
+    "says how to bring it back.",
     r"undefined env var in config: ": "A variable isn't set on the gateway. The first line below "
     'that starts with "claude gateway: undefined env var" names it.',
 }

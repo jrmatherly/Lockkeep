@@ -610,20 +610,24 @@ def kept_secrets(answers: dict, base: dict | None) -> set[str]:
 
 def unasked(answers: dict, base: dict) -> tuple[list[str], list[str]]:
     """The settings under `oidc` of the active version that no form asks for: the ones that a
-    repair keeps, and the ones that it drops, because they belong to another server or because the
-    person leaves them out."""
+    repair keeps, and the ones that it drops, because they belong to another server, because a
+    pasted client secret replaces the certificate, or because the person leaves them out."""
     preset = _get(answers_of(base)["sign_in"], "preset")
     rest = set(_oidc_of(base)) - _set_by(preset) - {"allowed_groups"}
     kept = rest if _same_server(answers, base) else rest & {"allowed_email_domains"}
     if _leaves_out(answers):
         kept = set()
+    elif (_oidc_of(base).get("token_endpoint_auth_method") == "private_key_jwt"
+          and _saved("oidc_client_secret", answers)):
+        # The gateway takes one or the other.
+        kept = kept - {"client_assertion", "token_endpoint_auth_method"}
     return sorted(kept), sorted(rest - kept)
 
 
 def _repaired(answers: dict, base: dict) -> dict:
     sign_in, people = (_stored(step, answers) for step in REPAIR_STEPS)
     old, new = _oidc_of(base), _oidc(sign_in, people, answers)
-    stay, kept = set(unasked(answers, base)[0]), kept_secrets(answers, base)
+    (stay, dropped), kept = map(set, unasked(answers, base)), kept_secrets(answers, base)
     if "oidc_client_secret" in kept:
         del new["client_secret"]
         stay.add("client_secret")
@@ -631,7 +635,7 @@ def _repaired(answers: dict, base: dict) -> dict:
         path = "service_account_json_path"
         new["google_groups"][path] = old["google_groups"][path]
     if sign_in == answers_of(base)["sign_in"]:   # so a value that no form can say stays too
-        stay = set(old) - {"allowed_groups"}
+        stay = set(old) - {"allowed_groups"} - dropped
         new = {k: new[k] for k in ("client_secret", "google_groups", "allowed_groups") if k in new}
     oidc = {k: v for k, v in old.items() if k in stay or k in new} | new
     gateway = _gateway(base)

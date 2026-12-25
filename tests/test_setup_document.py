@@ -674,10 +674,15 @@ def test_the_settings_that_no_form_shows_can_be_left_out(issuer):
     assert build_document(check_step("sign_in", fields, answers), document) == document
 
 
-def test_leaving_the_settings_out_drops_a_client_certificate_too():
+def with_certificate(**oidc) -> dict:
     document = active(token_endpoint_auth_method="private_key_jwt", client_assertion={
-        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
+        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"}, **oidc)
     del document["gateway"]["oidc"]["client_secret"]
+    return document
+
+
+def test_leaving_the_settings_out_drops_a_client_certificate_too():
+    document = with_certificate()
     answers = change(document, leave_out="on")
     assert missing_secrets(answers, document) == ["oidc_client_secret"]
     assert first_unfinished(answers, True, document) == "sign_in"
@@ -707,12 +712,35 @@ def test_a_change_of_the_people_keeps_the_google_key():
 
 
 def test_a_sign_in_without_a_client_secret_stays_without_one():
-    document = active(token_endpoint_auth_method="private_key_jwt", client_assertion={
-        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
-    del document["gateway"]["oidc"]["client_secret"]
+    document = with_certificate()
     new = build_document(change(document, client_id="right"), document)
     assert new["gateway"]["oidc"] == {**document["gateway"]["oidc"], "client_id": "right"}
     render_checked(new)
+
+
+PASTED = {"oidc_client_secret": "oidc_client_secret.0123abcd"}
+
+
+@pytest.mark.parametrize("form", [{}, {"client_id": "right"}])
+def test_a_pasted_client_secret_replaces_a_client_certificate(form):
+    document = with_certificate(**EXTRA)
+    answers = change(document, secrets=PASTED, **form)
+    assert unasked(answers, document) == (
+        sorted(EXTRA), ["client_assertion", "token_endpoint_auth_method"])
+    new = build_document(answers, document)
+    render_checked(new)
+    assert new["gateway"]["oidc"] == {
+        "issuer": ISSUERS["entra"], "client_id": "example-client", **EXTRA, **form,
+        "client_secret": "${file:/secrets/oidc_client_secret.0123abcd}"}
+    assert build_document(answers, new) == new and unasked(answers, new) == (sorted(EXTRA), [])
+
+
+def test_a_pasted_client_secret_keeps_how_the_gateway_sends_it():
+    document = active(token_endpoint_auth_method="client_secret_post")
+    answers = change(document, secrets=PASTED)
+    assert unasked(answers, document) == (["token_endpoint_auth_method"], [])
+    oidc = build_document(answers, document)["gateway"]["oidc"]
+    assert oidc["token_endpoint_auth_method"] == "client_secret_post"
 
 
 @pytest.mark.parametrize("gateway", [

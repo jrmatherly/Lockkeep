@@ -74,7 +74,7 @@
 {% if unasked %}{{ item("Other settings that stay", unasked|join("\n")) }}{% endif %}
 {% endcall %}
 {% if dropped %}
-<div class="alert alert--warning">{% if forms.sign_in.leave_out %}<strong>The new version leaves some settings out,</strong> as you chose on Sign-in:{% else %}<strong>Some settings don't fit another provider.</strong> The new version leaves out what the active one has for the old provider:{% endif %} <span class="mono">{{ dropped|join(", ") }}</span>. {% if "allowed_email_domains" in dropped %}Without <span class="mono">allowed_email_domains</span>, more people can sign in. {% endif %}If you need one of them, add it on <strong>Gateway config</strong> after the repair.</div>
+<div class="alert alert--warning">{% if forms.sign_in.leave_out %}<strong>The new version leaves some settings out,</strong> as you chose on Sign-in:{% elif dropped == ["client_assertion", "token_endpoint_auth_method"] %}<strong>The client secret replaces the certificate.</strong> The new version leaves out the settings of the certificate:{% else %}<strong>Some settings don't fit another provider.</strong> The new version leaves out what the active one has for the old provider:{% endif %} <span class="mono">{{ dropped|join(", ") }}</span>. {% if "allowed_email_domains" in dropped %}Without <span class="mono">allowed_email_domains</span>, more people can sign in. {% endif %}If you need one of them, add it on <strong>Gateway config</strong> after the repair.</div>
 {% endif %}
 
 {% call card("people") %}

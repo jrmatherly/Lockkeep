@@ -261,9 +261,10 @@ class Supervisor:
 
     def _canary(self, candidate: dict) -> None:
         vid = candidate["id"]
-        # After a cancel, this replica went back to the active version, and somebody may publish
-        # the same version again. A good verdict must not make it active without a run.
-        if self._verdicts.get(vid, (False,))[0] and self.current_sha != candidate["sha256"]:
+        # The gateway may have died since. Or, after a cancel, this replica went back to the active
+        # version, and somebody publishes the same version again. A good verdict must not make it
+        # active without a run.
+        if self._verdicts.get(vid, (False,))[0] and not self._runs(candidate["sha256"]):
             del self._verdicts[vid]
         if vid not in self._verdicts:
             self.log(f"supervisor: canarying candidate v{vid}")

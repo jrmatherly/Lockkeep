@@ -1357,6 +1357,10 @@ def test_a_failure_without_its_text_says_where_to_look(first_run, gateway, monke
     ("claude gateway: expected 200 OK, got: 404 Not Found", "address"),
     ("claude gateway: could not connect to Postgres: Failed", "GATEWAY_POSTGRES_URL"),
     ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "SECRETS_DIR"),
+    # In a repair, the folder is right, and the file is lost.
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'",
+     'first line below that starts with "claude gateway: ENOENT"'),
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "Get back in"),
     ("claude gateway: expected 200 OK, got: 502 Bad Gateway", None),
     ("claude gateway: expected 200 OK, got: 503 Service Unavailable", None),
     ("claude gateway: undefined env var in config: X", "variable"),
@@ -2052,6 +2056,31 @@ def test_a_refused_repair_can_not_be_finished_with_the_old_version(
         sign_in(c, "admins")
         assert "doesn't have your last change" in refused(c.get("/setup/proof"))
         assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
+
+
+@requires_db
+def test_a_pasted_client_secret_replaces_a_certificate_and_the_page_says_so(
+        finished, monkeypatch):
+    change_active("{gateway,oidc,client_assertion}", {
+        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
+    change_active("{gateway,oidc,token_endpoint_auth_method}", "private_key_jwt")
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.config_versions SET document = "
+                     "(document::jsonb #- '{gateway,oidc,client_secret}')::json")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        assert "replaces the certificate" not in c.get("/setup/finish").text
+        assert location(save(c, "sign_in", paste_client_secret=KEY)) == "/setup/people"
+        page = c.get("/setup/finish").text
+        assert "replaces the certificate" in page and "another provider" not in page
+        assert "client_assertion, token_endpoint_auth_method" in page
+        publish(c)
+        assert canary(c) == 2
+        oidc = newest()["gateway"]["oidc"]
+        assert "client_secret" in oidc and "client_assertion" not in oidc
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
 
 
 @requires_db
