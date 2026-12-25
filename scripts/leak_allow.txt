@@ -32,6 +32,10 @@ platform.claude.com
 accounts.google.com
 # Google: the names of its OAuth scopes
 www.googleapis.com
+# Google: the help pages of Workspace, the same for every customer
+knowledge.workspace.google.com
+# Okta: its developer documentation, the same for every customer
+developer.okta.com
 # Microsoft: the Entra sign-in host, the same for every tenant
 login.microsoftonline.com
 # Keycloak: the project's documentation

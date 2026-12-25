@@ -88,24 +88,29 @@ a confidential client. Give it the redirect address that the setup page shows, w
 `http://localhost:8091/oauth/callback` if you kept the address from step 3.
 
 Then copy what the provider gives you into the setup page: its address, the client ID and the client secret.
+For Microsoft Entra ID, Keycloak and Pocket ID, [the provider guide](providers.md) lists each click.
 
-| Provider | Its address | What to do about groups |
-|---|---|---|
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Add a groups claim to the application |
-| Okta, org authorization server | Your Okta address, without a path | Allow your groups in the application's groups claim filter. Also see the note about Okta below |
-| Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token. Also see the note about Okta below |
-| Google Workspace | The page knows it | Google doesn't send groups. Create a service account with domain-wide delegation for the scope that the page shows, and paste its key file. Also enter the email address of a Workspace administrator |
-| Keycloak | The Keycloak address, followed by `/realms/<realm>` | Use roles. Turn on **Add to ID token** in the mapper for the roles. For realm roles, the groups claim is `/realm_access/roles` |
-| Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked |
-| Dex | Choose **Another provider**. The address is Dex's `issuer` | Enter the scopes `openid profile email offline_access groups` |
-| Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups |
+| Provider | Its address | What to do about groups | Checked |
+|---|---|---|---|
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | Add a groups claim to the application, or use App Roles. See [Microsoft Entra ID](providers.md#microsoft-entra-id) | Tested |
+| Okta, org authorization server | Your Okta address, without a path | Allow your groups in the application's groups claim filter. Okta describes it in [Customize tokens with a groups claim](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/). Also see the note about Okta below | Untested |
+| Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token. The same page of Okta describes it. Also see the note about Okta below | Untested |
+| Google Workspace | The page knows it | Google doesn't send groups. Create a service account with [domain-wide delegation](https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation) for the scope that the page shows, and paste its key file. Also enter the email address of a Workspace administrator | Untested |
+| Keycloak | The Keycloak address, followed by `/realms/<realm>` | Use roles. Turn on **Add to ID token** in the mapper for the roles. For realm roles, the groups claim is `/realm_access/roles`. See [Keycloak](providers.md#keycloak) | Tested |
+| Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked. See [Pocket ID](providers.md#pocket-id) | Tested, with an imported config |
+| Dex | Choose **Another provider**. The address is Dex's `issuer` | Enter the scopes `openid profile email offline_access groups` | Tested |
+| Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups | Untested |
 
 **Okta:** in the application's settings, also select **Refresh Token** as a grant type. The gateway uses it to renew
 a sign-in without asking the person.
 
-**What was tried.** Sign-in was tested with Dex and Pocket ID. The rows for the other providers follow
-[Anthropic's guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the
-providers' own documentation, and are untested here.
+**What was tried.** The column **Checked** says it, and [the provider guide](providers.md) has the details. The
+untested rows follow [Anthropic's
+guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the providers' own
+documentation.
+
+**The gateway refuses a person whose email the provider marks as not verified.** Keycloak and Pocket ID mark a new
+person that way until you change it.
 
 A provider that runs on the same computer can't have a `localhost` address here. The setup page says that such an
 address works with `CLAUDE_GATEWAY_ALLOW_LOOPBACK=1`, but not in this install. The gateway runs in a container of
@@ -123,10 +128,15 @@ Write the group exactly as your provider sends it. Upper and lower case count.
 
 | Provider | What to enter |
 |---|---|
-| Microsoft Entra ID | The object ID of the group, such as `00000000-0000-4000-8000-000000000001` |
+| Microsoft Entra ID, with a groups claim | The object ID of the group, such as `00000000-0000-4000-8000-000000000001` |
+| Microsoft Entra ID, with App Roles | The value of the role, such as `lockkeep-admin` |
 | Google Workspace | The email address of the group |
-| Keycloak | The name of the role |
+| Keycloak | The name of a role that you created, such as `lockkeep-admins` |
+| Pocket ID | The **Name** of the group, not its **Friendly name** |
 | Most others | The name of the group |
+
+**Never enter a group or a role that everybody has.** Its members can change every setting of the gateway. In
+Keycloak, every user of a realm has `default-roles-<realm>`, `offline_access` and `uma_authorization`.
 
 **Who may use Claude** is optional. If you leave it blank, everybody who can sign in at your provider can use
 Claude through this gateway.
@@ -171,8 +181,10 @@ page shows it again.
 The first tab continues by itself and opens **Served models**. You are signed in as an admin, and the setup pages
 are gone.
 
-If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered.
-Correct the group on **People**, start the gateway again, and sign in again.
+If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered, and
+says what to correct. If the list says **None**, the gateway found no groups in your sign-in: the provider sent none,
+or the groups claim on **Sign-in** is wrong. Don't enter a group from the list only because it is there. A group that
+everybody has makes everybody an admin.
 
 If your provider's own page shows an error, check the redirect address first. The provider must have exactly the
 address that the **Sign-in** step shows.
@@ -183,6 +195,9 @@ the gateway's log:
 ```bash
 docker compose logs gateway | grep "token exchange failed"
 ```
+
+[The provider guide](providers.md) lists reasons for a failed sign-in with each of its three providers, and what to
+correct.
 
 ## What to do next
 

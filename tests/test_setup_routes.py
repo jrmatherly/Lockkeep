@@ -993,8 +993,12 @@ def test_the_sign_in_page_says_what_belongs_to_the_provider(first_run):
         assert local == {"keycloak", "pocket_id", "other"}
         scope = "https://www.googleapis.com/auth/admin.directory.group.readonly"
         assert {p for p, page in pages.items() if scope in page} == {"google"}
+        # Both start with an unverified address, and the gateway refuses the sign-in.
+        assert {p for p, page in pages.items() if "verified" in page} == {"keycloak", "pocket_id"}
         assert all("keep a secret" in page for page in pages.values())
         assert "platform.claude.com" in c.get("/setup/providers?provider=anthropic").text
+        # The setup would end with such a group, so no later page can warn.
+        assert "Never enter one that everybody has" in c.get("/setup/people").text
 
 
 def test_every_choice_has_a_name_on_the_page():
@@ -1439,13 +1443,54 @@ def test_two_proofs_at_once_finish_it_once(gateway):
         assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
 
 
+@pytest.mark.parametrize("group", ["staff", "00000000-0000-4000-8000-000000000001"])
+def test_a_version_without_a_readable_admin_group_asks_for_one(monkeypatch, group):
+    """The only entry can be a ${NAME} reference, which the console leaves out."""
+    monkeypatch.setattr("app.auth._admin_groups", [])
+    said = setup_routes._refusal(auth.SignedInAdmin("sub", None, [group], "token"))
+    assert "names no admin group" in said["hint"] and "on People" in said["hint"]
+
+
+A, B = (f"00000000-0000-4000-8000-00000000000{n}" for n in (1, 2))
+
+
+@pytest.mark.parametrize("groups, wanted, said", [
+    ([A], [B], "Join an admin group"),
+    (["staff"], [B], "Join an admin group"),
+    ([A], ["admins", B], "Join an admin group"),
+    (["staff", "Admins"], ["admins", "owners"], "upper and lower case"),
+    (["Everyone"], ["everyone"], "never one that everybody has"),
+    (["staff", A], ["admins"], "Don't guess from this list"),
+    ([], ["admins"], "whether you are in one"),
+])
+def test_the_hint_fits_the_two_lists(monkeypatch, groups, wanted, said):
+    monkeypatch.setattr("app.auth._admin_groups", wanted)
+    hint = setup_routes._refusal(auth.SignedInAdmin("sub", None, groups, "token"))["hint"]
+    # The list can hold a group that everybody has, so no hint may send somebody there.
+    assert said in hint and "Enter one of" not in hint
+
+
+@requires_db
+@pytest.mark.parametrize("preset, group, nested", [
+    ("entra", "object ID", "a group inside it count too"),
+    ("keycloak", "a role that you created", "leave out nested groups"),
+])
+def test_people_says_which_group_to_enter(first_run, preset, group, nested):
+    with client() as c:
+        unlock(c)
+        save(c, "organization")
+        save(c, "sign_in", **SIGN_INS[preset][0])
+        page = c.get("/setup/people").text
+        assert group in page and nested in page
+
+
 @requires_db
 @pytest.mark.parametrize("status_code", [401, 403])
 @pytest.mark.parametrize("groups, wanted, hint", [
-    (["staff", "<b>x</b>"], "admins", "Neither"),
+    (["staff", "<b>x</b>"], "admins", "never one that everybody has"),
     (["Admins"], "admins", "upper and lower case"),
-    (["00000000-0000-4000-8000-000000000001"], "admins", "object ID"),
-    ([], "admins", "sent no groups"),
+    (["00000000-0000-4000-8000-000000000001"], "admins", "guess from this list"),
+    ([], "admins", "found no groups"),
     (["admins"], "admins", "The gateway refused"),
 ])
 def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, hint):
@@ -1462,7 +1507,8 @@ def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, 
             assert html.escape(group) in lists
         assert "<b>x" not in r.text and "<i>no" not in r.text
         assert hint in r.text
-        assert ("change the group on" in r.text) == (groups != [wanted])
+        # Without groups, or in the right one, another name on People corrects nothing.
+        assert ("change the group on" in r.text) == (groups not in ([], [wanted]))
         assert_open(c)
         # The corrected group works after a new publish and a new sign-in.
         gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
@@ -1717,6 +1763,7 @@ def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
         page = c.post("/signin/start").text
         assert "client secret" in page and "Who may use Claude" in page
         assert 'href="/setup/finish"' in page and "10 codes" in page
+        assert "marks your email address as unverified" in page
         monkeypatch.setattr(GatewayClient, "start_device_authorization", busy)
         page = c.post("/signin/start").text
         assert "10 minutes" in page and 'href="/setup/finish"' in page

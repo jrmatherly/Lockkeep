@@ -702,19 +702,25 @@ def _refusal(admin: SignedInAdmin) -> dict:
         admin.groups, list) else []
     wanted = admin_groups()
     if not groups:
-        hint = ("Your sign-in provider sent no groups. Check the provider's own settings for "
-                "groups, and the choice on Sign-in.")
+        hint = ("The gateway found no groups in your sign-in. Check the provider's own settings "
+                "for groups, whether you are in one, and the choice and the groups claim on "
+                "Sign-in.")
     elif admin.is_admin:
         hint = ("You are in the right group, so the gateway may still be starting. Try again in a "
                 "few seconds. If that doesn't help, sign in again.")
+    elif not wanted:
+        hint = ("The active version names no admin group that the console can read. Enter your "
+                "admin group on People, never one that everybody has.")
     elif {g.casefold() for g in groups} & {g.casefold() for g in wanted}:
         hint = ("They differ only in upper and lower case, and that counts. Enter the group "
-                "exactly as your sign-in has it.")
+                "exactly as your sign-in has it, but never one that everybody has.")
     elif any(map(_is_object_id, groups)) and not any(map(_is_object_id, wanted)):
-        hint = ("Your provider sends the ID of a group, not its name. Enter the group's object "
-                "ID.")
+        hint = ("Your provider sends the ID of a group, not its name. Copy the object ID of your "
+                "admin group at the provider. Don't guess from this list.")
     else:
-        hint = "Neither list has a group of the other. Enter one of your groups."
+        hint = ("Neither list has a group of the other. Join an admin group at your provider and "
+                "sign in again, or correct the entry on People. Enter only a group of admins "
+                "there, never one that everybody has.")
     return {"groups": groups, "wanted": wanted, "hint": hint, "fits": admin.is_admin}
 
 
