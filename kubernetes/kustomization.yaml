@@ -1,0 +1,7 @@
+# The console and the gateway. docs/kubernetes.md is the guide, with the settings that you add.
+resources:
+  - console.yaml
+  - gateway.yaml
+images:
+  - name: ghcr.io/jrmatherly/lockkeep
+    newTag: 0.1.0

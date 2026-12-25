@@ -27,6 +27,14 @@ def test_uv_lock_has_the_same_version():
     assert [p["version"] for p in packages if p["name"] == "lockkeep"] == [VERSION]
 
 
+def test_kubernetes_runs_the_same_version():
+    folder = ROOT / "kubernetes"
+    [console] = yaml.safe_load((folder / "kustomization.yaml").read_text())["images"]
+    assert console == {"name": "ghcr.io/jrmatherly/lockkeep", "newTag": VERSION}
+    # Kustomize changes only an image with exactly this name.
+    assert f"image: {console['name']}\n" in (folder / "console.yaml").read_text()
+
+
 def test_the_release_starts_only_from_a_version_tag():
     assert triggers("release.yml") == {"push": {"tags": ["v*"]}}
 
