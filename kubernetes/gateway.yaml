@@ -50,7 +50,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway
-          # Your own build in your private registry. Nobody else may publish this image.
+          # Your own build in a private registry. Never publish it: it holds Anthropic's program.
           image: registry.example.com/gateway-supervisor
           ports:
             - containerPort: 8080

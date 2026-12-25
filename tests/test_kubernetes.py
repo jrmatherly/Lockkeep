@@ -1,4 +1,5 @@
 """What the manifests in kubernetes/ must keep. docs/kubernetes.md is their guide."""
+import re
 from pathlib import Path
 
 import pytest
@@ -75,7 +76,7 @@ def test_a_gateway_that_stops_still_answers_for_a_moment():
     requests, this has to fit into the 30 s that Kubernetes gives a pod."""
     assert container("gateway")["lifecycle"] == {
         "preStop": {"exec": {"command": ["sleep", "5"]}}}
-    assert "terminationGracePeriodSeconds" not in pod("gateway")
+    assert pod("gateway").get("terminationGracePeriodSeconds", 30) >= 30
 
 
 def test_probes(name):
@@ -83,6 +84,13 @@ def test_probes(name):
               if kind.endswith("Probe") and kind != "startupProbe"}
     assert checks == {"livenessProbe": {"path": "/healthz", "port": 8080},
                       "readinessProbe": {"path": "/readyz", "port": 8080}}
+
+
+def test_probes_have_the_usual_patience():
+    """One slow answer must not restart the console, or keep a ready pod away from people."""
+    probes = [container("console")["livenessProbe"], container("console")["readinessProbe"],
+              container("gateway")["readinessProbe"]]
+    assert [probe.keys() for probe in probes] == [{"httpGet"}] * 3
 
 
 def test_a_waiting_gateway_is_not_killed():
@@ -127,9 +135,12 @@ def test_each_variable_reads_the_key_of_its_own_name(name):
     for variable, entry in variables(name).items():
         if ref := entry.get("valueFrom", {}).get("secretKeyRef"):
             assert ref == {"name": "lockkeep", "key": variable}
+    assert "CONTROL_PLANE_TOKEN" in variables(name)     # both need it, and it is the same one
 
 
 def test_every_secret_that_a_pod_needs_is_in_the_example():
+    assert all(doc.keys() == {"apiVersion", "kind", "metadata", "stringData"}
+               for doc in read("secrets.example.yaml").values())
     example = {secret: doc["stringData"] for (_, secret), doc in
                read("secrets.example.yaml").items()}
     used = {(ref["name"], ref["key"]) for name in ("console", "gateway")
@@ -149,6 +160,12 @@ def test_an_apply_does_not_need_or_replace_the_secrets():
     assert file.keys() == {"resources", "images"}
 
 
+def test_the_guide_applies_the_reader_s_own_secrets():
+    guide = (FOLDER.parent / "docs" / "kubernetes.md").read_text()
+    [settings] = re.findall(r"^```yaml\n(namespace: .*?)^```", guide, re.S | re.M)
+    assert yaml.safe_load(settings)["resources"] == ["../Lockkeep/kubernetes", "secrets.yaml"]
+
+
 def test_the_gateway_image_is_not_ours():
-    """Nobody may publish it, so an apply without a change must fail."""
+    """Nobody may publish it, so without a change the pods must find no image."""
     assert container("gateway")["image"] == "registry.example.com/gateway-supervisor"

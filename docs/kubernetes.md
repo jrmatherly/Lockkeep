@@ -25,8 +25,9 @@ You need these things:
   CREATE DATABASE lockkeep OWNER lockkeep;
   ```
 
-  Use only letters and digits in the password, because it becomes a part of an address. `openssl rand -hex 24` prints
-  such a password.
+  If the second command fails because you must be able to `SET ROLE`, run `GRANT lockkeep TO CURRENT_USER;` and repeat
+  it. Use only letters and digits in the password, because it becomes a part of an address. `openssl rand -hex 24`
+  prints such a password.
 - **A private container registry** that your cluster can pull from.
 - **Two names with HTTPS certificates,** such as `https://gateway.example.com` for the gateway and
   `https://lockkeep.example.com` for the console. The manifests have no Ingress, because it depends on your cluster.
@@ -75,11 +76,12 @@ Open `../lockkeep-config/secrets.yaml` and replace each `replace-me`:
 
 | Name | Value |
 |---|---|
-| `SESSION_SECRET_KEY`, `CONTROL_PLANE_TOKEN`, `SETUP_TOKEN`, `GATEWAY_JWT_SECRET` | Run `openssl rand -hex 24` once for each |
+| `SESSION_SECRET_KEY`, `CONTROL_PLANE_TOKEN`, `SETUP_TOKEN`, `GATEWAY_JWT_SECRET` | Run `openssl rand -hex 32` once for each |
 | `CONTROL_PLANE_DATABASE_URL`, `GATEWAY_POSTGRES_URL` | The same address for both, such as `postgresql://lockkeep:<password>@postgres.example.com:5432/lockkeep` |
 
 If your database accepts only TLS, as many managed ones do, add `?sslmode=require` to the end of both addresses. The
-console connects without it, but the gateway doesn't.
+console connects without it, but the gateway doesn't. This encrypts the connection, but doesn't check the certificate of
+the database.
 
 `grep replace-me ../lockkeep-config/secrets.yaml` must print nothing. Lockkeep can't always tell that you forgot one.
 
@@ -171,65 +173,90 @@ missing, such as `OIDC_CLIENT_SECRET`.
 
 1. Copy the missing names from the page into the Secret `gateway-keys` in `../lockkeep-config/secrets.yaml`, below the
    two names that are there. Fill in their values. **Don't replace the whole Secret with the one from the page.** The
-   page also lists `GATEWAY_JWT_SECRET` and `GATEWAY_POSTGRES_URL`, which you have filled in already.
-2. Give the gateway the new variables:
+   page also lists `GATEWAY_JWT_SECRET` and `GATEWAY_POSTGRES_URL`, which you have filled in already. If a key is a
+   file, do [A key file from Google](#a-key-file-from-google) now.
+2. Give the gateway the new settings. The first command stops it, and the second one starts it again:
 
    ```bash
+   kubectl -n lockkeep scale deployment/gateway --replicas=0
    kubectl apply -k ../lockkeep-config
-   kubectl -n lockkeep delete pod -l app=gateway
    ```
 
-   Delete the pods here. `kubectl rollout restart` waits until a new pod is ready, and none gets ready before the setup
-   has published a version.
-3. In the browser, select **Continue**, and then **Start the gateway with these answers**. When the gateway runs with
-   your answers, `kubectl -n lockkeep get pods` shows one pod as `1/1`, and the other one follows within a minute.
+   Don't use `kubectl rollout restart` here. It waits until a new pod is ready, and none gets ready before the setup has
+   published a version.
+3. In the browser, select **Continue**. The page still lists the names, because it can't see the gateway's variables.
+   Then select **Start the gateway with these answers**. When the gateway runs with your answers,
+   `kubectl -n lockkeep get pods` shows one pod as `1/1`, and the other one follows within a minute.
 4. Select **Sign in to finish**, and go on as in [step 8 of the other guide](setup.md#8-start-the-gateway-and-sign-in).
+   In place of its `docker compose logs` command, use this one:
+
+   ```bash
+   kubectl -n lockkeep logs -l app=gateway --tail=-1 | grep "token exchange failed"
+   ```
+
+5. Go on with [What to do next](setup.md#what-to-do-next). If a key is wrong, [change it](#change-a-key) in the Secret.
 
 If the page says `undefined env var in config`, the name after it is missing in `gateway-keys`. Add it, repeat step 2,
 and start the gateway again.
 
+### A key file from Google
+
 For Google Workspace, and for Vertex AI with a key file, the variable holds the path of the file inside the gateway, not
-its content. Put the file into a Secret of its own:
+its content. So write `/google/key.json` as its value.
 
-```bash
-kubectl -n lockkeep create secret generic google-key --from-file=key.json
-```
+1. Save the file as `key.json` in `../lockkeep-config`.
+2. Add this at the end of `kustomization.yaml` there. It makes a Secret from the file:
 
-Then add this entry under `patches`. The value of the variable is `/google/key.json`:
+   ```yaml
+   secretGenerator:
+     - name: google-key
+       files:
+         - key.json
+   ```
 
-```yaml
-  - patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: gateway
-      spec:
-        template:
-          spec:
-            containers:
-              - name: gateway
-                volumeMounts:
-                  - name: google-key
-                    mountPath: /google
-                    readOnly: true
-            volumes:
-              - name: google-key
-                secret:
-                  secretName: google-key
-```
+3. Add this entry under `patches`:
+
+   ```yaml
+     - patch: |
+         apiVersion: apps/v1
+         kind: Deployment
+         metadata:
+           name: gateway
+         spec:
+           template:
+             spec:
+               containers:
+                 - name: gateway
+                   volumeMounts:
+                     - name: google-key
+                       mountPath: /google
+                       readOnly: true
+               volumes:
+                 - name: google-key
+                   secret:
+                     secretName: google-key
+   ```
+
+If you use both Google services with two accounts, add the second file in the same way, under another name.
+
+### A role in your cloud
+
+If the gateway signs in to your cloud with a role and has no key, connect that role to the Kubernetes service account
+`default` in the namespace `lockkeep`, as your cloud describes. The gateway's pods use that account. This wasn't tried.
 
 ## What your ingress must do
 
 | For | Rule |
 |---|---|
 | Both names | End HTTPS with a certificate that people's computers trust, and pass requests on to port 8080 of the Service |
-| Both names | Lead only to private addresses. Claude Code refuses a gateway with a public address. Whoever controls the console can change what runs on people's computers, so let only admins reach it |
-| The gateway | Add each person's address to the `X-Forwarded-For` header |
-| The gateway | Don't redirect the addresses that people sign in with, not even from HTTP to HTTPS. Claude Code doesn't follow a redirect there |
+| Both names | Lead only to private addresses. Claude Code refuses a gateway with a public address |
+| The gateway | Write the address of each connection at the end of the `X-Forwarded-For` header. Don't only pass on what the person's computer sent |
+| The gateway | Don't redirect `/oauth/device_authorization` and `/oauth/token`, not even from HTTP to HTTPS. Claude Code doesn't follow a redirect there |
 | The gateway | Keep a silent connection open for longer than 15 seconds, better for 60. While a model thinks, only a short ping passes, about every 15 seconds |
 | The gateway | Don't end a long answer while data flows. GKE Ingress ends each one after 30 seconds, unless you raise `timeoutSec` |
 | The gateway | Let requests of up to 32 MB pass. ingress-nginx refuses more than 1 MB, unless you raise `proxy-body-size` |
-| The console | Refuse every path that starts with `/internal/`. Only the gateway pods need it, and they reach the console inside the cluster |
+| The console | Let only admins reach it. Whoever controls the console can change what runs on people's computers |
+| The console | Refuse every path that starts with `/internal/`. The gateway pods reach it inside the cluster. An [export job](export-api-contract.md) then has to run in the cluster too, with the address `http://console:8080` |
 
 The rules about private addresses, redirects and silent connections come from
 [Anthropic's guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#configure-your-load-balancer-or-ingress).
@@ -247,8 +274,8 @@ After somebody has signed in, `client_ip` in the gateway's log should be the add
 kubectl -n lockkeep logs -l app=gateway --tail=-1 | grep session.mint
 ```
 
-If it is the address of the ingress, correct `trusted_proxies` as in step 3 of
-[After the setup](setup.md#after-the-setup).
+If it is the address of the ingress, correct `trusted_proxies`: on **Gateway config**, open the active version, copy its
+YAML without the `managed:` block, write the right range, import it, and publish the draft.
 
 ## Change a key
 
@@ -265,7 +292,14 @@ One pod restarts after the other, so the gateway keeps answering. Only a request
 pod was told to stop is cut.
 
 **A new model provider needs a new key.** Add it to `gateway-keys` under a name of your own, such as `SECOND_API_KEY`,
-and run the same commands. Then write `${SECOND_API_KEY}` in place of the key on **Gateway config**, and publish.
+and run the same commands. Then do step 1 of [Add a key](configuration-pages.md#add-a-key) with `${SECOND_API_KEY}` as
+the value of `api_key`, import the YAML on **Gateway config**, and publish the draft.
+
+**After a change in the Secret `lockkeep`,** such as a new password of the database, also restart the console:
+
+```bash
+kubectl -n lockkeep rollout restart deployment/console
+```
 
 After pods were replaced, the old ones stay in the table **Gateway pods** and get `stale` after 10 minutes. If you
 publish a version in that time, a [test of the sign-in](publish-runbook.md#change-the-sign-in) counts only when they are
@@ -299,22 +333,38 @@ themselves,** because the folder holds them.
 (umask 077; pg_dump -h postgres.example.com -U lockkeep -d lockkeep -Fc -f ../lockkeep.dump)
 ```
 
-`pg_dump` asks for the password. It must not be older than your PostgreSQL server.
+`pg_dump` comes with PostgreSQL. It must not be older than your server, and your computer must reach the database. The
+command asks for the password.
 
-To bring it back, create a new, empty database, as in [Before you start](#before-you-start). If Lockkeep still runs,
-stop it first, so that nothing writes to the database:
+To bring the backup back:
 
-```bash
-kubectl -n lockkeep scale deployment/console deployment/gateway --replicas=0
-```
+1. If Lockkeep still runs, stop it, so that nothing writes to the database:
 
-In a new cluster, do steps 1 and 2 of [Start it](#3-start-it-and-open-the-setup) first. Then restore the database, and
-start Lockkeep with the old folder `lockkeep-config`:
+   ```bash
+   kubectl -n lockkeep scale deployment/console deployment/gateway --replicas=0
+   ```
 
-```bash
-pg_restore -h postgres.example.com -U lockkeep -d lockkeep --no-owner ../lockkeep.dump
-kubectl apply -k ../lockkeep-config
-```
+2. Create an empty database with a new name. On a new server, create the user first, as in
+   [Before you start](#before-you-start):
+
+   ```sql
+   CREATE DATABASE lockkeep2 OWNER lockkeep;
+   ```
+
+3. Fill it from the backup:
+
+   ```bash
+   pg_restore -h postgres.example.com -U lockkeep -d lockkeep2 --no-owner ../lockkeep.dump
+   ```
+
+4. Take the folder `lockkeep-config` from the backup. In its `secrets.yaml`, write the address of the new database into
+   `CONTROL_PLANE_DATABASE_URL` and `GATEWAY_POSTGRES_URL`. Your next backup needs the new name too.
+5. In a new cluster, do steps 1 and 2 of [Start it](#3-start-it-and-open-the-setup).
+6. Start Lockkeep:
+
+   ```bash
+   kubectl apply -k ../lockkeep-config
+   ```
 
 ## Get back in
 
@@ -342,13 +392,20 @@ The value can stay on the console. Only a new value opens the setup again.
 |---|---|
 | `ImagePullBackOff` | The cluster can't pull the image. For the gateway, check `newName` and `newTag`, and the login of step 3. For the console, the published image exists from the first release on |
 | `CreateContainerConfigError` | A Secret or a name in it is missing. `kubectl -n lockkeep get events --field-selector type=Warning` names it |
-| `CrashLoopBackOff` | The container stops. `kubectl -n lockkeep logs -l app=console` says why, or `app=gateway` for the gateway. A `SETUP_TOKEN` needs at least 16 characters |
+| `CrashLoopBackOff` | The container stops. `kubectl -n lockkeep logs -l app=console --tail=100` says why, or `app=gateway` for the gateway. A `SETUP_TOKEN` needs at least 16 characters |
 | `Running`, `0/1`, for the console | The console can't open its database. Its log says why |
-| `Running`, `0/1`, for the gateway | Right before the setup has published a version. Later, see [Recovery](../gateway/README.md#recovery) |
+| `Running`, `0/1`, for the gateway | Right before the setup has published a version. Later, the gateway can't reach its database or has no config: see [Recovery](../gateway/README.md#recovery) |
+| `ContainerCreating` for minutes | A file or a Secret for a mount is missing. The same command as for `CreateContainerConfigError` names it |
 
-A pod keeps the values and the registry login that it started with. After you corrected one of them, replace the pods:
+A pod keeps the settings and the registry login that it started with. After a correction, start it again:
 
-```bash
-kubectl apply -k ../lockkeep-config
-kubectl -n lockkeep delete pod --all
-```
+- **The console:**
+
+  ```bash
+  kubectl apply -k ../lockkeep-config
+  kubectl -n lockkeep delete pod -l app=console
+  ```
+
+- **The gateway, if no pod is `1/1`:** do step 2 of [Add the keys](#4-add-the-keys).
+- **The gateway, if one pod is `1/1`:** leave that one alone, because people use it. Run `kubectl apply`, and delete
+  only the other pod by its name.

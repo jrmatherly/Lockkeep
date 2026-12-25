@@ -32,7 +32,10 @@ def test_kubernetes_runs_the_same_version():
     [console] = yaml.safe_load((folder / "kustomization.yaml").read_text())["images"]
     assert console == {"name": "ghcr.io/jrmatherly/lockkeep", "newTag": VERSION}
     # Kustomize changes only an image with exactly this name.
-    assert f"image: {console['name']}\n" in (folder / "console.yaml").read_text()
+    [image] = [container["image"] for doc in yaml.safe_load_all(
+        (folder / "console.yaml").read_text()) if doc["kind"] == "Deployment"
+        for container in doc["spec"]["template"]["spec"]["containers"]]
+    assert image == console["name"]
 
 
 def test_the_release_starts_only_from_a_version_tag():
