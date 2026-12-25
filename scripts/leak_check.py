@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Refuse real IDs, hosts and private names before they reach a commit.
 
-Findings name the file, line and rule, never the matched text: CI logs may be public.
+Findings name the file, line and rule, never the matched text: CI logs may be public. A branch or a
+tag is "ref" and its line in the output of `git for-each-ref` in that clone, because its name may
+be the match.
 """
 import argparse
 import os
 import re
 import subprocess
 import sys
+from itertools import chain
 from pathlib import Path
 
 ALLOW_FILE = Path(__file__).with_name("leak_allow.txt")
@@ -147,16 +150,45 @@ def log():
                 yield where, change[0], read_blob(change[1])
 
 
+def all_refs():
+    """Yield place, kind, name, tag name, tagger, address and message of each ref but the stash.
+
+    The kind is "commit", or "tag" and the type of what an annotated tag points at.
+    """
+    # NUL ends each field, because a message has newlines.
+    fields = git("for-each-ref", "--format=%(refname)%00%(objecttype)%(type)%00%(tag)%00"
+                 "%(taggername)%00%(taggeremail:trim)%00%(contents)%00%(contents:signature)%00"
+                 ).split(b"\0")
+    for n, (name, kind, *tag, message, signature) in enumerate(zip(*[iter(fields)] * 7), 1):
+        name = name.lstrip(b"\n")
+        if name != b"refs/stash":
+            # For a plain commit this is the commit's own message, which log() reads.
+            message = message.removesuffix(signature) if kind.startswith(b"tag") else b""
+            yield f"ref {n}", kind, name, *tag, message
+
+
+def refs():
+    for where, _, name, tag, _, _, message in all_refs():
+        # A renamed tag keeps its first name inside. The message is apart, so that a byte in it
+        # can't change how the names are decoded.
+        yield "", where, name + b"\n" + tag
+        yield "", f"{where} message", CO_AUTHOR.sub(b"", message)
+
+
 def people():
-    """The names and the addresses of each commit's author, committer and co-authors."""
+    """The names and addresses of authors, committers, taggers and co-authors."""
     # Apart from log(), because GitHub's merge commit of a pull request has the name and address of
     # the contributor's account, which they can't change here.
+    found = [(f"{where} ", [tagger], [address], message)
+             for where, _, _, _, tagger, address, message in all_refs()]
     for commit in git("rev-list", "--exclude=refs/stash", "--all").decode().split():
         shown = git("show", "-s", "--no-show-signature", "--format=%an%n%cn%n%ae%n%ce%n%B", commit)
         *names, author, committer, message = shown.split(b"\n", 4)
+        found.append((f"{commit[:12]} ", names, [author, committer], message))
+    for where, names, addresses, message in found:
         co_authors = CO_AUTHOR.findall(message)
-        yield (f"{commit[:12]} ", b"\n".join(names + [name for name, _ in co_authors]),
-               b"\n".join([author, committer, *(address for _, address in co_authors)]))
+        yield (where, b"\n".join(names + [name for name, _ in co_authors]),
+               b"\n".join(addresses + [address for _, address in co_authors]))
 
 
 def read_rules(file: Path) -> list[str]:
@@ -182,7 +214,7 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--staged", action="store_true", help="scan the staged files")
     source.add_argument("--tree", action="store_true", help="scan tracked and new files")
-    source.add_argument("--log", action="store_true", help="scan every commit")
+    source.add_argument("--log", action="store_true", help="scan every commit, branch and tag")
     source.add_argument("--message", type=Path, metavar="FILE", help="scan a commit message")
     parser.add_argument("--private", type=Path, metavar="FILE",
                         default=os.environ.get("PRIVATE_LEAK_RULES_FILE") or PRIVATE_FILE,
@@ -203,14 +235,17 @@ def main() -> int:
         items = [("", "commit message", args.message.read_bytes())]
     else:
         os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
-        items = staged() if args.staged else tree() if args.tree else log()
+        items = staged() if args.staged else tree() if args.tree else chain(log(), refs())
     findings = [where + finding for where, path, data in items
                 for finding in scan(path, data, allow, private)]
     if args.log:
+        # log() reads only commits, so the inner tag, the file or the folder would stay unread.
+        findings += [f"{where}: doesn't lead straight to a commit"
+                     for where, kind, *_ in all_refs() if kind not in (b"commit", b"tagcommit")]
         # A private rule can match a common first name. An address can be on any host.
         findings += [where + finding for where, names, addresses in people()
-                     for finding in (scan("commit name", names, allow, [])
-                                     + scan("commit address", addresses, None, private))]
+                     for finding in (scan("name", names, allow, [])
+                                     + scan("address", addresses, None, private))]
     print("\n".join(findings), end="\n" if findings else "")
     return 1 if findings else 0
 
