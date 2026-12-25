@@ -79,6 +79,10 @@ down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds. It takes twice as long i
 or at start-up the candidate. Give the liveness probe enough failures to cover that, or Kubernetes kills the pod
 in the middle of a try.
 
+While a new pod waits for its first config, nothing answers on `/healthz`. Give it a startup probe that lasts as long
+as somebody may need for the setup, or the liveness probe kills the waiting pod.
+[`kubernetes/gateway.yaml`](../kubernetes/gateway.yaml) has both probes.
+
 ### Output
 
 The gateway writes everything to stderr, including its JSON log lines. The supervisor passes it on and

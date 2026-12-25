@@ -99,6 +99,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uvx flake8@7.5.0 app gateway tests scripts
+      - run: kubectl kustomize kubernetes > /dev/null
       - run: uv sync --locked --all-groups
       - run: uv run --locked pytest -q
 

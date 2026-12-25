@@ -131,7 +131,8 @@ while the active version needs the newer one.
 | The gateway's database | The gateway isn't ready until the database is back |
 | The console's database is new and empty | The console opens its setup, and nobody is an admin until the setup is finished. A gateway keeps its last good config, and a new pod waits for the first version that the setup publishes. To bring the old settings back, see [Recovery](../gateway/README.md#recovery) |
 
-[Back up](setup.md#back-it-up) the database, the folder with the keys and `.env`. To also keep every published
+[Back up](setup.md#back-it-up) the database, the folder with the keys and `.env`. On Kubernetes, back up
+[other things](kubernetes.md#back-it-up). To also keep every published
 version in a git repository, run `scripts/export-job.sh` on a schedule. The comment at its top lists its variables.
 The console needs its `EXPORT_TOKEN` as `CONTROL_PLANE_EXPORT_TOKEN`, a long random value of its own. In an install
 with `compose.yaml`, add that variable to `.env` and run `./install.sh`.
