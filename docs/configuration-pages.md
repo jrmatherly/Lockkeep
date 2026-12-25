@@ -263,9 +263,10 @@ draft that this made. The page keeps you on it.
 
 ## Fleet lane
 
-If the version has no `fleet` section, the page shows only an import form. Without a `policy` section either, use
-**Start with recommended settings** on Managed policy, which adds both. Otherwise, enter `{}` in both boxes to start
-with an empty section. When that version is published, the gateway also accepts Claude Desktop.
+If the version has no `fleet` section, the page shows only an import form. Without a `policy` section either, select
+**Start with recommended settings** on Managed policy, which adds both, and publish that draft, because this page opens
+on the active version. Otherwise, enter `{}` in both boxes to start with an empty section, and publish that draft. The
+gateway then also accepts Claude Desktop.
 
 This page has one section that goes to two places. The badge beside each policy key says which:
 

@@ -39,6 +39,7 @@ services:
       CONTROL_PLANE_TOKEN: ${CONTROL_PLANE_TOKEN:?run ./install.sh, which creates .env}
       SETUP_TOKEN: ${SETUP_TOKEN:?run ./install.sh, which creates .env}
       SETUP_REOPEN: ${SETUP_REOPEN:-}
+      CONTROL_PLANE_EXPORT_TOKEN: ${CONTROL_PLANE_EXPORT_TOKEN:-}
       GATEWAY_BASE_URL: http://gateway:8080
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8090}
       SECRETS_DIR: /secrets

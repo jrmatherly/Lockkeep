@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-# The fixtures are samples for other computers, with links that lead nowhere here.
+# The fixtures are samples for other computers, with links that lead nowhere here. A copy without
+# git has an empty list, and pytest then skips the test.
 DOCS = [ROOT / name for name in subprocess.run(
-    ["git", "ls-files", "*.md", ":!tests/fixtures"], cwd=ROOT, check=True, capture_output=True,
+    ["git", "ls-files", "*.md", ":!tests/fixtures"], cwd=ROOT, capture_output=True,
     text=True).stdout.splitlines()]
 
 
@@ -25,7 +26,7 @@ def anchors(doc: Path) -> set[str]:
 
 def broken_links(doc: Path) -> list[str]:
     broken = []
-    for link in re.findall(r"\]\((?!https?:)([^)\s]+)\)", text_of(doc)):
+    for link in re.findall(r"\]\((?!https?:)([^)\s]+)", text_of(doc)):
         path, _, anchor = link.partition("#")
         target = doc.parent / path if path else doc
         if not target.exists() or anchor and anchor not in anchors(target):
@@ -42,5 +43,5 @@ def test_a_broken_link_is_found(tmp_path):
     (tmp_path / "b.md").write_text("# Real `one`\n```\n# not a heading\n```\n")
     doc = tmp_path / "a.md"
     doc.write_text("[1](b.md#real-one) [2](#here) [3](https://example.com/x#y) [4](b.md#gone)\n"
-                   "[5](c.md) [6](b.md#not-a-heading)\n## Here\n")
+                   "[5](c.md \"Title\") [6](b.md#not-a-heading)\n## Here\n")
     assert broken_links(doc) == ["b.md#gone", "c.md", "b.md#not-a-heading"]

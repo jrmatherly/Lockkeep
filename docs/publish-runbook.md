@@ -129,6 +129,6 @@ while the active version needs the newer one.
 
 [Back up](setup.md#back-it-up) the database, the folder with the keys and `.env`. To also keep every published
 version in a git repository, run `scripts/export-job.sh` on a schedule. The comment at its top lists its variables.
-The console needs its `EXPORT_TOKEN` as `CONTROL_PLANE_EXPORT_TOKEN`. In an install with `compose.yaml`, add that
-variable there, under `console`, because `.env` alone doesn't reach it.
+The console needs its `EXPORT_TOKEN` as `CONTROL_PLANE_EXPORT_TOKEN`, a long random value of its own. In an install
+with `compose.yaml`, add that variable to `.env` and run `./install.sh`.
 The git repository holds no keys, so it doesn't replace the backup.
