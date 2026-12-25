@@ -55,12 +55,12 @@ sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 |---|---|---|
 | `GATEWAY_BASE_URL` | yes | The gateway's address |
 | `SESSION_SECRET_KEY` | yes | A long random value that signs the session cookie |
-| `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only. The setup pages and **Keys** take forms only from this address and from `localhost`, and keys only if it starts with `https://` or from `localhost` |
+| `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only. The setup pages, **Keys** and the test of a model take forms only from this address and from `localhost`, and keys only if it starts with `https://` or from `localhost` |
 | `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |
 | `CONTROL_PLANE_TOKEN` | with the database | The token that the gateway's supervisor uses |
 | `CONTROL_PLANE_EXPORT_TOKEN` | for the export and the Office service | A read-only token. It must differ from the one above |
 | `SECRETS_DIR` | no | The folder for keys that are pasted into the console. The console's image has `/secrets` for this. Mount the same folder in the gateway at `/secrets`, read-only. A new named volume gets the right permissions from the image. Any other folder must be writable by user 10001 and have group 1000 and the setgid bit (`chown 10001:1000`, `chmod 2750`) |
-| `SETUP_TOKEN` | no | The code that opens the setup pages of a new install, with at least 16 characters. Without it, the console makes a new code at each start and writes it to its log while the setup is open |
+| `SETUP_TOKEN` | no | The code that opens the setup pages, of a new install and of a repair with `SETUP_REOPEN`, with at least 16 characters. Without it, the console makes a new code at each start and writes it to its log while the setup is open |
 | `SETUP_REOPEN` | no | A new value, such as today's date, opens a finished setup again at the next start, to repair the sign-in and the admin groups. The setup code opens the pages. When the gateway accepts an admin, the console stores the value, and the same one opens nothing again. See [Get back in](docs/setup.md#get-back-in) |
 | `GROUP_NAMES` | no | Display names for group IDs, as JSON |
 

@@ -257,6 +257,7 @@ def test_the_not_authorized_page_says_whose_problem_it_is():
         auth.set_admin_groups(["authors"])
         page = c.get("/not-authorized").text
         assert "is not a member" in page and "no admin groups yet" not in page
+        assert "whoever runs the server can open the setup again" in " ".join(page.split())
         auth.set_admin_groups([])
         c.app.state.store_error = "PoolTimeout: secret-host"
         page = c.get("/not-authorized").text

@@ -81,15 +81,15 @@ KEY_NAMES = {"client_secret": "Client secret", "api_key": "API key",
 KEY_FIELD = "paste_"
 KEY_MIN = 8      # a shorter one would black out half of an error text that is searched for keys
 
-WRONG_ORIGIN = ("This form didn't come from the console's own address, so nothing was saved. Open "
-                "the console at the address in its PUBLIC_URL setting, or at localhost on the "
-                "computer that runs it.")
+WRONG_ORIGIN = ("This form didn't come from the console's own address, so the console did "
+                "nothing. Open it at the address in its PUBLIC_URL setting, or at localhost on "
+                "the computer that runs it.")
 NO_FOLDER = ("This console has no folder for keys, because SECRETS_DIR isn't set. So you can't "
              "paste a key here.")
 PLAIN_HTTP = ("You can't paste a key here, because this page came over plain HTTP, and others on "
               "the network could read the key.")
 
-ACTOR = "setup"      # nobody is an admin yet. A person is always `oidc:` and an ID
+ACTOR = "setup"      # whoever has the setup code. A person is always `oidc:` and an ID
 SILENT_AFTER = timedelta(seconds=60)
 # The start of the gateway's first line from "claude gateway:", and what it means. While it starts,
 # the gateway asks only its database and the sign-in provider.
@@ -225,7 +225,8 @@ async def setup_page(request: Request):
     if not _is_unlocked(request):
         return _page(request, "setup_unlock.html")
     await _end_if_finished(request)
-    step = first_unfinished(await _answers(request), may_ask_for_key(request), _base(request))
+    answers, base = await _answers(request)
+    step = first_unfinished(answers, may_ask_for_key(request), base)
     return RedirectResponse(f"/setup/{step or 'finish'}", status_code=303)
 
 
@@ -260,29 +261,27 @@ def key_files(must_read: bool = False) -> dict[str, SecretFile]:
         return {}
 
 
-def _base(request: Request) -> dict | None:
-    """The active document that a repair changes, as `_answers` has just read it. Else None."""
-    return getattr(request.state, "setup_base", None)
+async def _answers(request: Request, to_save: bool = False) -> tuple[dict, dict | None]:
+    """The stored answers, or the ones of the active version when a repair has none yet. With them
+    the active document that a repair changes, or None in the first setup.
 
-
-async def _answers(request: Request, to_save: bool = False) -> dict:
-    """The stored answers, or the ones of the active version when a repair has none yet. They come
-    without the names of key files that are gone. The database can outlive the folder, and the
-    gateway couldn't start without such a file. A folder that can't be read counts as empty on a
-    page. A save would lose the names for good, so there it is an error."""
+    The answers come without the names of key files that are gone. The database can outlive the
+    folder, and the gateway couldn't start without such a file. A folder that can't be read counts
+    as empty on a page. A save would lose the names for good, so there it is an error."""
     store = request.app.state.store
     answers = (await store.get_setup())["answers"]
     if not isinstance(answers, dict):
         answers = {}
+    base = None
     if _is_repair(request):
         active = await store.get_active()
-        request.state.setup_base = active["document"] if active else {}
-        answers = answers or answers_of(_base(request))
+        base = active["document"] if active else {}
+        answers = answers or answers_of(base)
     if isinstance(names := answers.get("secrets"), dict):
         files = key_files(to_save and bool(names))
         answers["secrets"] = {name: file for name, file in names.items()
                               if isinstance(file, str) and file in files}
-    return answers
+    return answers, base
 
 
 def _form_of(answer) -> dict[str, str]:
@@ -327,9 +326,10 @@ def _provider_form(request: Request, providers: list[dict], typed: dict | None) 
     return {"provider": kind, "name": _free_name(kind, [row["name"] for row in providers])}
 
 
-def _step_page(request: Request, step: str, answers: dict, typed: dict[str, str] | None = None,
-               error: str | None = None, **more) -> HTMLResponse:
-    may_ask, base, steps = may_ask_for_key(request), _base(request), _steps(request)
+def _step_page(request: Request, step: str, answers: dict, base: dict | None,
+               typed: dict[str, str] | None = None, error: str | None = None,
+               **more) -> HTMLResponse:
+    may_ask, steps = may_ask_for_key(request), _steps(request)
     unfinished = first_unfinished(answers, may_ask, base)
     forms = {name: _form_of(answers.get(name)) for name in STEPS}
     providers = [form for row in _rows(answers, "providers")
@@ -481,10 +481,10 @@ async def _progress(store: Store, version: dict) -> str:
     return "waiting" if await store.gateway_polls() else "no_gateway"
 
 
-def _is_changed(request: Request, answers: dict, version: dict) -> bool:
+def _is_changed(answers: dict, base: dict | None, version: dict) -> bool:
     """Whether the answers now give another document than this version."""
     try:
-        document = build_document(answers, _base(request))
+        document = build_document(answers, base)
     except (StepError, ConfigError):
         return True
     return json.loads(json.dumps(document)) != version["document"]
@@ -497,16 +497,17 @@ async def _is_settled(request: Request) -> bool:
 
 
 async def _finish_page(request: Request, error: str | None = None, **more) -> HTMLResponse:
-    store, answers = request.app.state.store, await _answers(request)
+    store = request.app.state.store
+    answers, base = await _answers(request)
     if version := await _published(request):
         more = {
             "version": version, "progress": await _progress(store, version),
-            "is_changed": _is_changed(request, answers, version),
+            "is_changed": _is_changed(answers, base, version),
             "is_settled": await _is_settled(request),
             "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
             "meaning": plain_failure(version["failure"] or ""),
             "is_stored": version["failure"] != NOT_STORED, **more}
-    return _step_page(request, "finish", answers, error=error, **more)
+    return _step_page(request, "finish", answers, base, error=error, **more)
 
 
 @router.get("/finish", dependencies=[Depends(require_setup)])
@@ -518,7 +519,7 @@ async def _publish(request: Request) -> None:
     """Make a version of the answers and hand it to the gateway. Raises before it stores
     anything when the answers can't be used."""
     store = request.app.state.store
-    answers, base = await _answers(request, to_save=True), _base(request)
+    answers, base = await _answers(request, to_save=True)
     # Without a pasted key, the gateway's variables must have it, and only the gateway sees them.
     step = first_unfinished(answers, may_paste_key(request), base)
     if step and (problem := step_problem(step, answers)):
@@ -613,13 +614,13 @@ async def proof(request: Request):
             return await _finish_page(request, "The gateway doesn't run your answers yet. Wait "
                                                "until it does, then sign in again.")
         try:
-            answers = await _answers(request, to_save=True)
+            answers, base = await _answers(request, to_save=True)
         except StepError as e:                   # nobody can tell whether something changed
             return await _finish_page(request, f"{e}.", is_changed=None)
         # The end of the setup drops the answers, so a change would be lost. The newest version
         # isn't the active one when the gateway refused it.
         version = await _published(request)
-        if version["id"] != active["id"] or _is_changed(request, answers, active):
+        if version["id"] != active["id"] or _is_changed(answers, base, active):
             return await _finish_page(request, "The gateway doesn't have your last change yet. "
                                                "Start the gateway again first, then sign in.")
         if not await _is_settled(request):
@@ -635,8 +636,8 @@ async def proof(request: Request):
             return await _finish_page(request, "You signed in before the gateway started with "
                                                f"these answers{when}. Sign in again at the end "
                                                "of this page. If this repeats right after a new "
-                                               "sign-in, the clocks of the gateway and the "
-                                               "database differ.")
+                                               "sign-in, the gateway's clock differs from the "
+                                               "clock of the database or of the console.")
         use_admin_groups_of(active["document"])  # a poll may have put an older list back
         if not admin.is_admin:
             return await _finish_page(request, "You signed in, but you aren't in a group that may "
@@ -660,7 +661,7 @@ async def proof(request: Request):
 async def step_page(request: Request, step: str):
     if step not in _steps(request):
         raise HTTPException(404)
-    return _step_page(request, step, await _answers(request))
+    return _step_page(request, step, *await _answers(request))
 
 
 @router.post("/{step}", dependencies=[Depends(require_setup)])
@@ -676,7 +677,7 @@ async def save_step(request: Request, step: str):
     async with _open_and_locked(request):
         old = None
         try:
-            old = await _answers(request, to_save=True)
+            old, base = await _answers(request, to_save=True)
             answers = check_step(step, form, old)
             if pasted:                           # after the check, which drops outdated keys
                 _save_keys(request, step, form, pasted, answers)
@@ -687,8 +688,8 @@ async def save_step(request: Request, step: str):
             # As in `unlock`, a typed text may have no bytes, and the page needs them.
             form = {k: v.encode("utf-8", "replace").decode() for k, v in form.items()}
             if old is None:                      # the folder for keys can't be read
-                old = await _answers(request)
-            return _step_page(request, step, old, form, message)
+                old, base = await _answers(request)
+            return _step_page(request, step, old, base, form, message)
         # When this fails, the new files stay: the database may have the answers that name them.
         await request.app.state.store.save_setup_answers(answers)
     if step == "providers":                      # it saves one row at a time

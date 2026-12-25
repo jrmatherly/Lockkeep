@@ -33,6 +33,7 @@ from app.auth import (
     get_signed_in_admin,
     install_session_middleware,
     require_admin,
+    same_origin,
     set_admin_groups,
     store_gateway_token,
     use_admin_groups_of,
@@ -45,7 +46,7 @@ from app.control_plane.routes import router as config_router
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.secrets_routes import router as secrets_router
 from app.control_plane.setup_routes import (
-    open_setup, setup_state, setup_unlocked, sign_in_digest)
+    WRONG_ORIGIN, open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
 from app.control_plane.store import Store, log_error
 from app.gateway_client import GatewayClient, GatewayError
@@ -211,14 +212,18 @@ async def _settled_version() -> dict | None:
         return None
 
 
-async def _prove_sign_in(admin: SignedInAdmin, version: dict | None) -> str | None:
+async def _sign_in_problem(
+    admin: SignedInAdmin, version: dict | None
+) -> tuple[str | None, bool]:
     """Remember that the sign-in of this version lets an admin in, unless that is known. Gives the
-    reason when nobody can tell. Raises a GatewayError when the gateway doesn't take the person as
-    an admin."""
+    reason when it doesn't count, and whether the person was refused as an admin."""
+    if not admin.is_admin:
+        return "The sign-in finished, but none of the admin groups is in it.", True
+    not_yet = "The sign-in finished, but it doesn't count yet, because "
     if version is None:
-        return ("the console couldn't confirm that every replica ran the active version from the "
-                "start of the sign-in to its end. Wait until Gateway pods shows that version for "
-                "every replica, then test again.")
+        return (f"{not_yet}the console couldn't confirm that every replica ran the active version "
+                "from the start of the sign-in to its end. Wait until Gateway pods shows that "
+                "version for every replica, then test again."), False
     store = app.state.store
     try:
         digest = sign_in_digest(version["document"])
@@ -227,8 +232,15 @@ async def _prove_sign_in(admin: SignedInAdmin, version: dict | None) -> str | No
             await store.set_proven_sign_in(digest)
     except psycopg.Error as e:
         log_error(e, " after a sign-in")
-        return "the console's database gave no answer. Test again later."
-    return None
+        return f"{not_yet}the console's database gave no answer. Test again later.", False
+    except GatewayError as e:
+        log.warning("a new sign-in isn't proven, because the gateway didn't take it as an admin: "
+                    "%s", e.message)
+        if e.status_code in (401, 403):
+            return ("The sign-in finished, but the gateway refused it as an admin: "
+                    f"{e.message}"), True
+        return f"{not_yet}the gateway gave no answer after it: {e.message}", False
+    return None, False
 
 
 @app.post("/signin/start")
@@ -292,32 +304,17 @@ async def signin_poll(request: Request):
             "groups. Your identity provider can limit the groups that it sends.")})
     if setup_unlocked(request):                  # it also explains a wrong group
         return JSONResponse({"status": "complete", "redirect": "/setup/proof"})
-    problem, is_refused = None, not admin.is_admin
-    if is_refused:
-        problem = "The sign-in finished, but none of the admin groups is in it."
-    else:
-        try:
-            if why := await _prove_sign_in(admin, version):
-                problem = f"The sign-in finished, but it doesn't count yet, because {why}"
-        except GatewayError as e:
-            log.warning("a new sign-in isn't proven, because the gateway didn't take it as an "
-                        "admin: %s", e.message)
-            is_refused = e.status_code in (401, 403)
-            problem = ("The sign-in finished, but " + (
-                "the gateway refused it as an admin" if is_refused else
-                "it doesn't count yet, because the gateway gave no answer after it")
-                + f": {e.message}")
-    if before is not None:
-        if is_refused:                           # the old session can still roll back
-            request.session.clear()
-            request.session.update(before)
-            problem += (" You are still signed in as before, so don't sign out. Roll back to a "
-                        "version whose sign-in worked, or correct the groups, then test again.")
-        done = f"error={quote(problem)}" if problem else "success=The sign-in works"
-        return JSONResponse({"status": "complete", "redirect": f"/config?{done}"})
-    if not admin.is_admin:
-        return JSONResponse({"status": "complete", "redirect": "/not-authorized"})
-    return JSONResponse({"status": "complete", "redirect": "/spend/dashboard"})
+    problem, is_refused = await _sign_in_problem(admin, version)
+    if before is None:
+        there = "/spend/dashboard" if admin.is_admin else "/not-authorized"
+        return JSONResponse({"status": "complete", "redirect": there})
+    if is_refused:                               # the old session can still roll back
+        request.session.clear()
+        request.session.update(before)
+        problem += (" You are still signed in as before, so don't sign out. Roll back to a "
+                    "version whose sign-in worked, or correct the groups, then test again.")
+    done = f"error={quote(problem)}" if problem else "success=The sign-in works"
+    return JSONResponse({"status": "complete", "redirect": f"/config?{done}"})
 
 
 @app.get("/signout")
@@ -588,6 +585,8 @@ def _start_of(text: str, length: int) -> str:
     API, or a proxy in its place, can repeat one."""
     # shortcut: a key without a known shape stays when only the gateway's environment holds it. The
     # gateway sends the same text to all its clients. Upgrade when it hides such a key from them.
+    if not text.strip():
+        return ""
     text = without_saved_keys(text)
     if text is None:
         return NOT_SHOWN
@@ -619,6 +618,12 @@ async def models_page(request: Request, success: str = ""):
     )
 
 
+@app.get("/models/test")
+async def models_test_address():
+    """The address bar shows this address after a test."""
+    return RedirectResponse("/models", status_code=303)
+
+
 @app.post("/models/test", response_class=HTMLResponse)
 async def models_test(request: Request, model: str = Form("")):
     """The page itself and no redirect: an address ends up in logs, and the result can hold text
@@ -626,6 +631,10 @@ async def models_test(request: Request, model: str = Form("")):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
+    if not same_origin(request):                 # the message would cost this person's own spend
+        page = render(request, "models.html", active_nav="models", catalog=[], error=WRONG_ORIGIN)
+        page.status_code = 403
+        return page
 
     client = GatewayClient(bearer_token=admin.token)
     catalog, error, success = [], None, None

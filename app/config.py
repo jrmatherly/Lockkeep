@@ -87,7 +87,8 @@ class Settings(BaseSettings):
     # Empty = the console keeps no key and writes nothing to disk.
     secrets_dir: str = ""
 
-    # The code that opens the first setup. Empty = the console makes a random one and logs it.
+    # The code that opens the first setup, and a repair with `setup_reopen`. Empty = the console
+    # makes a random one and logs it.
     setup_token: str = ""
 
     # A new value opens a finished setup again at the next start, to repair the sign-in and the

@@ -1,6 +1,6 @@
-"""The checks of the first setup that need the network. Each gives a text to show, or None when
-all is well. A result never stops anybody, because the gateway may see another network than the
-console.
+"""The checks of the first setup and of a repair that need the network. Each gives a text to
+show, or None when all is well. A result never stops anybody, because the gateway may see another
+network than the console.
 
 Somebody who isn't signed in as an admin typed these addresses. So a request goes only to the
 fixed path of an allowed address, and no text shows the address or anything of the answer

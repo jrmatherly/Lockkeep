@@ -697,6 +697,15 @@ def test_a_new_key_for_the_same_server_replaces_only_the_old_one():
     assert new["gateway"]["oidc"] == {**old, "client_secret": f"${{file:/secrets/{file}}}"}
 
 
+def test_a_change_of_the_people_keeps_the_google_key():
+    document = active("google", GOOGLE_PEOPLE)
+    groups = document["gateway"]["oidc"]["google_groups"]
+    groups["service_account_json_path"] = "/etc/example/reader.json"
+    new = build_document(change(document, "people", admin_groups="other@example.com"), document)
+    assert new["gateway"]["admin"]["admin_groups"] == ["other@example.com"]
+    assert new["gateway"]["oidc"]["google_groups"] == groups
+
+
 def test_a_sign_in_without_a_client_secret_stays_without_one():
     document = active(token_endpoint_auth_method="private_key_jwt", client_assertion={
         "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})

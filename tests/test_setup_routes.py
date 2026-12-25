@@ -1058,13 +1058,16 @@ def canary(c: TestClient, failure: str | None = None) -> int:
     return version
 
 
-def start_sign_in(c: TestClient) -> None:
+def start_sign_in(c: TestClient) -> str:
+    """Gives the page with the code."""
     async def start(self):
         url = "https://gateway.example.com/device"
         return DeviceAuthorization("device", "ABCD", url, url, 600, 5)
     with pytest.MonkeyPatch.context() as m:
         m.setattr(GatewayClient, "start_device_authorization", start)
-        assert c.post("/signin/start").status_code == 200
+        r = c.post("/signin/start")
+    assert r.status_code == 200
+    return r.text
 
 
 def sign_in(c: TestClient, *groups: str, **claims) -> str:
@@ -1497,7 +1500,7 @@ def test_a_sign_in_from_before_the_publish_proves_nothing(gateway):
         sign_in(c, "admins", issued=-60)
         r = c.get("/setup/proof")
         assert "before the gateway started with these answers" in refused(r)
-        assert "the clocks of the gateway and the database differ" in refused(r)
+        assert "clock differs from the clock of the database or of the console" in refused(r)
         assert 'action="/signin/start"' in r.text and gateway.bearers == []
         assert_open(c)
 
@@ -1871,6 +1874,19 @@ def test_a_way_in_that_was_repaired_at_the_provider_needs_only_a_new_sign_in(
         sign_in(c, "admins")
         assert location(c.get("/setup/proof")) == "/spend/dashboard"
     assert setup_row("reopened_with") == (DAY,) and states() == [(1, "active", "oidc:x")]
+
+
+@requires_db
+def test_the_sign_in_of_a_repair_does_not_promise_the_old_session(finished, monkeypatch):
+    """It replaces the session, also the one of an admin."""
+    reopen(monkeypatch)
+    with client() as c:
+        c.cookies.set("session", session_cookie({"sub": "u", "groups": ["admins"]}),
+                      domain="localhost.local")
+        assert "You stay signed in" in start_sign_in(c)
+        unlock(c)
+        page = start_sign_in(c)
+        assert "Back to the setup" in page and "You stay signed in" not in page
 
 
 @requires_db

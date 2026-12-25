@@ -1429,9 +1429,12 @@ def model_gateway(monkeypatch):
     return gateway
 
 
+OWN_PAGE = {"Origin": "http://localhost:8080"}
+
+
 def _test_model(c: TestClient, model: str = SERVED) -> str:
     """The page that the test of a model gives. No address holds the result."""
-    r = c.post("/models/test", data={"model": model}, follow_redirects=False)
+    r = c.post("/models/test", data={"model": model}, headers=OWN_PAGE, follow_redirects=False)
     assert r.status_code == 200 and "location" not in r.headers
     return html.unescape(r.text)
 
@@ -1456,7 +1459,8 @@ def _refused(message: str) -> httpx.Response:
 def test_a_click_sends_one_short_message_with_the_persons_own_token(model_gateway):
     with signed_in() as c:
         page = c.get("/models").text
-        assert c.get("/models/test", follow_redirects=False).status_code == 405
+        r = c.get("/models/test", follow_redirects=False)  # Enter in the address bar after a test
+        assert r.status_code == 303 and r.headers["location"] == "/models"
         assert model_gateway.sent == []                    # nothing without a click
         button = re.search(r'action="/models/test".*?<button[^>]*>(.*?)</button>', page, re.S)[1]
         assert "a few tokens" in button and "your own spend" in button
@@ -1475,10 +1479,22 @@ def test_a_click_sends_one_short_message_with_the_persons_own_token(model_gatewa
 @pytest.mark.parametrize("claims", [None, {"sub": "u", "groups": ["other"]}])
 def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
     with client() as c:
+        set_admin_groups([ADMIN_GROUP])
         if claims:
             c.cookies.set("session", session_cookie(claims), domain="testserver.local")
         r = c.post("/models/test", data={"model": SERVED}, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/signin"
+    assert model_gateway.sent == []
+
+
+@pytest.mark.parametrize("origin", [None, "null", "https://other.example.com"])
+def test_a_form_of_another_site_sends_nothing(model_gateway, origin):
+    model_gateway.models = AssertionError("the console asked the gateway")
+    with signed_in() as c:
+        r = c.post("/models/test", data={"model": SERVED},
+                   headers={"Origin": origin} if origin else {})
+    assert r.status_code == 403 and "PUBLIC_URL" in _alert(r.text, "error")
+    assert '<a href="/models">Reload the page</a>' in r.text and SERVED not in r.text
     assert model_gateway.sent == []
 
 
@@ -1506,7 +1522,7 @@ def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):
 def test_the_page_shows_the_start_of_the_answer_as_text(model_gateway, content, shown):
     model_gateway.answer = _json(200, {**HELLO, "content": content})
     with signed_in() as c:
-        r = c.post("/models/test", data={"model": SERVED})
+        r = c.post("/models/test", data={"model": SERVED}, headers=OWN_PAGE)
     assert html.unescape(_alert(r.text, "success")) == f"{SERVED} answered: {shown}"
     assert "<script>alert" not in r.text
 
@@ -1602,6 +1618,13 @@ def test_a_folder_for_keys_that_can_not_be_read_hides_the_text(
         for text in _test_that_repeats(c, model_gateway, "Bad key Example-Key-1234"):
             assert "can't read its folder for keys" in text and "Bad key" not in text
     assert "missing" in caplog.text and "Bad key" not in caplog.text
+
+
+def test_a_blank_text_needs_no_check_for_keys(model_gateway, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "secrets_dir", str(tmp_path / "missing"))
+    with signed_in() as c:
+        error, success = _test_that_repeats(c, model_gateway, " \n")
+    assert "gave no reason (HTTP 401)" in error and "without text" in success
 
 
 def test_the_tested_model_stays_selected(model_gateway):

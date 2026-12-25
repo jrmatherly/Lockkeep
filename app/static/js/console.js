@@ -145,6 +145,8 @@
     form.addEventListener("submit", function () { button.disabled = true; });
     // Back can restore the page with the button as it was.
     window.addEventListener("pageshow", function () { button.disabled = false; });
+    // Esc stops the wait, and the page stays.
+    window.addEventListener("keydown", function (ev) { if (ev.key === "Escape") button.disabled = false; });
   });
 
   // Copy-to-clipboard for GUIDs / model IDs (data-copy holds the value) or a

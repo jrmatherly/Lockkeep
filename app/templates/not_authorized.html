@@ -12,5 +12,7 @@
   <p>Your account ({{ admin.email or admin.sub }}) signed in successfully, but the console has
     no admin groups yet, so nobody can use it. The console's log says why.</p>
   {% endif %}
+  <p>If nobody can sign in as an admin any more, whoever runs the server can open the setup again.
+    &ldquo;Get back in&rdquo; in Lockkeep's guide <span class="mono">docs/setup.md</span> describes it.</p>
 </div>
 {% endblock %}
