@@ -107,7 +107,8 @@ providers' own documentation, and are untested here.
 
 A provider that runs on the same computer can't have a `localhost` address here. The setup page says that such an
 address works with `CLAUDE_GATEWAY_ALLOW_LOOPBACK=1`, but not in this install. The gateway runs in a container of
-its own, and there `localhost` means the container. Use a name that the container can reach.
+its own, and there `localhost` means the container. Use an `https://` address that the
+container can reach.
 
 After you save, the console checks the provider's address. A yellow message says what looks wrong. Your answer is
 saved anyway, because the gateway may reach a server that the console can't.
@@ -188,7 +189,8 @@ now. On **Served models**, choose a model and select **Send a test message**. It
 the start of the answer, or the gateway's own error. If a key is wrong, replace it on
 [Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more.
 
-**Use Claude Code with it.** On your own computer, add these two settings to `~/.claude/settings.json`:
+**Use Claude Code with it.** On your own computer, add these two settings to `~/.claude/settings.json`. If
+the gateway has an `https://` address, write that one:
 
 ```json
 {
@@ -266,9 +268,7 @@ Whoever controls the console can change what runs on people's computers, so let 
    ```
 
    In place of `192.0.2.1`, write the address that the `docker network inspect` command
-   [above](#during-the-setup) prints. The same rules apply as there: your proxy must add each person's address to
-   the `X-Forwarded-For` header. Without this, everybody shares one limit on sign-ins, just when everybody has to
-   sign in again. Then select **Save draft**.
+   [above](#during-the-setup) prints. The rules there apply here too. Then select **Save draft**.
 4. Select **Publish** next to the new version, and wait until it is `active`.
 5. The top of the page now says that nobody has signed in with the new version yet. Select **Test sign-in** there, and
    sign in. Go on only when this message is gone. If the sign-in fails, select **Roll back to version N**. The next step

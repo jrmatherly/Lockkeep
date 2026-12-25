@@ -11,7 +11,7 @@ one never becomes ready.
 |---|---|---|
 | `CONTROL_PLANE_URL` | yes | The console's address inside the cluster, such as `http://lockkeep.example:8080` |
 | `CONTROL_PLANE_TOKEN` | yes | The token for the supervisor routes under `/internal/config/`. Use the same value as in the console. The export routes refuse it. The supervisor starts the gateway without this variable, so `gateway.yaml` can't use it |
-| `POD_NAME` | recommended | The name that the console shows for this replica. In Kubernetes, set it from `metadata.name` |
+| `POD_NAME` | recommended | The name that the console shows for this replica. In Kubernetes, set it from `metadata.name`. Only lowercase letters, digits, `-` and `.`, with a letter or digit first and last. The console refuses any other name, and the replica then gets no config from it |
 | `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and no last-good file works. See [Start-up](#start-up) |
 | `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
 | `POLL_SECONDS` | no | Default 30. The time between two polls of the console |

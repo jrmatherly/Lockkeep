@@ -1,7 +1,7 @@
 # Sign in and manage spend
 
-The console has no login of its own. You sign in through the gateway, and the gateway checks each request
-with your token. For the pages under **Configuration**, see [Which configuration page to use](configuration-pages.md).
+The console has no login of its own. You sign in through the gateway. For the pages under **Configuration**, see
+[Which configuration page to use](configuration-pages.md).
 
 ## Who can sign in
 
@@ -54,8 +54,9 @@ To change the provider later:
 4. Go on with the groups, the publish and the test, as [Change the sign-in](publish-runbook.md#change-the-sign-in)
    describes.
 
-The table lists what else `oidc` needs for each provider. The setup sets the same for you. "The default" means
-that you leave `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
+The table lists what else `oidc` needs for each provider. The setup sets the same for you, except for Dex,
+App Roles and lightweight access tokens. For these, choose **Another provider** there. "The default" means that you leave
+`scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 
 | Provider | `scopes` | Groups | Also needed | Checked |
 |---|---|---|---|---|
@@ -105,7 +106,8 @@ console refused this form** for a form of your own, look for the reason here:
   `PUBLIC_URL` must be the address that you open.
 - **Keys** and the setup always need the right `PUBLIC_URL`, or `localhost` on the computer that runs the console.
 
-A program that sends no `Origin` and no `Sec-Fetch-Site` header isn't refused for this reason.
+A program that sends no `Origin` and no `Sec-Fetch-Site` header isn't refused for this reason, except
+on **Keys** and in the setup.
 
 ## The pages
 
@@ -113,7 +115,7 @@ A program that sends no `Origin` and no `Sec-Fetch-Site` header isn't refused fo
 |---|---|
 | **Effective spend** | For the first 100 users with recorded spend, the cap that applies and the spend so far. The highlighted group is the one whose cap applies |
 | **Spend limits** | The first 200 caps. You can add and delete caps here |
-| **Audit log** | The last 100 changes to caps, with the person who made each one. Reading a page isn't recorded |
+| **Audit log** | The last 100 changes to caps, with the ID of the person or the API key that made each one. Reading a page isn't recorded |
 | **Groups** | The groups that appear in a cap or in a user's token, with their members and spend. It reads the first 200 caps and 100 users, so a group that is missing may still exist |
 | **Served models** | The models that the gateway serves now. You can [send a test message](#test-a-model) to one |
 
@@ -140,8 +142,8 @@ has the reason.
 
 ## Caps
 
-A cap is for the organization, a group or one user, and for a day, a week or a month. It takes effect on the
-next request.
+A cap is for one user, each member of a group, or everybody in the organization, and for a day, a week or a month.
+**A group doesn't share one amount.** Each member can spend up to the cap. A cap takes effect on the next request.
 
 For each period, the gateway uses the user's own cap if there is one, then the group's, then the
 organization's. For a user in several groups it takes the lowest group cap, or the highest if

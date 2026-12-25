@@ -58,11 +58,11 @@ in the database and in the logs:
 .venv/bin/python dev/check_setup.py
 ```
 
-It prints a line for each step, and exits with 0 only if every step passes. It makes three versions.
+It prints a line for each step, and exits with 0 only if every step passes. It makes three versions, so the
+numbers below are higher.
 
 To see the mistakes yourself, enter the issuer `http://localhost:5556/dex/wrong` or the admin group
-`Authors` first. **Finish** then says what to correct. Each new start makes another version, so the numbers
-below are higher.
+`Authors` first. **Finish** then says what to correct. Each new start makes another version.
 
 ## Sign in
 

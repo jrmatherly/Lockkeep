@@ -43,7 +43,7 @@ Returns a tar file. The same version always gives the same file names and order.
 |---|---|
 | `gateway.yaml` | Exactly what the gateway gets |
 | `version.json` | `id`, `state`, `rendered_sha`, `created_by`, `note`, `created_at` and `published_at` |
-| `client-policies/` | The Claude Code settings as files. Only if the version has a `policy` section |
+| `client-policies/` | The Claude Code settings as files, and the organization's text for `CLAUDE.md` and for Codex's `AGENTS.md`. Only if the version has a `policy` section |
 | `fleet.json` | The `fleet` section. Only if the version has one |
 | `site.yaml` | The organization's details, the gateway's address and the deployment ID. Only if the version has a `site` section |
 
@@ -62,6 +62,9 @@ Returns the active version's `fleet` section for the Office service:
 ```json
 {"id": 7, "sha256": "...", "fleet": {"policy": {}, "mcp": {"catalog": {}, "grants": {}}, "inference": {}}}
 ```
+
+`sha256` is the hash of `gateway.yaml`. It stays the same when only `fleet.mcp`, `fleet.inference` or an **Office
+service only** key changes, so use `id` to see whether there is a new version.
 
 ## Status codes
 
