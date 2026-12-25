@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse real IDs, hosts and private names before they reach a commit.
+"""Refuse real IDs, hosts and private names in files, commits, branches and tags.
 
 Findings name the file, line and rule, never the matched text: CI logs may be public. A branch or a
 tag is "ref" and its line in the output of `git for-each-ref` in that clone, because its name may
@@ -10,7 +10,6 @@ import os
 import re
 import subprocess
 import sys
-from itertools import chain
 from pathlib import Path
 
 ALLOW_FILE = Path(__file__).with_name("leak_allow.txt")
@@ -31,6 +30,9 @@ HOST_END = re.compile(r"""[\s/?#"'`\\,;&<>)\]}]""")
 IP = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}")
 # GitHub adds this line on a squash merge, with the name and address of the contributor's account.
 CO_AUTHOR = re.compile(rb"^co-authored-by:(.*)<([^<>\s/]+@[\w.-]+)>\s*$", re.I | re.M)
+# Only base64, so that text pasted into or after a block is read.
+SIGNATURE = re.compile(rb"^-----BEGIN (PGP SIGNATURE|SSH SIGNATURE|SIGNED MESSAGE)-----\n"
+                       rb"(?:[A-Za-z0-9+/=]*\n)*-----END \1-----$", re.M)
 RESERVED = (".example", ".test", ".invalid", ".localhost",
             ".example.com", ".example.org", ".example.net")
 
@@ -148,30 +150,32 @@ def log():
             if change not in seen:
                 seen.add(change)
                 yield where, change[0], read_blob(change[1])
+    yield from refs()
 
 
 def all_refs():
     """Yield place, kind, name, tag name, tagger, address and message of each ref but the stash.
 
-    The kind is "commit", or "tag" and the type of what an annotated tag points at.
+    The kind is the type of what the ref names, and for an annotated tag also the type of what the
+    tag points at: "commit", "tagcommit".
     """
-    # NUL ends each field, because a message has newlines.
-    fields = git("for-each-ref", "--format=%(refname)%00%(objecttype)%(type)%00%(tag)%00"
-                 "%(taggername)%00%(taggeremail:trim)%00%(contents)%00%(contents:signature)%00"
-                 ).split(b"\0")
-    for n, (name, kind, *tag, message, signature) in enumerate(zip(*[iter(fields)] * 7), 1):
+    fields = git("for-each-ref", "--format=%(refname)%00%(objecttype)%(type)%00%(objectname)%00"
+                 "%(tag)%00%(taggername)%00%(taggeremail:trim)%00").split(b"\0")
+    for n, (name, kind, tag_id, *tag) in enumerate(zip(*[iter(fields)] * 6), 1):
         name = name.lstrip(b"\n")
         if name != b"refs/stash":
-            # For a plain commit this is the commit's own message, which log() reads.
-            message = message.removesuffix(signature) if kind.startswith(b"tag") else b""
-            yield f"ref {n}", kind, name, *tag, message
+            message = b""
+            if kind.startswith(b"tag"):
+                # From the object, because for-each-ref ends a message at a NUL.
+                message = git("cat-file", "tag", tag_id.decode()).partition(b"\n\n")[2]
+            yield f"ref {n}", kind, name, *tag, SIGNATURE.sub(b"", message)
 
 
 def refs():
     for where, _, name, tag, _, _, message in all_refs():
-        # A renamed tag keeps its first name inside. The message is apart, so that a byte in it
-        # can't change how the names are decoded.
-        yield "", where, name + b"\n" + tag
+        # Apart, because one byte that isn't UTF-8 changes how the whole item is decoded.
+        yield "", where, name
+        yield "", where, tag  # a renamed tag keeps its first name inside
         yield "", f"{where} message", CO_AUTHOR.sub(b"", message)
 
 
@@ -235,7 +239,7 @@ def main() -> int:
         items = [("", "commit message", args.message.read_bytes())]
     else:
         os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n")))
-        items = staged() if args.staged else tree() if args.tree else chain(log(), refs())
+        items = staged() if args.staged else tree() if args.tree else log()
     findings = [where + finding for where, path, data in items
                 for finding in scan(path, data, allow, private)]
     if args.log:
