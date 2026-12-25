@@ -57,12 +57,13 @@ def test_a_dead_connection_fails_soon(truncate_db):
     assert int(options["keepalives_idle"]) <= 60             # before a firewall forgets it
 
 
-def test_the_database_finds_the_same_key_files_as_the_console(truncate_db):
+def test_the_database_finds_every_key_file_that_a_version_may_need(truncate_db):
     from app.control_plane.secret_files import files_used
-    from tests.test_secret_files import KEY_PATHS, OWN_PATHS
+    from tests.test_secret_files import KEY_PATHS, OWN_PATHS, UNUSUAL_PATHS
     documents = [{"a": "${file:/secrets/key.00000001}", "b": ["/secrets/sa_2.0123abcd"]},
                  {"a": "${KEY}", "b": OWN_PATHS, "c": [f"${{file:{p}}}" for p in OWN_PATHS]}]
-    documents += [{"a": text} for p in KEY_PATHS for text in (p, f"${{file:{p}}}")]
+    documents += [{"a": text} for p in KEY_PATHS + UNUSUAL_PATHS
+                  for text in (p, f"${{file:{p}}}")]
 
     async def go():
         s = await _open()
@@ -76,8 +77,9 @@ def test_the_database_finds_the_same_key_files_as_the_console(truncate_db):
     assert [(r["id"], r["state"], r["published_at"]) for r in reversed(rows)] == [
         (i + 1, "draft", None) for i in range(len(documents))]
     found = [set(r["files"]) for r in reversed(rows)]
-    assert found == [files_used(d) for d in documents]
-    assert found == [{"key.00000001", "sa_2.0123abcd"}, set()] + [{"key.00000001"}] * 8
+    assert all(files >= files_used(d) for files, d in zip(found, documents, strict=True))
+    assert found[0] == {"key.00000001", "sa_2.0123abcd"}
+    assert found[2:] == [{"key.00000001"}] * 18
 
 
 def test_create_is_draft_and_listed(truncate_db):

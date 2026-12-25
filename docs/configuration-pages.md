@@ -121,6 +121,10 @@ A draft or an older version may lose its file. The page names these versions bef
 refuses to publish them or to roll back to them. To use such a version again, open it on **Gateway config**, select
 **Keys of this version**, and paste the key again.
 
+An imported config can write the path of a file in an unusual way, such as `/run/../secrets/NAME` or `secrets/NAME`.
+**Saved files** still counts that use, so the rules above hold. But the page can't replace such a key, and the console
+doesn't notice before a publish that its file is gone. Write the path as `/secrets/NAME`.
+
 ## Model catalog
 
 One row is one model. The first row is Claude Desktop's default. **Make default** moves a row to the top, but

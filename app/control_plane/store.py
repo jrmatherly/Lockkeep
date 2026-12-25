@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json, Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from app.control_plane.secret_files import USED
+from app.control_plane.secret_files import MAY_USE
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
@@ -223,13 +223,14 @@ class Store:
             return await cur.fetchall()
 
     async def key_file_uses(self) -> list[dict]:
-        """Every version with the key files that its document names, as `files_used` finds them,
-        newest first. The database searches, because all documents together can be large."""
+        """Every version with the key files that it may need, newest first. This finds more than
+        `files_used`: the name at the end of any path counts. The database searches, because all
+        documents together can be large."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT id, state, published_at, ARRAY(SELECT DISTINCT found[1] FROM "
                 "regexp_matches(document::text, %s, 'g') AS found) AS files "
-                "FROM control_plane.config_versions ORDER BY id DESC", (USED.pattern,)
+                "FROM control_plane.config_versions ORDER BY id DESC", (MAY_USE.pattern,)
             )
             return await cur.fetchall()
 

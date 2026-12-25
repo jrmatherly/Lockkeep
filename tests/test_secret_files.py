@@ -18,6 +18,9 @@ NAME = "provider_anthropic_key"
 VALUE = "CorrectHunterBatteryStaple"
 KEY_PATHS = ["/secrets/key.00000001", "//secrets/key.00000001", "/secrets//key.00000001",
              "/./secrets/./key.00000001"]            # the gateway opens the same file for each
+# The gateway opens the key for these too, but only the search behind Delete finds them.
+UNUSUAL_PATHS = ["/run/../secrets/key.00000001", "/secrets/a/../key.00000001",
+                 "./secrets/key.00000001", "../secrets/key.00000001", "secrets/key.00000001"]
 OWN_PATHS = ["/run/secrets/corp_ca.20261224", "/run/secrets/corp_ca.20261224.pem",
              "/secrets/corp_ca.20261224.pem", "/secrets/corp_ca.202612240",
              "/secrets/old/corp_ca.20261224", "/secrets/KEY.00000001", "/secrets/sa.json",

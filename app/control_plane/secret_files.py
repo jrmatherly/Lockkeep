@@ -22,12 +22,17 @@ _NAME = re.compile(r"[a-z0-9_]{1,40}")
 _FILE = re.compile(SECRET_FILE)
 _PARTIAL = re.compile(rf"\.{SECRET_FILE}")
 # The whole path in a JSON text, or in a reference there. So an operator's own file doesn't count,
-# such as `/run/secrets/x.0123abcd` or `/secrets/x.0123abcd.pem`. PostgreSQL runs this pattern too.
-# The gateway also opens `//` and `/./`, and a use that is missed here can lose its key.
-# shortcut: a path with `..` is missed, follow it when somebody writes one.
+# such as `/run/secrets/x.0123abcd` or `/secrets/x.0123abcd.pem`. The gateway also opens `//` and
+# `/./`.
+# shortcut: a path with `..` or without the first `/` is missed. Then Replace doesn't offer the
+# key, and a publish doesn't notice that its file is gone. Follow such a path when somebody needs
+# that. Delete doesn't depend on this pattern, but on MAY_USE.
 _SLASH = r"/+(?:\./+)*"
 USED = re.compile(
     rf'(?:(?<=")|(?<=\{{file:)){_SLASH}secrets{_SLASH}({SECRET_FILE})(?=["}}])')
+# For Delete, in PostgreSQL: the name at the end of any path. A match too many only keeps a file,
+# and a missed one loses a key.
+MAY_USE = re.compile(rf'(?<=/)({SECRET_FILE})(?=["}}])')
 # The parts of a key file that a program may quote: its lines, also with escaped line breaks, and
 # its JSON strings.
 _PART_ENDS = re.compile(r'(?:\\[nr]|[\s"])+')

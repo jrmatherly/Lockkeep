@@ -17,6 +17,7 @@ from app import main
 from app.control_plane.secret_files import SecretFiles, files_used
 from tests.conftest import TEST_DB, admin_claims, requires_db, session_cookie
 from tests.test_routes import MINIMAL, UNTESTED, _digest, _run_version, _states, _store_run
+from tests.test_secret_files import KEY_PATHS, UNUSUAL_PATHS
 
 LOCAL = "http://localhost:8080"
 PAGE = "/config/secrets"
@@ -462,6 +463,32 @@ def test_only_a_file_that_nothing_needs_can_be_deleted(folder):
     assert [e["detail"] for e in deleted] == [
         {"key": API, "file": files[4]}, {"key": API, "file": files[0]}]
     assert all(e["actor"] == "oidc:admin-sub-1" for e in deleted)
+
+
+@requires_db
+@pytest.mark.parametrize("path", KEY_PATHS + UNUSUAL_PATHS)
+def test_a_key_stays_however_the_active_version_writes_its_path(folder, path):
+    groups, account, ca = (write(folder, name) for name in ("groups", "account", "ca"))
+
+    def at(file: str) -> str:
+        return path.replace("key.00000001", file)
+    oidc = {"google_groups": {"service_account_json_path": at(groups),
+                              "admin_email": "admin@example.com"}}
+    used = [groups, account]
+    if path.startswith("/"):                                     # a reference needs a whole path
+        oidc["ca_cert_pem"] = f"${{file:{at(ca)}}}"
+        used.append(ca)
+    with client() as c:
+        publish(c, config(oidc=oidc, upstreams=[
+            {"provider": "vertex", "region": "us-east5", "project_id": "example",
+             "auth": {"service_account_json": at(account)}}]))
+        page = text_of(c)
+        for file in used:
+            there = go(c, f"{PAGE}/delete", file=file)
+            assert "error=" in there and f"{file} was not deleted" in there
+            assert "the active version 1 uses it" in there
+            assert "v1 (active)" in row(page, file) and "<form" not in row(page, file)
+    assert names(folder) == {groups, account, ca}
 
 
 @requires_db
