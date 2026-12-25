@@ -711,10 +711,14 @@ def _refusal(admin: SignedInAdmin) -> dict:
         hint = ("They differ only in upper and lower case, and that counts. Enter the group "
                 "exactly as your sign-in has it.")
     elif any(map(_is_object_id, groups)) and not any(map(_is_object_id, wanted)):
-        hint = ("Your provider sends the ID of a group, not its name. Enter the group's object "
-                "ID.")
+        hint = ("Your provider sends the ID of a group, not its name. Copy the object ID of your "
+                "admin group at the provider. Don't pick one from this list unless you know which "
+                "group it is. If you use App Roles of Entra ID, enter roles as the groups claim "
+                "on Sign-in.")
     else:
-        hint = "Neither list has a group of the other. Enter one of your groups."
+        hint = ("Neither list has a group of the other. Ask for one of the admin groups at your "
+                "provider. If its name is wrong here, correct it on People. Enter only a group of "
+                "admins, never one that everybody has.")
     return {"groups": groups, "wanted": wanted, "hint": hint, "fits": admin.is_admin}
 
 

@@ -42,8 +42,8 @@
     </dl>
     {% if refusal.fits %}
     <p><a href="/setup/proof">Try again</a></p>
-    {% else %}
-    <p>To correct it, change the group on <a href="/setup/people">People</a>, start the gateway again, and sign in again.</p>
+    {% elif refusal.groups %}
+    <p>To correct it here, change the group on <a href="/setup/people">People</a>, start the gateway again, and sign in again.</p>
     {% endif %}
   </div>
 </div>

@@ -993,6 +993,8 @@ def test_the_sign_in_page_says_what_belongs_to_the_provider(first_run):
         assert local == {"keycloak", "pocket_id", "other"}
         scope = "https://www.googleapis.com/auth/admin.directory.group.readonly"
         assert {p for p, page in pages.items() if scope in page} == {"google"}
+        # Both start with an unverified address, and the gateway refuses the sign-in.
+        assert {p for p, page in pages.items() if "verified" in page} == {"keycloak", "pocket_id"}
         assert all("keep a secret" in page for page in pages.values())
         assert "platform.claude.com" in c.get("/setup/providers?provider=anthropic").text
 
@@ -1442,9 +1444,9 @@ def test_two_proofs_at_once_finish_it_once(gateway):
 @requires_db
 @pytest.mark.parametrize("status_code", [401, 403])
 @pytest.mark.parametrize("groups, wanted, hint", [
-    (["staff", "<b>x</b>"], "admins", "Neither"),
+    (["staff", "<b>x</b>"], "admins", "never one that everybody has"),
     (["Admins"], "admins", "upper and lower case"),
-    (["00000000-0000-4000-8000-000000000001"], "admins", "object ID"),
+    (["00000000-0000-4000-8000-000000000001"], "admins", "pick one from this list"),
     ([], "admins", "sent no groups"),
     (["admins"], "admins", "The gateway refused"),
 ])
@@ -1462,7 +1464,8 @@ def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, 
             assert html.escape(group) in lists
         assert "<b>x" not in r.text and "<i>no" not in r.text
         assert hint in r.text
-        assert ("change the group on" in r.text) == (groups != [wanted])
+        # Without groups, or in the right one, another name on People corrects nothing.
+        assert ("change the group on" in r.text) == (groups not in ([], [wanted]))
         assert_open(c)
         # The corrected group works after a new publish and a new sign-in.
         gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
@@ -1717,6 +1720,7 @@ def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
         page = c.post("/signin/start").text
         assert "client secret" in page and "Who may use Claude" in page
         assert 'href="/setup/finish"' in page and "10 codes" in page
+        assert "marks your email address as unverified" in page
         monkeypatch.setattr(GatewayClient, "start_device_authorization", busy)
         page = c.post("/signin/start").text
         assert "10 minutes" in page and 'href="/setup/finish"' in page

@@ -88,8 +88,8 @@
     {% elif preset == "okta_org" %}Allow your groups in the app's groups claim filter.
     {% elif preset == "okta_custom" %}Have the server return <span class="mono">email</span> and <span class="mono">groups</span> in the ID token.
     {% elif preset == "google" %}Google doesn't send groups at sign-in, so the gateway looks them up with a service account. It needs domain-wide delegation for this scope: <span class="mono">https://www.googleapis.com/auth/admin.directory.group.readonly</span> <button type="button" class="copy-btn" data-copy="https://www.googleapis.com/auth/admin.directory.group.readonly" title="Copy" aria-label="Copy the scope"></button><br> A group is then its email address.
-    {% elif preset == "keycloak" %}Use roles. Turn on <strong>Add to ID token</strong> in the mapper for realm roles or for client roles. If the client uses lightweight access tokens, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, enter the same groups claim, and tick the box about the userinfo endpoint.
-    {% elif preset == "pocket_id" %}Pocket ID lists the group names by itself. A person can untick <span class="mono">groups</span> during sign-in, and is then no admin.
+    {% elif preset == "keycloak" %}Use roles. Turn on <strong>Add to ID token</strong> in the mapper for realm roles or for client roles. Each person also needs <strong>Email verified</strong>, which is off for a new user. If the client uses lightweight access tokens, choose <a href="/setup/sign_in?preset=other">Another provider</a> here, enter the same groups claim, and tick the box about the userinfo endpoint.
+    {% elif preset == "pocket_id" %}Pocket ID lists the group names by itself. Each person's email address must be marked as verified, which it isn't for a new address by default. A person can untick <span class="mono">groups</span> during sign-in, and is then no admin.
     {% else %}The provider must return <span class="mono">email</span> and the person's groups in the ID token, or from its userinfo endpoint. Dex lists the groups by itself if you ask for the scope <span class="mono">groups</span>.
     {% endif %}</p>
   </div>
