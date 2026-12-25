@@ -235,7 +235,7 @@ def test_a_stored_version_that_sends_an_own_secret_is_refused_with_the_reason(tr
         {"gateway": document}, yaml.safe_dump(document), "sha", "oidc:tester", "old"))["id"]
     with signed_in() as c:
         page = html.unescape(c.post(f"/config/versions/{vid}/{action}").text)
-    assert "upstreams[0].auth.api_key holds a variable of session or store" in page
+    assert "upstreams[0].auth.api_key holds one of the gateway's own secrets" in page
     assert "GATEWAY_JWT_SECRET" not in page
     assert [v["state"] for v in _store_run(lambda s: s.list_versions())] == ["draft"]
 

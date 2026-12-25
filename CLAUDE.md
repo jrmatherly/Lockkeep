@@ -67,5 +67,6 @@ empty database.
 7. Before you add a key to `PERMITTED_POLICY_KEYS` in `fleet.py`, run `scripts/lane-bootgate.sh` to see whether
    the gateway accepts it. A new key also needs a release of the Office service, so say so in the pull request.
 8. Ask before you add a dependency.
+9. A route that changes something is never a GET. The check that refuses the forms of other sites skips GET.
 
 Write the failing test first. Python lines have at most 99 characters.

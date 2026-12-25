@@ -501,7 +501,7 @@ REFUSALS += [(22, change, f"secrets: {path} must not contain ${{file:") for path
 ]]
 
 JWT, DATABASE, TOKEN = "${GATEWAY_JWT_SECRET}", "${GATEWAY_POSTGRES_URL}", "${CONTROL_PLANE_TOKEN}"
-OWN = "holds a variable of session or store"
+OWN = "holds one of the gateway's own secrets"
 SUPERVISOR = "holds ${CONTROL_PLANE_TOKEN}"
 # Where the gateway would send its own secret to another server, or use it for something else.
 OWN_SECRETS = [
@@ -532,6 +532,10 @@ OWN_SECRETS = [
     ("session.jwt_secret", SUPERVISOR, put("session", "jwt_secret", TOKEN)),
     ("session.jwt_secret[1]", SUPERVISOR, put("session", "jwt_secret", [JWT, TOKEN])),
     ("store.postgres_url", SUPERVISOR, put("store", "postgres_url", TOKEN)),
+    # The database server gets the user name and writes it to its log.
+    ("store.username", OWN, put("store", "username", JWT)),
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "password", REF), put("upstreams", 0, "auth", "api_key", REF))),
 ]
 REFUSALS += [(22, change, f"secrets: {path} {words}") for path, words, change in OWN_SECRETS]
 
@@ -567,6 +571,12 @@ def test_a_secret_of_the_gateway_in_text_for_users_gets_one_refusal():
     for ref in (JWT, TOKEN):
         [failure] = v.validate_text(changed(FULL, put("admin", "blocked_message", ref)))
         assert "Users or devices receive this text" in failure
+
+
+def test_a_variable_that_session_or_store_uses_for_no_secret_may_stand_elsewhere():
+    assert v.validate_text(changed(
+        FULL, put("store", "username", REF),
+        put("upstreams", 0, "base_url", f"https://{REF}.example.com"))) == []
 
 
 def test_the_refusal_of_an_own_secret_does_not_name_a_typed_variable():
@@ -652,6 +662,9 @@ HOOK = {"PostToolUse": [{"hooks": [{"type": "command", "command": TYPED}]}]}
 COMMAND = {"type": "command", "command": TYPED}
 
 
+FULL_ENV = yaml.safe_load(FULL)["managed"]["policies"][-1]["cli"]["env"]
+
+
 def inline_plugins(*entries):
     return {TYPED: {"source": {"source": "settings", "name": TYPED, "plugins": list(entries)}}}
 
@@ -678,6 +691,12 @@ def programs(text):
           {TYPED: {"source": {"source": "url", "url": "https://plugins.example.com/m.json",
                               "headersHelper": TYPED}}},
           inline_plugins({"name": "a"}, {"name": "b", "headersHelper": TYPED}))],
+    *[({"env": {**FULL_ENV, name: TYPED}}, f"env.{name}") for name in (
+        "CLAUDE_CODE_PROCESS_WRAPPER", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX",
+        "CLAUDE_CODE_GIT_BASH_PATH")],
+    ({"extraKnownMarketplaces": inline_plugins(
+        {"name": "a", "source": {"source": "command", "command": TYPED}})},
+     "command source in extraKnownMarketplaces"),
     ({"statusLine": COMMAND, "hooks": HOOK, "sandbox": {"socatPath": TYPED}},
      "hooks, statusLine, sandbox.socatPath"),
 ])
@@ -700,6 +719,8 @@ def test_settings_that_run_programs_get_one_warning_that_names_them(block, setti
     # A name that somebody chose, and a key that Claude Code ignores when a server sends it.
     {"extraKnownMarketplaces": {"headersHelper": {"source": {"source": "github", "repo": "a/b"}}}},
     {"sshHostCommands": [{"id": "a", "name": "a", "command": "a"}]},
+    {"extraKnownMarketplaces": inline_plugins(
+        {"name": "a", "source": {"source": "github", "repo": "a/b"}}, {"name": "b", "source": 5})},
 ])
 def test_settings_that_run_no_program_get_no_warning(settings):
     text = changed(FULL, *[put(*CLI, key, value) for key, value in settings.items()])

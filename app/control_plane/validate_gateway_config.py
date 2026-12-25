@@ -53,7 +53,9 @@ FORBIDDEN_KEYS = frozenset({"forceLoginMethod", "forceLoginOrgUUID", "forceLogin
 PROGRAM_SETTINGS = (
     "hooks", "statusLine", "fileSuggestion", "awsAuthRefresh", "awsCredentialExport",
     "gcpAuthRefresh", "customHeadersHelper", "otelHeadersHelper", "proxyAuthHelper",
-    "processWrapper", "sandbox.bwrapPath", "sandbox.socatPath", "sandbox.ripgrep")
+    "processWrapper", "sandbox.bwrapPath", "sandbox.socatPath", "sandbox.ripgrep",
+    "env.CLAUDE_CODE_PROCESS_WRAPPER", "env.CLAUDE_CODE_SHELL", "env.CLAUDE_CODE_SHELL_PREFIX",
+    "env.CLAUDE_CODE_GIT_BASH_PATH")
 MARKETPLACE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")     # two names for one key
 # Prompts, tokens and telemetry go to these, so never in the clear.
 ADDRESSES = ("ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT")
@@ -83,7 +85,7 @@ CERTIFICATES = ("oidc.ca_cert_pem", "oidc.client_assertion.certificate_pem")
 MOUNTED_REF = re.compile(r"\$\{file:/[^}]+\}")
 # The supervisor's own token, which it keeps from the gateway.
 SUPERVISOR_REF = "${CONTROL_PLANE_TOKEN}"
-OWN_SECTIONS = ("session", "store")
+OWN_SECRETS = ("session.jwt_secret", "store.postgres_url", "store.password")
 # The names that the setup writes there. They stay set on the gateway when a document uses others.
 OWN_REFS = frozenset({"${GATEWAY_JWT_SECRET}", "${GATEWAY_POSTGRES_URL}"})
 # Matched as text, not with urllib: it reads `http://example.com\@localhost` as localhost, and the
@@ -329,8 +331,9 @@ def _check(d: dict, text: str, refuse, warn) -> None:
         for path, _ in _refs(node, sent):
             refuse(f"secrets: {path} must not contain ${{...}}. Users or devices receive this "
                    "text, and the gateway would put the value in it")
-    own = OWN_REFS.union(*(ENV_REF.findall(ref) for section in OWN_SECTIONS
-                           for _, ref in _refs(d.get(section), section)))
+    own = OWN_REFS.union(*(ENV_REF.findall(ref) for section in ("session", "store")
+                           for path, ref in _refs(d.get(section), section)
+                           if path.startswith(OWN_SECRETS)))
     for section, node in d.items():
         for path, ref in _refs(node, shown(section)):
             if not path.startswith(SENT_TO_USERS):
@@ -338,10 +341,11 @@ def _check(d: dict, text: str, refuse, warn) -> None:
                     refuse(f"secrets: {path} holds {SUPERVISOR_REF}. That token belongs to the "
                            "supervisor, and the gateway doesn't get it. Give this setting a "
                            "variable of its own")
-                elif section not in OWN_SECTIONS and own.intersection(ENV_REF.findall(ref)):
-                    refuse(f"secrets: {path} holds a variable of session or store. Those are the "
-                           "gateway's own secrets, and it could send them to another server. Give "
-                           "this setting a variable of its own")
+                elif (not path.startswith(OWN_SECRETS)
+                      and own.intersection(ENV_REF.findall(ref))):
+                    refuse(f"secrets: {path} holds one of the gateway's own secrets, from session "
+                           "or store. The gateway could send it to another server. Give this "
+                           "setting a variable of its own")
             if ("${file:" not in ref or path in literals or path.startswith(SENT_TO_USERS)
                     or _reads_key_file(path, ref)
                     or path in CERTIFICATES and MOUNTED_REF.fullmatch(ref)):
@@ -740,13 +744,15 @@ def _program_settings(settings: dict) -> list[str]:
     found = [name for name in PROGRAM_SETTINGS if _is_set(_get(settings, *name.split(".")))]
     for key in MARKETPLACE_KEYS:
         markets = settings.get(key)
+        entries = []
         for market in markets.values() if isinstance(markets, dict) else ():
             source = _get(market, "source")
             plugins = _get(source, "plugins")
-            entries = [source, *(plugins if isinstance(plugins, list) else ())]
-            if any(_is_set(_get(entry, "headersHelper")) for entry in entries):
-                found.append(f"headersHelper in {key}")
-                break
+            entries += [source, *(plugins if isinstance(plugins, list) else ())]
+        if any(_is_set(_get(entry, "headersHelper")) for entry in entries):
+            found.append(f"headersHelper in {key}")
+        if any(_get(entry, "source", "source") == "command" for entry in entries):
+            found.append(f"command source in {key}")
     return found
 
 
