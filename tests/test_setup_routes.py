@@ -997,6 +997,8 @@ def test_the_sign_in_page_says_what_belongs_to_the_provider(first_run):
         assert {p for p, page in pages.items() if "verified" in page} == {"keycloak", "pocket_id"}
         assert all("keep a secret" in page for page in pages.values())
         assert "platform.claude.com" in c.get("/setup/providers?provider=anthropic").text
+        # The setup would end with such a group, so no later page can warn.
+        assert "Never enter one that everybody has" in c.get("/setup/people").text
 
 
 def test_every_choice_has_a_name_on_the_page():
@@ -1441,12 +1443,20 @@ def test_two_proofs_at_once_finish_it_once(gateway):
         assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
 
 
+@pytest.mark.parametrize("group", ["staff", "00000000-0000-4000-8000-000000000001"])
+def test_a_version_without_a_readable_admin_group_asks_for_one(monkeypatch, group):
+    """The only entry can be a ${NAME} reference, which the console leaves out."""
+    monkeypatch.setattr("app.auth._admin_groups", [])
+    said = setup_routes._refusal(auth.SignedInAdmin("sub", None, [group], "token"))
+    assert "names no admin group" in said["hint"] and "on People" in said["hint"]
+
+
 @requires_db
 @pytest.mark.parametrize("status_code", [401, 403])
 @pytest.mark.parametrize("groups, wanted, hint", [
     (["staff", "<b>x</b>"], "admins", "never one that everybody has"),
     (["Admins"], "admins", "upper and lower case"),
-    (["00000000-0000-4000-8000-000000000001"], "admins", "pick one from this list"),
+    (["00000000-0000-4000-8000-000000000001"], "admins", "guess from this list"),
     ([], "admins", "sent no groups"),
     (["admins"], "admins", "The gateway refused"),
 ])

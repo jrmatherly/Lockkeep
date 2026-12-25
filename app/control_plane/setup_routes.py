@@ -703,22 +703,23 @@ def _refusal(admin: SignedInAdmin) -> dict:
     wanted = admin_groups()
     if not groups:
         hint = ("Your sign-in provider sent no groups. Check the provider's own settings for "
-                "groups, and the choice on Sign-in.")
+                "groups, whether you are in one, and the choice on Sign-in.")
     elif admin.is_admin:
         hint = ("You are in the right group, so the gateway may still be starting. Try again in a "
                 "few seconds. If that doesn't help, sign in again.")
+    elif not wanted:
+        hint = ("The active version names no admin group that the console can read. Enter your "
+                "admin group on People, never one that everybody has.")
     elif {g.casefold() for g in groups} & {g.casefold() for g in wanted}:
         hint = ("They differ only in upper and lower case, and that counts. Enter the group "
                 "exactly as your sign-in has it.")
     elif any(map(_is_object_id, groups)) and not any(map(_is_object_id, wanted)):
         hint = ("Your provider sends the ID of a group, not its name. Copy the object ID of your "
-                "admin group at the provider. Don't pick one from this list unless you know which "
-                "group it is. If you use App Roles of Entra ID, enter roles as the groups claim "
-                "on Sign-in.")
+                "admin group at the provider. Don't guess from this list.")
     else:
-        hint = ("Neither list has a group of the other. Ask for one of the admin groups at your "
-                "provider. If its name is wrong here, correct it on People. Enter only a group of "
-                "admins, never one that everybody has.")
+        hint = ("Neither list has a group of the other. Join an admin group at your provider and "
+                "sign in again, or correct the entry on People. Enter only a group of admins "
+                "there, never one that everybody has.")
     return {"groups": groups, "wanted": wanted, "hint": hint, "fits": admin.is_admin}
 
 

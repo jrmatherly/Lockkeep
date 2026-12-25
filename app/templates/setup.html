@@ -152,14 +152,14 @@
 <div class="alert alert--info">
   {% if preset == "entra" %}<strong>Enter the object ID of a group,</strong> not its name. It looks like <span class="mono">00000000-0000-4000-8000-000000000001</span>.
   {% elif preset == "google" %}<strong>Enter the email address of a group,</strong> such as <span class="mono">claude-admins@example.com</span>.
-  {% elif preset == "keycloak" %}<strong>Enter the name of a role,</strong> exactly as in Keycloak. Upper and lower case count.
+  {% elif preset == "keycloak" %}<strong>Enter the name of a role that you created,</strong> exactly as in Keycloak. Upper and lower case count.
   {% else %}<strong>Enter each group exactly as the provider sends it.</strong> That is its name for most providers. Upper and lower case count.
   {% endif %}
   Many providers leave out nested groups, so people must be in the group directly.
 </div>
 <div class="container"><div class="container__body">
   <form method="post" action="/setup/people">
-    {% call list_field("admin_groups", values.admin_groups) %}The admin groups, one per line. They can use this console. <strong>You must be in one of them,</strong> or you can't finish the setup.{% endcall %}
+    {% call list_field("admin_groups", values.admin_groups) %}The admin groups, one per line. They can use this console. <strong>You must be in one of them,</strong> or you can't finish the setup. Never enter one that everybody has, because each member can change every setting.{% endcall %}
     {% call list_field("allowed_groups", values.allowed_groups, required=false) %}One group per line. If you leave this blank, everybody who can sign in at your provider can use Claude through the gateway. If you fill it in, the admin groups are added automatically.{% endcall %}
     <button type="submit" class="btn btn--primary">Save and continue</button>
   </form>
