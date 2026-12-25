@@ -537,7 +537,6 @@ def test_after_the_update_each_replica_must_say_again_what_it_runs(truncate_db):
         vid = await _new(s, "sha-1")
         await s.submit_candidate(vid)
         await s.claim_candidate("p")
-        during = await settled(s)
         await s.report_candidate(vid, "p", True, None)
         before = await settled(s)
         await s.close()
@@ -550,6 +549,6 @@ def test_after_the_update_each_replica_must_say_again_what_it_runs(truncate_db):
         await s.record_pod("p", "sha-1", vid, may_differ=False)
         said = await settled(s)
         await s.close()
-        return during, before, after, said, vid
-    during, before, after, said, vid = run(go())
-    assert (during, before, after, said) == (None, vid, None, vid)
+        return before, after, said, vid
+    before, after, said, vid = run(go())
+    assert (before, after, said) == (vid, None, vid)

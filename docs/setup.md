@@ -299,7 +299,7 @@ then open the setup again and repair it. You need nothing but access to the comp
    [go back to an earlier version](#go-back-to-an-earlier-version) instead.
 4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
    accepts you as an admin, the pages close again, and the console opens **Effective spend**. With several gateway
-   replicas, the button appears when each of them runs the version. A replica that is gone still counts for 10 minutes.
+   replicas, the button appears when the console knows that each of them runs the version. A replica that is gone still counts for 10 minutes.
 
 **A change on Sign-in or People leaves everything else as it is:** your model providers, keys, policies, spend limits
 and old versions. People who are signed in keep working, except that the gateway restarts once. Going back to an

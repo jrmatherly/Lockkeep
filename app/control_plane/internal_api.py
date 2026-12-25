@@ -9,9 +9,9 @@ its only writes are the canary claim (GET /config/candidate stamps
 canary_pod/state_at, reclaiming stale claims; a FRESH claim or steal also writes a
 supervisor:<pod> canary_claim audit row), the canary report, and the
 `pod_status` upsert (telemetry keyed by pod, not audited): the active poll
-stores what the pod says it runs and whether it gets another version, the claim
-stores the candidate that it gets, and a good report that it runs it; none touch
-config content. The routes share the
+stores what the pod says it runs and whether the answer holds another config, the
+claim stores the candidate that it gets, and a good report that it runs it; none
+touch config content. The routes share the
 console's port, so whoever reaches the console reaches them -- the
 token is the boundary. With no token configured every call is 401
 (the bearer check runs before the store lookup); the 404 below is defence in

@@ -44,8 +44,8 @@ STALE_CLAIM = "5 minutes"
 # POLL_SECONDS + apply + POLL_SECONDS (+ a dead-child ready wait at the next tick): the
 # apply worst case is a candidate that hangs AND whose restore hangs, 2 x READY_TIMEOUT
 # + 31 s -- ~4.5 min at the supervisor's 30/60 defaults,
-# ~8 min at its 130 ceiling (gateway/supervisor.py main), PER candidate: back-to-back
-# publishes can extend it, and a canarying pod may briefly read `stale`. Past STALE_POD
+# ~8 min at its 130 ceiling (gateway/supervisor.py main). A claim and a good report refresh
+# seen_at too, so back-to-back publishes don't add up. Past STALE_POD
 # a row is no longer evidence of what the fleet serves; /config says `stale` and stops
 # judging its sha. Pruning is a SEPARATE, longer window: a replica that serves but
 # cannot reach the console (401 after a token change, a network policy edit) stays Ready, and its
@@ -253,7 +253,7 @@ class Store:
         self, pod: str, current_sha: str | None, current_id: int | None, may_differ: bool = False
     ) -> None:
         """What the replica runs. `may_differ` when it gets another config with the answer: it may
-        run that one from then on, and only its next poll says so."""
+        run that one until its next active poll or a good report says what it runs."""
         async with self._pool.connection() as conn:
             await self._record_pod(conn, pod, current_sha, current_id, may_differ)
 
@@ -285,15 +285,18 @@ class Store:
             return await cur.fetchall()
 
     async def settled_version(self) -> dict | None:
-        """The active version, when every replica that isn't stale runs it and none can run another
-        config. See `may_differ` in `record_pod` and `claim_candidate`."""
+        """The active version, when at least one replica isn't stale, and each of those runs it and
+        can't run another config. See `may_differ` in `record_pod` and `claim_candidate`. A replica
+        that tries a candidate counts even when it is stale: it may still run the candidate."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "WITH live AS (SELECT current_sha, may_differ FROM control_plane.pod_status "
                 f"WHERE seen_at >= now() - interval '{STALE_POD}') "
                 "SELECT * FROM control_plane.config_versions active WHERE state = 'active' "
                 "AND EXISTS (SELECT 1 FROM live) AND NOT EXISTS (SELECT 1 FROM live "
-                "WHERE may_differ OR current_sha IS DISTINCT FROM active.rendered_sha)"
+                "WHERE may_differ OR current_sha IS DISTINCT FROM active.rendered_sha) "
+                "AND NOT EXISTS (SELECT 1 FROM control_plane.config_versions "
+                "WHERE state = 'candidate' AND canary_pod IS NOT NULL)"
             )
             return await cur.fetchone()
 

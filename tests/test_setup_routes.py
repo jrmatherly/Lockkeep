@@ -1964,7 +1964,7 @@ def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
         publish(c)
         assert canary(c) == 2
         page = c.get("/setup/finish").text
-        assert "Not every replica runs this version yet" in page
+        assert "confirm yet that every replica runs this version" in page
         assert 'action="/signin/start"' not in page and 'href="/setup/finish">Check' in page
         if behind in ("at the end", "at the proof"):
             replica_q(c, 2)
@@ -1974,7 +1974,7 @@ def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
         if behind != "all along":
             replica_q(c, 1 if behind == "at the proof" else 2)
         said = refused(c.get("/setup/proof"))
-        assert ("Not every replica runs this version yet" in said) == (
+        assert ("confirm yet that every replica runs this version" in said) == (
             behind in ("all along", "at the proof"))
         assert ("You signed in before" in said) == (behind in ("at the start", "at the end"))
         assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
@@ -2436,7 +2436,7 @@ def test_after_a_failed_way_back_the_active_version_can_still_end_the_repair(
         assert 'action="/setup/publish"' not in page          # it would start version 2 again
         assert 'action="/signin/start"' not in page            # the replica may still try the copy
         sign_in(c, "admins")
-        assert "Not every replica" in refused(c.get("/setup/proof"))
+        assert "confirm yet that every replica" in refused(c.get("/setup/proof"))
         sha = rows("rendered_sha", "config_versions")[1][0]
         c.get("/internal/config/active", headers=SUPERVISOR,
               params={"pod": "p", "current_sha": sha, "current_id": 2})

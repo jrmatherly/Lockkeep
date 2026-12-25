@@ -50,7 +50,7 @@
       {% if untested %}
       <div class="alert alert--warning" role="status">
         <strong>Nobody has signed in with the settings of version {{ untested.version }} yet.</strong>
-        Your session still works, but the next sign-in may fail. {% if untested.is_settled %}Test it before you sign out. You stay signed in if the test fails.{% else %}The console can't confirm yet that every replica runs version {{ untested.version }}, so a test proves nothing now. Wait until <a href="/config">Gateway pods</a> shows every replica as active. One that is stale doesn't count.{% endif %}
+        Your session still works, but the next sign-in may fail. {% if untested.is_settled %}Test it before you sign out. You stay signed in if the test fails.{% else %}The console can't confirm yet that every replica runs version {{ untested.version }}, so a test proves nothing now. Wait until <a href="/config">Gateway pods</a> shows at least one replica as active, and every other one as active or stale.{% endif %}
         <div class="setup-actions">
           <form method="post" action="/signin/start"><button type="submit" class="btn btn--normal btn--small">Test sign-in</button></form>
           {% if untested.back_to %}

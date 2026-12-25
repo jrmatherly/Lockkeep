@@ -746,9 +746,9 @@ async def proof(request: Request):
             return await _finish_page(request, "The gateway doesn't have your last change yet. "
                                                "Start the gateway again first, then sign in.")
         if not await _is_settled(request):
-            return await _finish_page(request, "Not every replica runs this version yet, so a "
-                                               "sign-in proves nothing now. Wait until each one "
-                                               "does, then sign in again.")
+            return await _finish_page(request, "The console can't confirm yet that every replica "
+                                               "runs this version, so a sign-in proves nothing "
+                                               "now. Wait a minute, then sign in again.")
         if not (admin := get_signed_in_admin(request)):
             return await _finish_page(request, "You aren't signed in, or your sign-in has ended. "
                                                "Sign in at the end of this page.")
