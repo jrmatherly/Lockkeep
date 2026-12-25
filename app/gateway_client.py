@@ -2,6 +2,7 @@
 Thin async client for the Claude apps gateway's own HTTP surface:
   - the device-authorization flow (used for admin sign-in)
   - the /v1/organizations/spend_limits admin API
+  - /v1/models, and one short /v1/messages request that tests a model
 
 This client holds no long-lived credentials of its own. Every call after
 sign-in is made with the caller-supplied bearer token, which is the
@@ -42,6 +43,7 @@ class GatewayUnreachable(GatewayError):
     or an answer that a gateway doesn't give."""
 
     def __init__(self, why: str, write: bool):
+        self.why = why
         message = (f"The console couldn't reach the gateway ({why}). Check the console's "
                    "GATEWAY_BASE_URL setting and the network between them.")
         if write:
@@ -92,6 +94,7 @@ EFFECTIVE = {"data": [{"scope": SCOPE, "amount": AMOUNT, "period_to_date_spend":
                        "actor?": (type(None), {}), "groups?": (type(None), [str])}]}
 AUDIT = {"data": [{"before?": CHANGE, "after?": CHANGE}]}
 MODELS = {"data": [{}]}
+MESSAGE = {"content": [{"type": str, "text?": str}]}
 DEVICE = {"device_code": str, "user_code": str, "verification_uri": str,
           "verification_uri_complete": str, "expires_in": (int, float), "interval?": (int, float)}
 
@@ -143,8 +146,10 @@ class GatewayClient:
             raise GatewayUnreachable("the answer isn't what a gateway sends", write)
         return body
 
-    async def _call(self, method: str, path: str, shape, write: bool = False, **kw) -> Any:
-        resp = await self._send(method, path, write, headers=self._headers(), **kw)
+    async def _call(self, method: str, path: str, shape, write: bool = False,
+                    headers: dict[str, str] | None = None, **kw) -> Any:
+        resp = await self._send(method, path, write,
+                                headers={**self._headers(), **(headers or {})}, **kw)
         return self._body(resp, shape, write)
 
     def _headers(self) -> dict[str, str]:
@@ -256,6 +261,23 @@ class GatewayClient:
                 }
             )
         return models
+
+    async def send_test_message(self, model: str) -> str:
+        """The text of the model's answer to one short message, on this person's own spend. It is
+        empty when the model gave no text, for example because it only thought."""
+        try:
+            answer = await self._call(
+                "POST", "/v1/messages", MESSAGE, timeout=60.0,       # a model can be slow
+                headers={"anthropic-version": "2023-06-01"},
+                json={"model": model, "max_tokens": 16,
+                      "messages": [{"role": "user", "content": "Say hello."}]})
+        except GatewayUnreachable as e:
+            if e.why != "ReadTimeout":
+                raise
+            raise GatewayError(504, "timeout", "There was no answer within 60 seconds. The model "
+                               "may be slow, or the gateway may not reach the model provider. The "
+                               "gateway's log says more.", None) from None
+        return "".join(b.get("text", "") for b in answer["content"] if b["type"] == "text")
 
     async def get_managed_settings(self) -> dict[str, Any]:
         """The served managed-settings block, as the CLI receives it. Read-only, so

@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -570,16 +571,37 @@ async def spend_limits_delete(request: Request, spend_limit_id: str):
     return RedirectResponse("/spend/limits?success=Cap deleted", status_code=303)
 
 
-# ---- Model catalog (this page is the READ-ONLY served view) ----
+# ---- Served models (this page changes nothing) ----
 # The upstream sample's model page performed an AWS-side
 # write (ECS env update + redeploy). Here the catalog is a section of the
 # console's own versioned document and is EDITED at /config/models; this
-# page stays read-only because it shows what the gateway is actually serving,
-# from its own /v1/models.
+# page shows what the gateway is actually serving, from its own /v1/models, and
+# can send one short message to such a model.
+
+
+# An error of Anthropic's API, or of a proxy in its place, reaches the console unchanged and can
+# repeat a key. A link stays, because `admin.blocked_message` often has one.
+# shortcut: a key that is short or made of plain words gets through. Compare with the saved key
+# files when a provider turns out to repeat such a key.
+MAYBE_KEY = re.compile(r"https?://[^\s?#]+|\bsk-[\w-]+|[A-Za-z0-9_+/=.-]{20,}")
+WORD_OR_NUMBER = re.compile(r"[A-Z]?[a-z]{0,30}|[A-Z]{0,20}|v?\d{1,8}")
+
+
+def _without_keys(message: str) -> str:
+    def hide(found: re.Match) -> str:
+        text = found[0]
+        is_plain = text.startswith("http") or not text.startswith("sk-") and all(
+            WORD_OR_NUMBER.fullmatch(part) for part in re.split(r"[_+/=.-]", text))
+        return text if is_plain else "[hidden]"
+    return MAYBE_KEY.sub(hide, message)
+
+
+def _start_of(text: str, length: int) -> str:
+    return " ".join(text.split())[:length]
 
 
 @app.get("/models", response_class=HTMLResponse)
-async def models_page(request: Request, error: str = ""):
+async def models_page(request: Request, error: str = "", success: str = ""):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -590,7 +612,8 @@ async def models_page(request: Request, error: str = ""):
         client = GatewayClient(bearer_token=admin.token)
         catalog = await client.list_models()
     except GatewayError as e:
-        load_error = f"Could not load the model catalog: {e.message}"
+        load_error = " ".join(filter(None, [
+            error, f"Could not load the model catalog: {e.message}"]))
 
     return render(
         request,
@@ -598,7 +621,34 @@ async def models_page(request: Request, error: str = ""):
         active_nav="models",
         catalog=catalog,
         error=load_error,
+        success=success or None,
     )
+
+
+@app.post("/models/test")
+async def models_test(request: Request, model: str = Form("")):
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+
+    client = GatewayClient(bearer_token=admin.token)
+    served = []
+    try:
+        served = [m["id"] for m in await client.list_models()]
+        if model not in served:
+            result = "error", "The gateway's list doesn't have this model. Choose another one."
+        elif text := _start_of(await client.send_test_message(model), 80):
+            result = "success", f"{model} answered: {text}"
+        else:
+            result = "success", (f"{model} answered, but without text. The test allows only a few "
+                                 "tokens, and a model can use them all to think.")
+    except GatewayError as e:
+        message = _start_of(_without_keys(e.message), 300)
+        what = f"The test of {model}" if served else "The test"     # else `model` is typed text
+        result = "error", f"{what} failed: {message}"
+    # An answer can hold half of a character, which an address can't.
+    return RedirectResponse(f"/models?{result[0]}={quote(result[1], errors='replace')}",
+                            status_code=303)
 
 
 # ---- Groups (READ-ONLY rollup) ----

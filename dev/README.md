@@ -48,7 +48,8 @@ A pasted key goes to the volume `secrets`, which the gateway reads at `/secrets`
 On **Finish**, select **Start the gateway with these answers**. Within 20 seconds, the gateway runs with them.
 This is version 1. Then select **Sign in to finish** and **Open verification page**, compare the code, and
 select **This matches my device — continue**. Dex doesn't ask for a password: it signs everybody in as the same
-test person, in the group `authors`. The console opens **Effective spend**, and the setup pages are gone.
+test person, in the group `authors`. The console opens **Served models**, and the setup pages are gone. A test message
+fails here with the gateway's `all upstreams failed`, because nothing answers at `https://models.example.com`.
 
 A script gives the same answers on a new database, with two mistakes on the way. It then looks for the pasted keys
 in the database and in the logs:

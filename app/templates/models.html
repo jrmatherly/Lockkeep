@@ -9,12 +9,35 @@
 {% if error %}
 <div class="alert alert--error">{{ error }}</div>
 {% endif %}
+{% if success %}
+<div class="alert alert--success">{{ success }}</div>
+{% endif %}
+
+{% if catalog %}
+<div class="container">
+  <div class="container__header"><h2>Test a model</h2></div>
+  <div class="container__body">
+    <p>This sends one short message through the gateway to the model, and shows the start of the answer. It can take up to a minute.</p>
+    <form method="post" action="/models/test">
+      <div class="form-field">
+        <label for="model">Model</label>
+        <select id="model" name="model">
+          {% for model in catalog %}
+          <option value="{{ model.id }}">{{ model.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn--primary">Send a test message (costs a few tokens, on your own spend)</button>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 <div class="alert alert--info">
-  This page is read-only &mdash; it shows the catalog the gateway is serving right now, from its
-  own <span class="mono">/v1/models</span>. To add, relabel or remove a model, use
+  This page changes nothing in the gateway's config. To add, relabel or remove a model, use
   <a href="/config/models">Model catalog</a>: the edit becomes a config version and is served once
-  a gateway pod canaries it.
+  a gateway pod canaries it. To limit what people can spend, use
+  <a href="/spend/limits">Spend limits</a>.
 </div>
 
 <div class="container">
@@ -44,7 +67,7 @@
       </tbody>
     </table>
     {% else %}
-    <div class="empty-state">Could not load the model catalog from the gateway.</div>
+    <div class="empty-state">The gateway gave no list of models, or an empty one.</div>
     {% endif %}
   </div>
 </div>

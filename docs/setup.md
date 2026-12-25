@@ -144,7 +144,7 @@ You can add more than one provider. The gateway uses the first one, and goes to 
 
 **What was tried.** Real answers from a model came back through a proxy that works like Anthropic's API. The other
 rows follow [Anthropic's reference](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams), and
-are untested here.
+are untested here. After the setup, you can send a test message to see whether yours answers.
 
 ## 7. Extras and keys
 
@@ -165,8 +165,8 @@ page shows it again.
 4. Check that both pages show the same code, and select **This matches my device — continue**.
 5. Sign in with your own account.
 
-The first tab continues by itself and opens **Effective spend**. You are signed in as an admin, and the setup
-pages are gone.
+The first tab continues by itself and opens **Served models**. You are signed in as an admin, and the setup pages
+are gone.
 
 If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered.
 Correct the group on **People**, start the gateway again, and sign in again.
@@ -183,8 +183,12 @@ docker compose logs gateway | grep "token exchange failed"
 
 ## What to do next
 
-**Send a first message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
-now. On your own computer, add these two settings to `~/.claude/settings.json`:
+**Send a test message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
+now. On **Served models**, choose a model and select **Send a test message**. It costs a few tokens. The page shows
+the start of the answer, or the gateway's own error. If a key is wrong, replace it on
+[Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more.
+
+**Use Claude Code with it.** On your own computer, add these two settings to `~/.claude/settings.json`:
 
 ```json
 {
@@ -200,7 +204,7 @@ set them.
 Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
 
-**Set a spend limit.** [Sign in and manage spend](console.md) describes the pages.
+**Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 
 **Change a setting later.** [Which configuration page to use](configuration-pages.md) helps you choose the page,
 and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway. If a change ever locks
@@ -289,8 +293,8 @@ repair it. You need nothing but access to the computer that runs Lockkeep.
    wrong, correct it, and select **Start the gateway with these answers**. If the mistake was at your provider and
    you corrected it there, leave this step out.
 4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
-   accepts you as an admin, the pages close again. With several gateway replicas, the button appears when each of them
-   runs the version. A replica that is gone still counts for 10 minutes.
+   accepts you as an admin, the pages close again, and the console opens **Effective spend**. With several gateway
+   replicas, the button appears when each of them runs the version. A replica that is gone still counts for 10 minutes.
 
 **Everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
 are signed in keep working, except that the gateway restarts once when you change something.

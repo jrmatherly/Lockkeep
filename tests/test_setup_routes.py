@@ -9,7 +9,7 @@ import stat
 import time
 import types
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import psycopg
@@ -88,6 +88,11 @@ def refused(r) -> str:
 def location(r) -> str:
     assert r.status_code == 303, (r.status_code, r.text)
     return r.headers["location"]
+
+
+def assert_finished(r) -> None:
+    """The first setup has ended, and the test of a model is next. A repair ends elsewhere."""
+    assert unquote(location(r)).startswith("/models?success=The setup is finished")
 
 
 def request(origin: str | None, host: str = "localhost:8080") -> Request:
@@ -1370,8 +1375,9 @@ def test_the_proof_finishes_the_setup_for_good(gateway):
         answer_all(c)
         publish(c)
         canary(c)
+        assert "test message to a model" in c.get("/setup/finish").text
         assert sign_in(c, "admins", "other") == "/setup/proof"
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
         assert gateway.bearers == [f"Bearer {gateway_token_of(c)}"]
         assert auth.SESSION_KEY_UNLOCK not in session_of(c)
         with psycopg.connect(TEST_DB) as conn:
@@ -1454,7 +1460,7 @@ def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, 
         publish(c)
         canary(c)
         sign_in(c, "right", issued=120)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1504,7 +1510,7 @@ def test_the_proof_uses_the_groups_of_the_active_version(gateway):
         canary(c)
         sign_in(c, "admins")
         auth.set_admin_groups(["older"])
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1514,7 +1520,7 @@ def test_a_token_without_its_time_is_left_to_the_gateway(gateway):
         publish(c)
         canary(c)
         sign_in(c, "admins", iat=None)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
         assert len(gateway.bearers) == 1
 
 
@@ -1545,7 +1551,7 @@ def test_nobody_finishes_with_a_change_that_the_gateway_does_not_have(gateway, c
         publish(c)
         canary(c)
         sign_in(c, "admins", "new", issued=120)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1561,7 +1567,7 @@ def test_the_proof_names_a_folder_for_keys_that_can_not_be_read(first_run, gatew
         assert "runs with your answers" not in r.text          # nobody can tell
         assert_open(c)
         monkeypatch.setattr(main.settings, "secrets_dir", str(first_run))
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1587,7 +1593,7 @@ def test_the_setup_ends_when_the_database_stored_its_end_and_lost_the_answer(
         r = c.get("/setup/proof")
         assert r.status_code == 503 and 'href="/setup/proof">Try again' in r.text
         monkeypatch.setattr(store, "complete_setup", complete)
-        assert location(c.request(method, path, data=data)) == "/spend/dashboard"
+        assert_finished(c.request(method, path, data=data))
         assert auth.SESSION_KEY_UNLOCK not in session_of(c)
         assert c.get("/setup").status_code == 404
         assert c.get("/config").status_code == 200         # the person who has proven it is in
@@ -1613,7 +1619,7 @@ def test_a_gateway_that_does_not_answer_refuses_nobody(gateway, answer):
         assert 'href="/setup/proof"' in r.text and "<gateway>" not in r.text
         assert_open(c)
         gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1707,7 +1713,7 @@ def finished(first_run, gateway):
         publish(c)
         canary(c)
         sign_in(c, "admins")
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
     gateway.bearers.clear()
     return first_run
 
@@ -1839,7 +1845,7 @@ def test_the_first_run_uses_the_value_up(first_run, gateway, monkeypatch):
         publish(c)
         canary(c)
         sign_in(c, "admins")
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
     with client() as c:
         assert c.get("/setup").status_code == 404
     assert setup_row("reopened_with") == (DAY,)
@@ -1929,7 +1935,7 @@ def test_the_first_setup_does_not_wait_for_every_replica(gateway):
         c.get("/internal/config/active", params={"pod": "q"}, headers=SUPERVISOR)
         assert 'action="/signin/start"' in c.get("/setup/finish").text
         sign_in(c, "admins")
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db

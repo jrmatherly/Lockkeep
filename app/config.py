@@ -5,7 +5,7 @@ Adapted from aws-samples/sample-claude-apps-gateway-on-aws
 (admin-console/app/config.py, MIT-0; see NOTICE). Differences: the AWS-side
 model-catalog write path (ECS service update via boto3) is removed -- the
 catalog is a section of the console's own versioned document, edited at
-/config/models, so the /models page stays a READ-ONLY view of what the gateway
+/config/models, so the /models page changes nothing and shows what the gateway
 serves; and the admin groups come from that document too (app/auth.py).
 
 All values are read from environment variables so the same container image

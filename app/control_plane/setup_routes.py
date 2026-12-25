@@ -189,9 +189,11 @@ def require_setup(request: Request) -> None:
 
 def _end(request: Request) -> str:
     """Close the setup. Gives the page that follows."""
+    was_repair = _is_repair(request)
     request.app.state.setup_state = "closed"
     request.session.pop(SESSION_KEY_UNLOCK, None)
-    return "/spend/dashboard"
+    return "/spend/dashboard" if was_repair else (
+        "/models?success=The setup is finished. Now test whether a model answers.")
 
 
 async def _end_if_finished(request: Request) -> None:

@@ -1,4 +1,5 @@
 import html
+import json
 import re
 import time
 import types
@@ -1395,6 +1396,178 @@ def test_an_error_without_text_shows_only_its_name(monkeypatch):
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
     with signed_in() as c:
         assert "reach the gateway (ConnectError). Check" in html.unescape(c.get("/models").text)
+
+
+# ---- a test message to a model ----
+
+SERVED = "claude-sonnet-5"
+HELLO = {"model": SERVED, "stop_reason": "end_turn",
+         "content": [{"type": "text", "text": "Hello!"}]}
+
+
+@pytest.fixture
+def model_gateway(monkeypatch):
+    """A gateway that serves one model. `answer` is what the model gives, and `sent` has what the
+    console sent to it."""
+    gateway = types.SimpleNamespace(answer=httpx.Response(200, json=HELLO), sent=[],
+                                    models=httpx.Response(200, json={"data": [{"id": SERVED}]}))
+
+    async def handle(self, request):
+        if request.url.path == "/v1/models":
+            answer = gateway.models
+        else:
+            gateway.sent.append(request)
+            answer = gateway.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer.status_code, content=answer.content)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    return gateway
+
+
+def _test_model(c: TestClient, model: str = SERVED) -> str:
+    """Where the test of a model leads."""
+    r = c.post("/models/test", data={"model": model}, follow_redirects=False)
+    assert r.status_code == 303
+    return r.headers["location"]
+
+
+def _json(status: int, body: dict) -> httpx.Response:
+    """Like `json=`, and it also takes half of a character, which JSON can hold."""
+    return httpx.Response(status, text=json.dumps(body))
+
+
+def _refused(message: str) -> httpx.Response:
+    return _json(400, {"error": {"type": "invalid_request_error", "message": message}})
+
+
+def test_a_click_sends_one_short_message_with_the_persons_own_token(model_gateway):
+    with signed_in() as c:
+        page = c.get("/models").text
+        assert c.get("/models/test", follow_redirects=False).status_code == 405
+        assert model_gateway.sent == []                    # nothing without a click
+        button = re.search(r'action="/models/test".*?<button[^>]*>(.*?)</button>', page, re.S)[1]
+        assert "a few tokens" in button and "your own spend" in button
+        assert f'<option value="{SERVED}">' in page
+        location = _test_model(c)
+        assert location.startswith("/models?success=")
+        assert f"{SERVED} answered: Hello!" in html.unescape(c.get(location).text)
+    [request] = model_gateway.sent
+    assert (request.method, request.url.path) == ("POST", "/v1/messages")
+    assert request.headers["authorization"] == f"Bearer {gateway_token(admin_claims())}"
+    assert request.headers["anthropic-version"] == "2023-06-01"
+    body = json.loads(request.content)
+    assert [m["role"] for m in body.pop("messages")] == ["user"]
+    assert body == {"model": SERVED, "max_tokens": 16}
+    assert request.extensions["timeout"]["read"] == 60
+
+
+@pytest.mark.parametrize("claims", [None, {"sub": "u", "groups": ["other"]}])
+def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
+    with client() as c:
+        if claims:
+            c.cookies.set("session", session_cookie(claims), domain="testserver.local")
+        assert _test_model(c) == "/signin"
+    assert model_gateway.sent == []
+
+
+def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):
+    with signed_in() as c:
+        for model in ("typed-by-hand", "", SERVED.upper()):
+            location = unquote(_test_model(c, model))
+            assert location.startswith("/models?error=") and "list" in location
+            assert not model or model not in location
+        model_gateway.models = httpx.Response(403, json={"error": {"message": "not an admin"}})
+        location = unquote(_test_model(c, "typed-by-hand"))
+        assert "not an admin" in location and "typed-by-hand" not in location
+    assert model_gateway.sent == []
+
+
+@pytest.mark.parametrize("content, shown", [
+    ([{"type": "thinking", "thinking": "", "signature": "x"},
+      {"type": "text", "text": " Hel"}, {"type": "text", "text": "lo\n\n you "}], "Hello you"),
+    ([{"type": "text", "text": "x" * 81}], "x" * 80),
+    ([{"type": "text", "text": "<script>alert(1)</script>"}], "<script>alert(1)</script>"),
+    ([{"type": "text", "text": "a \ud800 b & c=d"}], "a ? b & c=d"),
+])
+def test_the_page_shows_the_start_of_the_answer_as_text(model_gateway, content, shown):
+    model_gateway.answer = _json(200, {**HELLO, "content": content})
+    with signed_in() as c:
+        page = c.get(_test_model(c)).text
+    alert = re.search(r'<div class="alert alert--success">(.*?)</div>', page, re.S)[1]
+    assert html.unescape(alert) == f"{SERVED} answered: {shown}"
+    assert "<script>alert" not in page
+
+
+@pytest.mark.parametrize("content", [
+    [], [{"type": "thinking", "thinking": "SECRET", "signature": "x"}],
+    [{"type": "text", "text": " \n"}]])
+def test_an_answer_without_text_is_an_answer(model_gateway, content):
+    model_gateway.answer = httpx.Response(200, json={**HELLO, "content": content,
+                                                     "stop_reason": "max_tokens"})
+    with signed_in() as c:
+        location = unquote(_test_model(c))
+    assert location.startswith(f"/models?success={SERVED} answered, but without text")
+    assert "SECRET" not in location
+
+
+@pytest.mark.parametrize("answer, shown", [
+    (httpx.Response(429, json={"error": {"type": "billing_error", "message": (
+        "spend limit reached · resets Dec 1 · ask at https://forms.example.com/d/1FAIpQLSd0123"
+        "456789abcdef/viewform")}}),
+     "ask at https://forms.example.com/d/1FAIpQLSd0123456789abcdef/viewform"),
+    (httpx.Response(502, json={"error": {"message": "all upstreams failed (1 attempted)"}}),
+     "all upstreams failed (1 attempted)"),
+    (_refused("claude-sonnet-4-5-20250929 is\nan invalid_request_error_type"),
+     "claude-sonnet-4-5-20250929 is an invalid_request_error_type"),
+    (_refused("a \ud800 b"), "a ? b"),
+    (_refused("x " * 9999), "x x x"),
+    (httpx.Response(502, text="<html>SECRET-PAGE</html>"), "HTTP 502 without a message"),
+    (httpx.Response(200, json={"content": "SECRET-PAGE"}), "isn't what a gateway sends"),
+    (httpx.Response(200, json={"content": [{"type": "text", "text": 5}]}),
+     "isn't what a gateway sends"),
+    (httpx.ConnectError("refused"), "couldn't reach the gateway"),
+    (httpx.ReadTimeout(""), "no answer within 60 seconds"),
+])
+def test_a_failed_test_shows_the_gateways_own_message(model_gateway, answer, shown):
+    model_gateway.answer = answer
+    with signed_in() as c:
+        location = _test_model(c)
+        page = html.unescape(c.get(location).text)
+    assert location.startswith("/models?error=") and len(location) < 2000
+    assert f"The test of {SERVED} failed: " in page and shown in page
+    assert "SECRET-PAGE" not in page and "received the change" not in page
+
+
+@pytest.mark.parametrize("key", [
+    "sk-ant-api03-short", "example-key-0123456789abcdef0123456789abcdef",
+    "AbCdEfGhIjKlMnOpQrStUvWx",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", gateway_token(admin_claims())])
+def test_a_key_that_a_provider_repeats_stays_out_of_the_address(model_gateway, key):
+    """An error of Anthropic's API, or of a proxy in its place, reaches the console unchanged."""
+    model_gateway.answer = httpx.Response(401, json={"error": {"message": (
+        f"Invalid key: {key}, see https://help.example.com/keys?key={key}")}})
+    with signed_in() as c:
+        location = unquote(_test_model(c))
+    assert "Invalid key: [hidden]" in location and "https://help.example.com/keys" in location
+    for part in re.split("[./]", key):
+        assert part not in location
+
+
+def test_the_page_keeps_the_result_of_a_test_beside_its_own_error(model_gateway):
+    model_gateway.models = httpx.ConnectError("refused")
+    with signed_in() as c:
+        page = html.unescape(c.get("/models?error=The test failed").text)
+    assert "The test failed Could not load the model catalog" in page
+    assert page.count('class="alert alert--error"') == 1
+    assert 'action="/models/test"' not in page             # there is no model to choose
+
+
+def test_the_page_of_served_models_leads_to_the_spend_limits(model_gateway):
+    with signed_in() as c:
+        page = c.get("/models?success=<b>The setup is finished").text
+    assert '<div class="alert alert--success">&lt;b&gt;The setup is finished</div>' in page
+    assert '<a href="/spend/limits">Spend limits</a>' in page.split("<main")[1]
 
 
 # ---- a change that would lock the admin out ----
