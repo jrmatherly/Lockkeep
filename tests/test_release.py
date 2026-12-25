@@ -40,7 +40,7 @@ def test_a_version_tag_runs_the_checks_once_and_every_other_tag_too():
 
 
 def test_a_release_needs_the_private_rules():
-    """Without either line, the check would pass with a notice that it skipped them."""
+    """Without both, a run would pass with a notice that it skipped them."""
     assert JOBS["release.yml", "checks"]["secrets"] == {
         "PRIVATE_LEAK_RULES": "${{ secrets.PRIVATE_LEAK_RULES }}"}
     required = [step["env"]["REQUIRED"] for step in JOBS["checks.yml", "leaks"]["steps"]
@@ -57,10 +57,47 @@ def test_the_image_does_not_hold_the_push_event():
 
 def test_nothing_is_pushed_before_the_checks():
     assert set(JOBS["release.yml", "image"]["needs"]) == {"version", "checks"}
-    assert JOBS["release.yml", "release"]["needs"] == "image"
+    assert "image" in JOBS["release.yml", "release"]["needs"]
     # Either key would let a job run, or pass, after a failure.
     assert not [job for job, body in JOBS.items() for part in [body, *body.get("steps", [])]
                 if {"if", "continue-on-error"} & part.keys()]
+
+
+def test_the_checks_are_complete():
+    assert {job for name, job in JOBS if name == "checks.yml"} == {
+        "leaks", "gitleaks", "console", "image"}
+    assert "uv run --locked pytest -q" in [
+        step.get("run") for step in JOBS["checks.yml", "console"]["steps"]]
+    for job in ("leaks", "gitleaks"):       # else they read one commit
+        assert JOBS["checks.yml", job]["steps"][0]["with"]["fetch-depth"] == 0
+
+
+@pytest.mark.parametrize("leak", [0, 1])
+def test_a_leak_stops_the_run(tmp_path, leak):
+    python = tmp_path / "python3"
+    python.write_text(f'#!/bin/sh\necho "$@"\nexit {leak}\n')
+    python.chmod(0o755)
+    run = subprocess.run(
+        ["bash", "-e", "-c", JOBS["checks.yml", "leaks"]["steps"][-1]["run"]],
+        capture_output=True, text=True, timeout=60,
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "REQUIRED": "true",
+             "PRIVATE_LEAK_RULES": "example",
+             "PRIVATE_LEAK_RULES_FILE": str(tmp_path / "rules")})
+    assert run.returncode == leak
+    assert run.stdout.splitlines() == [
+        f"scripts/leak_check.py {what} --require-private" for what in ("--tree", "--log")]
+
+
+def test_what_the_release_publishes():
+    steps = JOBS["release.yml", "image"]["steps"]
+    [build] = [s["with"] for s in steps if "build-push-action" in s.get("uses", "")]
+    assert {key: build.get(key) for key in ("context", "file", "platforms", "push", "tags")} == {
+        "context": ".", "file": None, "platforms": "linux/amd64,linux/arm64", "push": True,
+        "tags": "${{ needs.version.outputs.image }}"}
+    [checkout] = [s["with"] for s in steps if "actions/checkout" in s.get("uses", "")]
+    assert "ref" not in checkout
+    # A stage for the build machine would put amd64 libraries into the arm64 image.
+    assert "--platform" not in (ROOT / "Dockerfile").read_text()
 
 
 def test_only_two_jobs_can_write():
@@ -99,7 +136,9 @@ def clone(tmp_path):
     """A clone whose main has the version 0.1.0rc1."""
     def git(*args):
         subprocess.run(["git", "-c", "user.name=Example", "-c", "user.email=me@example.com",
-                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+                        *args], check=True, capture_output=True,
+                       env=os.environ | {"GIT_CONFIG_GLOBAL": os.devnull,
+                                         "GIT_CONFIG_SYSTEM": os.devnull})
     origin, copy = tmp_path / "origin", tmp_path / "copy"
     git("init", "-q", "-b", "main", str(origin))
     (origin / "pyproject.toml").write_text('[project]\nversion = "0.1.0rc1"\n')
@@ -111,7 +150,7 @@ def clone(tmp_path):
 
 def check_tag(copy: Path, tag: str) -> tuple[int, str, str]:
     """Run the script of the job `version` as GitHub does."""
-    step = JOBS["release.yml", "version"]["steps"][-1]
+    [step] = [s for s in JOBS["release.yml", "version"]["steps"] if s.get("id") == "check"]
     output = copy.parent / "output"
     output.touch()
     sha = subprocess.run(["git", "-C", copy, "rev-parse", "HEAD"], check=True,
@@ -143,14 +182,15 @@ def test_a_commit_outside_main_stops_the_release(clone):
     assert "main" in log
 
 
-def run_with_gh(tmp_path, job: str, step: int, tag: str, status: int = 0) -> tuple[int, str]:
-    """Run a script with a `gh` that only prints its arguments."""
-    gh = tmp_path / "gh"
-    gh.write_text(f'#!/bin/sh\necho "$@"\nexit {status}\n')
-    gh.chmod(0o755)
+def run_with_gh(tmp_path, job: str, gh: str, tag: str) -> tuple[int, str]:
+    """Run the script of a job that calls `gh`, with a shell script in its place."""
+    file = tmp_path / "gh"
+    file.write_text(f"#!/bin/sh\n{gh}\n")
+    file.chmod(0o755)
+    [step] = [s for s in JOBS["release.yml", job]["steps"] if "gh release" in s.get("run", "")]
+    assert step["env"] == {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ github.ref_name }}"}
     run = subprocess.run(
-        ["bash", "-e", "-c", JOBS["release.yml", job]["steps"][step]["run"]],
-        capture_output=True, text=True, timeout=60,
+        ["bash", "-e", "-c", step["run"]], capture_output=True, text=True, timeout=60,
         env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "TAG": tag,
              "GITHUB_REPOSITORY": "example/lockkeep"})
     return run.returncode, run.stdout
@@ -159,11 +199,18 @@ def run_with_gh(tmp_path, job: str, step: int, tag: str, status: int = 0) -> tup
 @pytest.mark.parametrize("tag,early", [
     ("v0.1.0", False), ("v0.1.0rc1", True), ("v0.2.0b1", True), ("v0.1.0.dev1", True)])
 def test_only_a_final_version_is_a_full_release(tmp_path, tag, early):
-    status, call = run_with_gh(tmp_path, "release", -1, tag)
+    status, call = run_with_gh(tmp_path, "release", 'echo "$@"', tag)
     assert status == 0 and call.startswith(f"release create {tag} ")
     assert ("--prerelease" in call) == early
 
 
-def test_a_finished_release_is_not_built_again(tmp_path):
-    assert run_with_gh(tmp_path, "version", 0, "v0.1.0", status=1)[0] == 0
-    assert run_with_gh(tmp_path, "version", 0, "v0.1.0", status=0)[0] == 1
+@pytest.mark.parametrize("gh,status", [
+    ("true", 0),                                # no release yet
+    ("echo v0.1.0rc1; echo v0.1.00", 0),
+    ("echo v0.2.0; echo v0.1.0", 1),
+    ("echo HTTP 502 >&2; exit 1", 1),
+])
+def test_a_published_image_is_not_replaced(tmp_path, gh, status):
+    # In the same job as the push, because a run of one job again skips the jobs before it.
+    assert run_with_gh(tmp_path, "image", gh, "v0.1.0")[0] == status
+    assert "gh release" in JOBS["release.yml", "image"]["steps"][0]["run"]

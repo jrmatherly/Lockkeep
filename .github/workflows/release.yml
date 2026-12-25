@@ -16,15 +16,6 @@ jobs:
     outputs:
       image: ${{ steps.check.outputs.image }}
     steps:
-      - name: Stop if this release exists
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY"; then
-            echo "::error::$TAG is released. A second run would replace its image."
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # for origin/main
@@ -46,7 +37,7 @@ jobs:
             echo "::error::The commit of $TAG isn't on main."
             exit 1
           fi
-          # A registry accepts only lower case.
+          # An image name has only lower case.
           owner=$(printf %s "$OWNER" | tr '[:upper:]' '[:lower:]')
           echo "image=ghcr.io/$owner/lockkeep:$version" >> "$GITHUB_OUTPUT"
 
@@ -66,6 +57,20 @@ jobs:
       contents: read
       packages: write
     steps:
+      # A new build differs, because the base images move. Here and not in `version`, because a run
+      # of this job alone skips the jobs before it.
+      - name: Stop if this release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          released=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+            --json tagName --jq '.[].tagName')
+          if grep -qxF -- "$TAG" <<< "$released"; then
+            echo "::error::$TAG has a release. If it has no image, delete the release, keep the" \
+              "tag, and run this again."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
