@@ -59,9 +59,10 @@ def test_a_dead_connection_fails_soon(truncate_db):
 
 def test_the_database_finds_the_same_key_files_as_the_console(truncate_db):
     from app.control_plane.secret_files import files_used
-    documents = [{"gateway": {"a": "${file:/secrets/key.00000001}", "b": [
-        "/secrets/key.00000001", "/secrets/sa_2.0123abcd", f"/secrets/{'x' * 41}.00000000"]}},
-        {"gateway": {"a": "${KEY}", "b": "/secrets/KEY.00000001", "c": "/secrets/sa.json"}}]
+    from tests.test_secret_files import KEY_PATHS, OWN_PATHS
+    documents = [{"a": "${file:/secrets/key.00000001}", "b": ["/secrets/sa_2.0123abcd"]},
+                 {"a": "${KEY}", "b": OWN_PATHS, "c": [f"${{file:{p}}}" for p in OWN_PATHS]}]
+    documents += [{"a": text} for p in KEY_PATHS for text in (p, f"${{file:{p}}}")]
 
     async def go():
         s = await _open()
@@ -72,10 +73,11 @@ def test_the_database_finds_the_same_key_files_as_the_console(truncate_db):
         return rows
 
     rows = run(go())
-    assert [(r["id"], r["state"], r["published_at"]) for r in rows] == [
-        (2, "draft", None), (1, "draft", None)]
-    assert [set(r["files"]) for r in rows] == [files_used(d) for d in reversed(documents)]
-    assert set(rows[1]["files"]) == {"key.00000001", "sa_2.0123abcd"}
+    assert [(r["id"], r["state"], r["published_at"]) for r in reversed(rows)] == [
+        (i + 1, "draft", None) for i in range(len(documents))]
+    found = [set(r["files"]) for r in reversed(rows)]
+    assert found == [files_used(d) for d in documents]
+    assert found == [{"key.00000001", "sa_2.0123abcd"}, set()] + [{"key.00000001"}] * 8
 
 
 def test_create_is_draft_and_listed(truncate_db):

@@ -326,9 +326,9 @@ the console writes a new one to its log.
     "SELECT id, state, published_at, note FROM control_plane.config_versions ORDER BY id DESC LIMIT 20"
   ```
 
-  Choose one that is `superseded`, because such a version has run before. If somebody deleted files on **Keys**, only
-  the superseded version with the newest `published_at` is sure to have its key files, and the gateway can't start
-  without them. Write the number in place of `3`:
+  Choose one that is `superseded`, because such a version has run before. The one with
+  the newest `published_at` still has its key files. If somebody deleted files on **Keys**, an older one may not, and
+  the gateway can't start without them. Write the number in place of `3`:
 
   ```bash
   docker compose exec -T postgres psql -U postgres -d claude_gateway -v old=3 -v ON_ERROR_STOP=1 -1 <<'SQL'

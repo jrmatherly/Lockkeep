@@ -84,13 +84,26 @@ from app.control_plane.store import (
 from app.gateway_client import GatewayClient, GatewayError
 
 
-def _older_keys(active: dict | None, target: dict) -> str:
-    """For the question before a roll back: which keys change back with this version."""
-    files = files_used(target["document"]) - files_used(active["document"] if active else {})
+def _older_keys(in_use: set[str], target: dict) -> str:
+    """For the question before a roll back: which keys change back with this version. `in_use` has
+    the key files of the active one."""
+    files = files_used(target["document"]) - in_use
     if not files:
         return ""
     names = ", ".join(sorted({name_of(file) for file in files}))
     return f" These keys go back to the value that version {target['id']} used: {names}."
+
+
+async def _untested_sign_in(store: Store) -> tuple[dict | None, int | None]:
+    """The active version, if nobody has signed in with its settings yet. With it the ID of the
+    last version whose sign-in worked, which the banner offers as the way back."""
+    proven = (await store.get_setup())["proven_sign_in"]
+    active = await store.get_active() if proven else None
+    if active is None or sign_in_digest(active["document"]) == proven:
+        return None, None
+    good = (v["id"] for v in await store.superseded_sign_ins()
+            if sign_in_digest({"gateway": v}) == proven)
+    return active, next(good, None)
 
 
 async def _find_untested_sign_in(request: Request) -> None:
@@ -100,17 +113,14 @@ async def _find_untested_sign_in(request: Request) -> None:
     if request.method != "GET" or store is None or not require_admin(request):
         return
     try:
-        proven = (await store.get_setup())["proven_sign_in"]
-        active = await store.get_active() if proven else None
-        if active is None or sign_in_digest(active["document"]) == proven:
+        active, back_to = await _untested_sign_in(store)
+        if active is None:
             return
-        good = (v["id"] for v in await store.superseded_sign_ins()
-                if sign_in_digest({"gateway": v}) == proven)
-        back_to = next(good, None)
         target = await store.get_version(back_to) if back_to else None
         request.state.untested_sign_in = {
             "version": active["id"], "back_to": back_to,
-            "older_keys": _older_keys(active, target) if target else "",
+            "older_keys": (_older_keys(files_used(active["document"]), target)
+                           if target else ""),
             "is_settled": bool(await store.settled_version())}
     except psycopg.Error as e:                   # the page has its own queries, and its own banner
         log_error(e, " while looking for an untested sign-in")
@@ -167,8 +177,9 @@ async def config_page(request: Request, error: str = "", success: str = "",
             audit = await store.list_audit(None if all_changes else ROWS_SHOWN)
             changes_total = await store.count_audit()
             active = next((v for v in versions if v["state"] == "active"), None)
+            in_use = files_used(active["document"]) if active else set()
             for v in versions:
-                v["older_keys"] = _older_keys(active, v)
+                v["older_keys"] = _older_keys(in_use, v)
             for p in await store.list_pods():
                 # No poll in STALE_POD (rolled, crashed, or cannot reach us): do not judge
                 # its sha against active -- see STALE_POD in store.py.

@@ -21,7 +21,13 @@ from app.control_plane.validate_gateway_config import SECRET_FILE
 _NAME = re.compile(r"[a-z0-9_]{1,40}")
 _FILE = re.compile(SECRET_FILE)
 _PARTIAL = re.compile(rf"\.{SECRET_FILE}")
-USED = re.compile(rf"/secrets/({SECRET_FILE})")
+# The whole path in a JSON text, or in a reference there. So an operator's own file doesn't count,
+# such as `/run/secrets/x.0123abcd` or `/secrets/x.0123abcd.pem`. PostgreSQL runs this pattern too.
+# The gateway also opens `//` and `/./`, and a use that is missed here can lose its key.
+# shortcut: a path with `..` is missed, follow it when somebody writes one.
+_SLASH = r"/+(?:\./+)*"
+USED = re.compile(
+    rf'(?:(?<=")|(?<=\{{file:)){_SLASH}secrets{_SLASH}({SECRET_FILE})(?=["}}])')
 # The parts of a key file that a program may quote: its lines, also with escaped line breaks, and
 # its JSON strings.
 _PART_ENDS = re.compile(r'(?:\\[nr]|[\s"])+')
@@ -141,8 +147,8 @@ def name_of(file: str) -> str:
     return file.partition(".")[0]
 
 
-def with_key_file(document: dict, new: SecretFile) -> dict:
-    """The document with this file in every place that names a file of the same key."""
+def with_key_file(document: dict, old: str, new: SecretFile) -> dict:
+    """The document with the new file in every place that names the old one."""
     def path(used: re.Match) -> str:
-        return new.path if name_of(used[1]) == new.name else used[0]
+        return new.path if used[1] == old else used[0]
     return json.loads(USED.sub(path, json.dumps(document)))

@@ -6,14 +6,23 @@ import stat
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import yaml
 
 from app.control_plane import secret_files
 from app.control_plane.secret_files import SecretFiles, files_used, with_key_file
-from app.control_plane.validate_gateway_config import FILE_REF
+from app.control_plane.validate_gateway_config import FILE_REF, validate_text
+from tests.test_routes import MINIMAL
 from tests.test_validate_gateway_config import PEM, PEM_LINES
 
 NAME = "provider_anthropic_key"
 VALUE = "CorrectHunterBatteryStaple"
+KEY_PATHS = ["/secrets/key.00000001", "//secrets/key.00000001", "/secrets//key.00000001",
+             "/./secrets/./key.00000001"]            # the gateway opens the same file for each
+OWN_PATHS = ["/run/secrets/corp_ca.20261224", "/run/secrets/corp_ca.20261224.pem",
+             "/secrets/corp_ca.20261224.pem", "/secrets/corp_ca.202612240",
+             "/secrets/old/corp_ca.20261224", "/secrets/KEY.00000001", "/secrets/sa.json",
+             f"/secrets/{'x' * 41}.00000000", "see /secrets/corp_ca.20261224",
+             "https://secrets/corp_ca.20261224"]
 
 
 @pytest.fixture
@@ -130,13 +139,13 @@ def test_only_the_partial_files_of_a_crash_are_removed(files, tmp_path, caplog):
     assert ".a.00000000 could not be removed" in caplog.text and VALUE not in caplog.text
 
 
-def test_a_new_file_replaces_every_file_of_the_same_key_and_nothing_else(files):
+def test_a_new_file_replaces_the_old_one_everywhere_and_nothing_else(files):
     new = files.write("key", "x")
     document = {"z": "${file:/secrets/key.00000001}", "a": [
-        "/secrets/key.00000002", "/secrets/other_key.00000001", "/secrets/key.json",
-        "key.00000001",
+        "/secrets/key.00000001", "/secrets/key.00000002", "/secrets/other_key.00000001",
+        "/secrets/key.json", "/run/secrets/key.00000001", "key.00000001",
         "gr\u00fcn", 1.5, None]}
-    changed = with_key_file(document, new)
+    changed = with_key_file(document, "key.00000001", new)
     assert changed == {"z": new.ref, "a": [new.path, *document["a"][1:]]}
     assert list(changed) == ["z", "a"] and document["z"].endswith("00000001}")
 
@@ -149,6 +158,40 @@ def test_files_used_finds_references_and_plain_paths():
                       {"auth": {"service_account_json": "/secrets/sa.json"}},
                       {"auth": {"api_key": "${KEY}"}}]}}) == {
         "oidc_secret.00000001", "google.00000002", "key.00000003"}
+
+
+@pytest.mark.parametrize("form", ["{}", "${{file:{}}}"])
+def test_files_used_knows_a_key_file_from_a_file_of_the_operator(form):
+    for path in KEY_PATHS:
+        assert files_used({"a": [form.format(path)]}) == {"key.00000001"}, path
+    for path in OWN_PATHS:
+        assert files_used({"a": [form.format(path)]}) == set(), path
+
+
+def test_files_used_finds_a_key_in_every_setting_that_may_read_one():
+    """A use that it misses would let somebody delete the key."""
+    gateway = yaml.safe_load(MINIMAL.read_text())
+    names = (f"key_{i}.00000001" for i in range(10))
+    used = []
+
+    def path() -> str:
+        used.append(next(names))
+        return f"/secrets/{used[-1]}"
+
+    def ref() -> str:
+        return f"${{file:{path()}}}"
+    gateway["oidc"] |= {"client_secret": ref(), "ca_cert_pem": ref(), "google_groups": {
+        "service_account_json_path": path(), "admin_email": "admin@example.com"}}
+    gateway["upstreams"] = [
+        {"provider": "anthropic", "auth": {"api_key": ref()}},
+        {"provider": "bedrock", "region": "us-east-1", "auth": {
+            "aws_access_key_id": ref(), "aws_secret_access_key": ref()}},
+        {"provider": "vertex", "region": "us-east5", "project_id": "example",
+         "auth": {"service_account_json": path()}}]
+    assert validate_text(yaml.safe_dump(gateway)) == []
+    assert files_used({"gateway": gateway}) == set(used) and len(used) == 7
+    assertion = {"oidc": {"client_assertion": {"certificate_pem": ref()}}}
+    assert files_used({"gateway": assertion}) == {used[-1]}
 
 
 KEY_FILE = json.dumps({"type": "service_account", "private_key_id": "0123456789abcdef" * 2,

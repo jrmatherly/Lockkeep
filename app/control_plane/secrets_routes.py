@@ -21,13 +21,13 @@ from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.policy.sections import check_complete
 from app.control_plane.routes import (
     NOT_CONFIGURED, _actor, _base_version, _db_banner, _find_untested_sign_in, _page, _page_base,
-    _redirect, _redirect_to, _store)
+    _redirect, _redirect_to, _store, _untested_sign_in)
 from app.control_plane.secret_files import SecretFiles, files_used, name_of, with_key_file
 from app.control_plane.setup_document import StepError
 from app.control_plane.setup_routes import (
     KEY_NAMES, NO_FOLDER, PLAIN_HTTP, WRONG_ORIGIN, check_key, drop_unused_key, key_files,
     write_key)
-from app.control_plane.store import Store
+from app.control_plane.store import Store, error_text, log_error
 from app.control_plane.validate_gateway_config import _SECRET_KEY, ENV_REF, _refs
 
 router = APIRouter(prefix="/config/secrets", include_in_schema=False,
@@ -49,8 +49,8 @@ def _texts(node, setting: str = ""):
 
 
 def _keys_of(document: dict) -> dict[str, dict]:
-    """The keys of the sign-in and of the providers that come from a file, by name: the setting,
-    the file, and what the key is for."""
+    """The keys of the sign-in and of the providers that come from a file, by file: the name, the
+    setting, and what the key is for."""
     gateway = _at(document, "gateway")
     upstreams = _at(gateway, "upstreams")
     owners = [("the sign-in", _at(gateway, "oidc"))]
@@ -60,9 +60,19 @@ def _keys_of(document: dict) -> dict[str, dict]:
     for owner, part in owners:
         for setting, text in _texts(part):
             for file in files_used(text) if setting in KEY_NAMES else ():
-                key = keys.setdefault(name_of(file), {"setting": setting, "file": file, "for": []})
+                key = keys.setdefault(file, {"name": name_of(file), "setting": setting, "for": []})
                 key["for"].append(f"{KEY_NAMES[setting]} for {owner}")
     return keys
+
+
+def _same_name(keys: dict[str, dict]) -> dict[str, str]:
+    """For each name that several files of an imported document share, what to do about it."""
+    names = [key["name"] for key in keys.values()]
+    return {name: f"More than one file has the name {name}, so this page can't tell which one to "
+                  "replace. On Gateway config, import the config with a new name in place of the "
+                  "file that you want to replace, such as another_name.00000000. Then open that "
+                  "draft, select Keys of this version, and paste the new value"
+            for name in names if names.count(name) > 1}
 
 
 def _variables_of(document: dict) -> list[tuple[str, str]]:
@@ -82,6 +92,7 @@ async def _uses(store: Store) -> tuple[dict[str, str], dict[str, str]]:
     versions = await store.key_file_uses()
     before = max((v for v in versions if v["state"] == "superseded"), default=None,
                  key=lambda v: (v["published_at"] is not None, v["published_at"], v["id"]))
+    _, back_to = await _untested_sign_in(store)
     named: dict[str, list[str]] = {}
     needed = {}
     for v in versions:
@@ -90,6 +101,8 @@ async def _uses(store: Store) -> tuple[dict[str, str], dict[str, str]]:
                }.get(v["state"])
         if v is before:
             why = f"version {v['id']} uses it, the last one that ran before the active version"
+        elif v["id"] == back_to:
+            why = f"version {v['id']} uses it, the last one whose sign-in worked"
         for file in v["files"]:
             named.setdefault(file, []).append(f"v{v['id']} ({v['state']})")
             if why:
@@ -127,9 +140,10 @@ async def secrets_page(request: Request, version: int | None = None, error: str 
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
     document = base["document"] if base else {}
+    keys = _keys_of(document)
     page = _page(
         request, "config_secrets.html", admin, nav="secrets", base=base, active=active,
-        keys=_keys_of(document), variables=_variables_of(document), saved=saved,
+        keys=keys, same_name=_same_name(keys), variables=_variables_of(document), saved=saved,
         versions=versions, needed=needed, has_folder=bool(settings.secrets_dir),
         may_ask=may_ask_for_key(request), plain_http=PLAIN_HTTP,
         error=error or None, success=success or None)
@@ -151,25 +165,27 @@ async def replace_key(request: Request, name: str, version: int | None = None):
         return _redirect_to(PATH, error=_db_banner(e))
     if base is None:
         return _redirect_to(PATH, error="No base version to edit")
-    form = await request.form()
+    form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
     async with request.app.state.setup_lock:         # nobody deletes the file before its draft
         try:
             if not same_origin(request):
                 raise ConfigError(WRONG_ORIGIN)
             if not may_paste_key(request):
                 raise ConfigError(PLAIN_HTTP if settings.secrets_dir else NO_FOLDER)
-            key = _keys_of(base["document"]).get(name)
-            if key is None:
+            keys = _keys_of(base["document"])
+            if name in (same_name := _same_name(keys)):
+                raise ConfigError(same_name[name])
+            old = next((file for file, key in keys.items() if key["name"] == name), None)
+            if old is None:
                 raise ConfigError(f"version {base['id']} doesn't use a key of this name from a "
                                   "file")
             check_complete(form, ("key",))
-            value = str(form["key"])
-            check_key(key["setting"], value)
-            new = write_key(name, value)
+            check_key(keys[old]["setting"], form["key"])
+            new = write_key(name, form["key"])
         except (ConfigError, PolicyError, StepError) as e:
             return _redirect_to(PATH, error=f"Keys: {e}", version=base["id"])
         try:
-            document = with_key_file(base["document"], new)
+            document = with_key_file(base["document"], old, new)
             validate_document(document)
             rendered = render_checked(document)
         except (ConfigError, PolicyError) as e:
@@ -212,5 +228,12 @@ async def delete_key(request: Request, version: int | None = None):
             return _redirect_to(PATH, version=version, error=(
                 f"Keys: the console couldn't delete {file} ({type(e).__name__}). Check that the "
                 "folder in SECRETS_DIR lets the console's user write to it"))
-        await store.audit(_actor(admin), "key_delete", None, {"key": name_of(file), "file": file})
+        try:
+            await store.audit(_actor(admin), "key_delete", None,
+                              {"key": name_of(file), "file": file})
+        except (psycopg.Error, PoolTimeout) as e:
+            log_error(e, f" after {file} was deleted")
+            return _redirect_to(PATH, version=version, error=(
+                f"Keys: {file} is deleted, but Recent changes doesn't show it, because of a "
+                f"database error: {error_text(e)}"))
     return _redirect_to(PATH, success=f"{file} is deleted", version=version)

@@ -101,10 +101,20 @@ replaced here. The page lists the variables. Change the value where the gateway 
 Without `SECRETS_DIR`, every key comes from there. The page can't add a key for a new provider. Use a
 variable for that.
 
+**If more than one file has the same name,** as `provider_anthropic_key.0123abcd` and `provider_anthropic_key.4567cdef`
+in an imported config, the page shows each file and replaces none of them. To replace one:
+
+1. In the YAML of the config, write a new name in place of that file, such as `another_name.00000000`. Such a file
+   doesn't have to exist yet.
+2. Import the YAML on **Gateway config**, and open the new draft.
+3. Select **Keys of this version**, and paste the new value.
+
 **Saved files** lists each file with the versions that use it. You can delete a file unless one of these needs it:
 
 - the active version or the candidate
 - the last version that ran before the active one
+- the version in **Roll back to version N**, while the console asks for a
+  [test of the sign-in](publish-runbook.md#change-the-sign-in)
 - a [setup that is open](setup.md#get-back-in)
 
 A draft or an older version may lose its file. The page names these versions before you delete it. The console then

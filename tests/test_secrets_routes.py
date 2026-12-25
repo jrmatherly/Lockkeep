@@ -23,6 +23,7 @@ PAGE = "/config/secrets"
 API, SECRET, ACCOUNT = "provider_anthropic_key", "oidc_client_secret", "provider_vertex_key"
 AWS = ("provider_bedrock_key_id", "provider_bedrock_secret_key")
 OLD, NEW = "CorrectHunterBatteryStaple", "AnotherHunterBatteryStaple"
+UPLOAD = ("typed.txt", NEW)                          # a file in place of a text
 GOOGLE = json.dumps({"type": "service_account", "private_key": f"{NEW}\n{NEW}"}, indent=1)
 
 
@@ -76,7 +77,8 @@ def publish(c: TestClient, text: str) -> int:
 
 def go(c: TestClient, path: str, **form) -> str:
     """Send a form. Gives the address that follows."""
-    r = c.post(path, data=form)
+    r = c.post(path, data={k: v for k, v in form.items() if v is not UPLOAD},
+               files={k: v for k, v in form.items() if v is UPLOAD})
     assert r.status_code == 303, (r.status_code, r.text)
     return unquote(r.headers["location"])
 
@@ -284,6 +286,36 @@ def test_two_keys_go_into_one_version(folder):
 
 
 @requires_db
+def test_two_files_of_one_name_are_not_replaced_together(folder, monkeypatch):
+    """Or one provider would get the key of the other, maybe at another vendor's address."""
+    first, second = write(folder, API), write(folder, API)
+    other = {"name": "other", "provider": "anthropic", "base_url": "https://models.example.com",
+             "auth": {"api_key": ref(second)}}
+    text = config(first, upstreams=[other])
+    with client() as c:
+        publish(c, text)
+        page = text_of(c)
+        for file, owner in ((first, "API key for anthropic"), (second, "API key for other")):
+            [shown] = [li for li in re.findall("<li>.*?</li>", page, re.S) if file in li]
+            assert owner in shown and "<form" not in shown
+        assert f"More than one file has the name {API}" in page
+        with monkeypatch.context() as m:                         # nobody can paste a value there
+            m.setattr(main.settings, "secrets_dir", "")
+            assert "More than one file" not in text_of(c)
+        there = go(c, f"{PAGE}/{API}/replace?version=1", key=NEW)
+        assert "error=" in there and f"More than one file has the name {API}" in there
+        assert "Gateway config" in there and NEW not in there
+        assert names(folder) == {first, second} and len(_states()) == 1
+        # What the message says to do.
+        draft(c, text.replace(second, "another_name.00000000"))
+        assert "success=" in go(c, f"{PAGE}/another_name/replace?version=2", key=NEW)
+        go(c, "/config/versions/3/publish")
+        _run_version(c, 3, "p")
+    used = files_used(document(3))
+    assert first in used and second not in used and len(used) == 2
+
+
+@requires_db
 def test_a_plain_path_changes_everywhere_too(folder):
     old = write(folder, ACCOUNT, "{}" * 5)
     with client() as c:
@@ -306,6 +338,7 @@ def test_a_plain_path_changes_everywhere_too(folder):
     ("provider_other_key", {"key": NEW}, "doesn't use a key of this name"),
     (SECRET, {"key": NEW}, "doesn't use a key of this name"),        # it is in a variable
     ("Typed-Name", {"key": NEW}, "doesn't use a key of this name"),
+    (API, {"key": UPLOAD}, "Reload the page"),
 ])
 def test_what_a_replacement_refuses(folder, name, form, reason):
     old = write(folder, API)
@@ -390,7 +423,7 @@ def test_a_key_whose_file_is_gone_can_be_pasted_again(folder):
 @requires_db
 def test_a_new_client_secret_asks_for_a_test_of_the_sign_in(folder):
     with client() as c:
-        publish(c, config(secret=write(folder, SECRET)))
+        publish(c, config(write(folder, API), write(folder, SECRET)))
         proven = _digest(1)
         _store_run(lambda s: s.set_proven_sign_in(proven))
         go(c, f"{PAGE}/{SECRET}/replace?version=1", key=NEW)
@@ -447,6 +480,27 @@ def test_the_version_before_is_the_last_one_that_ran_not_the_highest_number(fold
 
 
 @requires_db
+def test_the_version_that_the_banner_offers_keeps_its_file(folder):
+    good, bad, worse = (write(folder, SECRET, age=9 - i) for i in range(3))
+    with client() as c:
+        publish(c, config(secret=good))
+        proven = _digest(1)
+        _store_run(lambda s: s.set_proven_sign_in(proven))
+        publish(c, config(secret=bad))
+        publish(c, config(secret=worse))
+        page = text_of(c)
+        assert "Roll back to version 1" in page
+        assert "version 1" in row(page, good) and "<form" not in row(page, good)
+        there = go(c, f"{PAGE}/delete", file=good)
+        assert "error=" in there and "version 1" in there and "sign-in worked" in there
+        assert "success=" in go(c, "/config/versions/1/rollback")
+        _run_version(c, 4, "p")
+        assert UNTESTED not in text_of(c)                        # so nothing offers version 2
+        assert "success=" in go(c, f"{PAGE}/delete", file=bad)
+    assert names(folder) == {good, worse}
+
+
+@requires_db
 def test_the_page_says_first_which_versions_lose_the_file(folder):
     old, new = write(folder, API, age=2), write(folder, API, NEW)
     with client() as c:
@@ -483,7 +537,8 @@ def test_a_file_of_an_open_setup_stays(folder, state):
 
 @requires_db
 @pytest.mark.parametrize("form", [{}, {"file": ""}, {"file": "../typed-name"},
-                                  {"file": f"{API}.00000000"}, {"file": "typed-name.json"}])
+                                  {"file": f"{API}.00000000"}, {"file": "typed-name.json"},
+                                  {"file": UPLOAD}])
 def test_only_a_key_file_can_be_deleted(folder, form):
     (folder / "typed-name.json").write_text("x")
     with client() as c:
@@ -502,6 +557,20 @@ def test_a_file_that_the_folder_keeps_is_not_reported_as_deleted(folder, monkeyp
     with client() as c:
         assert "couldn't delete" in go(c, f"{PAGE}/delete", file=file)
     assert audit() == []
+
+
+@requires_db
+def test_a_deleted_file_is_reported_when_the_audit_log_fails(folder, monkeypatch, caplog):
+    file = write(folder, API)
+
+    async def lost(*args):
+        raise psycopg.OperationalError("connection lost")
+    with client() as c:
+        monkeypatch.setattr(c.app.state.store, "audit", lost)
+        there = go(c, f"{PAGE}/delete", file=file)
+    assert names(folder) == set()
+    assert "error=" in there and f"{file} is deleted" in there and "Recent changes" in there
+    assert file in caplog.text and OLD not in there + caplog.text
 
 
 @requires_db
@@ -563,10 +632,15 @@ def test_without_a_folder_nobody_knows_so_nothing_is_refused(folder, monkeypatch
 
 
 @requires_db
-def test_only_the_files_of_the_console_count(folder):
+@pytest.mark.parametrize("path", ["/secrets/own-file.json", "/secrets/corp_ca.20261224.pem",
+                                  "/run/secrets/corp_ca.20261224.pem",
+                                  "/run/secrets/corp_ca.20261224"])
+def test_only_the_files_of_the_console_count(folder, path):
     with client() as c:
-        draft(c, vertex("own-file.json"))
+        draft(c, config(oidc={"ca_cert_pem": f"${{file:{path}}}"}))
         assert "success=" in go(c, "/config/versions/1/publish")
+        _run_version(c, 1, "p")
+        assert "success=" in go(c, "/config/versions/1/rollback")
 
 
 @requires_db
@@ -582,3 +656,20 @@ def test_a_roll_back_asks_first_and_names_the_keys_that_go_back(folder):
         assert f"go back to the value that version 1 used: {SECRET}, {API}." in question[1]
         assert f"go back to the value that version 2 used: {SECRET}." in question[2]
         assert "go back to" not in question[3]
+
+
+@requires_db
+def test_the_list_reads_the_active_version_once(folder, monkeypatch):
+    """A document can be large, and `?versions=all` lists every one."""
+    read = []
+
+    def counted(document):
+        read.append(document)
+        return files_used(document)
+    with client() as c:
+        publish(c, config(write(folder, API)))
+        for _ in range(3):
+            draft(c, config())
+        monkeypatch.setattr("app.control_plane.routes.files_used", counted)
+        text_of(c, "/config?versions=all")
+    assert len(read) == 5                                    # each of the 4, and the active one
