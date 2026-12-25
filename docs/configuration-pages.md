@@ -312,7 +312,7 @@ One warning names the Claude Code settings that can run programs on people's com
 `statusLine`, `otelHeadersHelper` and the variable `CLAUDE_CODE_SHELL_PREFIX`. Claude Code asks each person first in
 an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and Claude Desktop's Code
 tab,
-[usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#when-you-cant-answer-the-approval-dialog).
+[usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs).
 Publish such a version only if you trust each of those programs.
 
 The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries

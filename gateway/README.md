@@ -126,6 +126,10 @@ install had a config before:
    5. Start `scripts/export-job.sh` with a new repository. It refuses the old one, because the version numbers
       start again at 1.
 
+The log line `undefined env var in config: CONTROL_PLANE_TOKEN` means that the config uses the supervisor's own
+token. The supervisor keeps that variable from the gateway, even if it is set on the pod. In the config, use another
+variable for that setting. If nobody can sign in, see [What this can't correct](../docs/setup.md#get-back-in).
+
 ## Limits
 
 Run at most two replicas. The replica that tried the candidate already runs it, so only one other replica

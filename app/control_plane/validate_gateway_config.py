@@ -55,7 +55,7 @@ PROGRAM_SETTINGS = (
     "gcpAuthRefresh", "customHeadersHelper", "otelHeadersHelper", "proxyAuthHelper",
     "processWrapper", "sandbox.bwrapPath", "sandbox.socatPath", "sandbox.ripgrep",
     "env.CLAUDE_CODE_PROCESS_WRAPPER", "env.CLAUDE_CODE_SHELL", "env.CLAUDE_CODE_SHELL_PREFIX",
-    "env.CLAUDE_CODE_GIT_BASH_PATH")
+    "env.CLAUDE_CODE_GIT_BASH_PATH", "env.CLAUDE_ENV_FILE")
 MARKETPLACE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")     # two names for one key
 # Prompts, tokens and telemetry go to these, so never in the clear.
 ADDRESSES = ("ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT")

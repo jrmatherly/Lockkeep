@@ -281,9 +281,8 @@ def from_another_site(request: Request) -> bool:
         return False
     origin = _origin(request.headers["origin"])
     # The scheme of `Origin` for both, because a proxy that ends HTTPS hides the real one.
-    return origin is None or not (
-        origin == _origin(f"{origin[0]}://{request.headers.get('host', '')}")
-        or same_origin(request))
+    return origin is None or origin not in (
+        _origin(f"{origin[0]}://{request.headers.get('host', '')}"), _origin(settings.public_url))
 
 
 def may_paste_key(request: Request) -> bool:

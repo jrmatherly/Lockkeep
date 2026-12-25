@@ -50,6 +50,9 @@ def address(path: str) -> str:
     ({"Origin": SIBLING}, "console.example.com", CONSOLE, True),
     ({"Origin": f"{CONSOLE}:8443"}, "console.example.com", CONSOLE, True),
     ({"Origin": "http://localhost:3000"}, "localhost:8090", "http://localhost:8090", True),
+    ({"Origin": "http://localhost:8090"}, "localhost:8090", CONSOLE, False),
+    # A program on the admin's own computer, at the port of a console that is elsewhere.
+    ({"Origin": "http://localhost:8090"}, "console.example.com:8090", CONSOLE, True),
     ({"Origin": "null"}, "console.example.com", CONSOLE, True),
     ({"Origin": ""}, "", "", True),
     ({"Origin": "https://x:y"}, "x:y", CONSOLE, True),
@@ -80,6 +83,8 @@ def test_no_route_takes_a_form_of_another_site(method, path):
     with TestClient(main.app, follow_redirects=False) as c:
         r = c.request(method, address(path), headers=FROM_SIBLING)
         assert r.status_code == 403 and REFUSED in html.unescape(r.text)
+        is_page = r.headers["content-type"].startswith("text/html")
+        assert is_page == (path != "/signin/poll")
 
 
 @pytest.mark.parametrize("method, path", OWN_ROUTES)

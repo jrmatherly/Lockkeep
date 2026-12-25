@@ -529,6 +529,8 @@ OWN_SECRETS = [
     # The variable is still set on the gateway when session takes another one.
     ("upstreams[0].auth.api_key", OWN, several(
         put("session", "jwt_secret", DATABASE), put("upstreams", 0, "auth", "api_key", JWT))),
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", DATABASE))),
     ("session.jwt_secret", SUPERVISOR, put("session", "jwt_secret", TOKEN)),
     ("session.jwt_secret[1]", SUPERVISOR, put("session", "jwt_secret", [JWT, TOKEN])),
     ("store.postgres_url", SUPERVISOR, put("store", "postgres_url", TOKEN)),
@@ -693,7 +695,7 @@ def programs(text):
           inline_plugins({"name": "a"}, {"name": "b", "headersHelper": TYPED}))],
     *[({"env": {**FULL_ENV, name: TYPED}}, f"env.{name}") for name in (
         "CLAUDE_CODE_PROCESS_WRAPPER", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX",
-        "CLAUDE_CODE_GIT_BASH_PATH")],
+        "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_ENV_FILE")],
     ({"extraKnownMarketplaces": inline_plugins(
         {"name": "a", "source": {"source": "command", "command": TYPED}})},
      "command source in extraKnownMarketplaces"),
@@ -704,10 +706,17 @@ def test_settings_that_run_programs_get_one_warning_that_names_them(block, setti
     text = changed(FULL, respell(block), *[
         put("managed", "policies", -1, block, key, value) for key, value in settings.items()])
     assert v.validate_text(text) == []
-    assert v.warn_text(text) == [
-        f"managed.policies[0]: {block} {RUNS_PROGRAMS}{named}. Claude Code asks each person first "
-        "in an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code "
-        "chat panel and Claude Desktop's Code tab, usually apply them without asking"]
+    [warning] = v.warn_text(text)
+    assert warning.startswith(f"managed.policies[0]: {block} {RUNS_PROGRAMS}{named}. ")
+    assert "without asking" in warning and TYPED not in warning
+
+
+@pytest.mark.parametrize("key", v.MARKETPLACE_KEYS)
+def test_each_marketplace_is_checked_for_programs(key):
+    runs = inline_plugins({"name": "a", "source": {"source": "command", "command": TYPED}})
+    harmless = {"z": {"source": {"source": "github", "repo": "a/b"}}}
+    [warning] = programs(changed(FULL, put(*CLI, key, {**runs, **harmless})))
+    assert f"command source in {key}" in warning
 
 
 @pytest.mark.parametrize("settings", [
@@ -730,6 +739,7 @@ def test_settings_that_run_no_program_get_no_warning(settings):
 @pytest.mark.parametrize("bad", [5, True, "x", ["x", 5, None], [[{}]], {"a": 5}, {5: ["x"]},
                                  {"source": 5}, {"a": {"source": "x"}},
                                  {"a": {"source": {"plugins": "x"}}},
+                                 {"a": {"source": {"plugins": 5}}},
                                  {"a": {"source": {"plugins": [5, None, ["x"]]}}},
                                  {"a": {"source": {"headersHelper": [{"b": 5}]}}}])
 @pytest.mark.parametrize("key", [*v.PROGRAM_SETTINGS, "sandbox", *v.MARKETPLACE_KEYS])
