@@ -54,8 +54,8 @@ To change the provider later:
 4. Go on with the groups, the publish and the test, as [Change the sign-in](publish-runbook.md#change-the-sign-in)
    describes.
 
-The table lists what else `oidc` needs for each provider. The setup sets the same for you, except App Roles
-and lightweight access tokens. For these, choose **Another provider** there. "The default" means that you leave
+The table lists what else `oidc` needs for each provider. The setup sets the same for you, except for Dex,
+App Roles and lightweight access tokens. For these, choose **Another provider** there. "The default" means that you leave
 `scopes` out. The gateway then asks for `openid`, `profile`, `email` and `offline_access`.
 
 | Provider | `scopes` | Groups | Also needed | Checked |

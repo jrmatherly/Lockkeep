@@ -41,7 +41,8 @@ Microsoft 365. That service isn't published yet.
 ## Try it
 
 To install it with your own sign-in and model provider, you need Docker and one command. It prints two
-addresses and a setup code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each step.
+addresses and a setup code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each
+step.
 
 ```bash
 ./install.sh
