@@ -23,8 +23,8 @@ cap](docs/images/effective-spend.png)
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
 
-**What was tried.** Sign-in with Dex and Pocket ID, and real answers from a model through a proxy that works
-like Anthropic's API. Every other sign-in provider and model provider is untested.
+**What was tried.** Sign-in with Microsoft Entra ID, Keycloak, Pocket ID and Dex, and real answers from a model
+through a proxy that works like Anthropic's API. Every other sign-in provider and model provider is untested.
 
 ## Install it
 
@@ -55,7 +55,7 @@ keys and your data.
 
 ## What isn't there yet
 
-- A test of most providers. See **What was tried** above.
+- A test of Okta and Google Workspace for the sign-in, and of most model providers. See **What was tried** above.
 - An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
 - A Helm chart. `kubernetes/` has plain manifests.
 - The Office service, which configures the Claude add-in for Microsoft 365. The console's Fleet lane page
@@ -74,6 +74,7 @@ keys and your data.
 The guides:
 
 - [Set up a new install](docs/setup.md)
+- [Set up Microsoft Entra ID, Keycloak or Pocket ID](docs/providers.md)
 - [Install on Kubernetes](docs/kubernetes.md)
 - [Sign in and manage spend](docs/console.md)
 - [Which configuration page to use](docs/configuration-pages.md)
