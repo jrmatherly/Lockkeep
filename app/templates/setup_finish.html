@@ -150,7 +150,7 @@
     <p>The gateway tries your answers. If it can't start with them, you see why and can correct them.</p>
     {% elif progress in ("waiting", "no_gateway") %}
     <div data-setup-wait>
-      <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
+      <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}{% if is_copy and version.note %} ({{ version.note }}){% endif %}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
       <div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
       <div data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}>
       <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself{% if not is_copy %}, or you can start again here{% endif %}.</div>
@@ -159,7 +159,7 @@
       <noscript><p><a href="/setup/finish#gateway">Check again</a></p></noscript>
     </div>
     {% elif progress == "failed" %}
-    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}.</strong> {% if is_stored %}{{ meaning or "" }} {% if is_copy %}Correct this and go back to it again, or <a href="#earlier">go back to another version</a>.{% else %}Correct this, then start it again{% if earlier %}, or <a href="#earlier">go back to another version</a>{% endif %}.{% endif %}{% else %}{{ version.failure }}{% endif %}</div>
+    <div class="alert alert--error" role="alert"><strong>The gateway couldn't start with version {{ version.id }}{% if is_copy and version.note %} ({{ version.note }}){% endif %}.</strong> {% if is_stored %}{{ meaning or "" }} {% if is_copy %}Sign-in and People show the active version, not this one. <a href="#earlier">Go back to another version</a>, or to the same one when you have corrected the cause.{% else %}Correct this, then start it again{% if earlier %}, or <a href="#earlier">go back to another version</a>{% endif %}.{% endif %}{% else %}{{ version.failure }}{% endif %}</div>
     {% if is_stored %}
     <p id="failure-name">What the gateway said:</p>
     <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
@@ -167,12 +167,14 @@
     {% if is_copy and is_settled %}
     <p>The gateway still runs the active version. If that one is right, because you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>
     {{ finish() }}
+    {% elif is_copy %}
+    <p>The gateway returns to the active version now. If that one is right, because you corrected the mistake at your provider, you can sign in with it in a moment. <a href="/setup/finish#gateway">Check again</a></p>
     {% endif %}
     {% elif is_changed is false and not is_settled %}
     <p><strong>Not every replica runs this version yet,</strong> or none has asked for its config lately, so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
     {% elif is_changed is false %}
     {% if repair %}
-    <p><strong>The gateway runs with these settings.</strong> If one of them is wrong, change it first. If they are right, or if you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>
+    <p><strong>The gateway runs with these settings, as version {{ version.id }}.</strong> If one of them is wrong, change it first. If they are right, or if you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>
     {% else %}
     <p><strong>The gateway runs with your answers.</strong> Now sign in as a person who may change settings. When the gateway accepts you, the setup ends, and these pages close. The next page lets you send a test message to a model.</p>
     {% endif %}

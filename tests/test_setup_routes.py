@@ -26,7 +26,7 @@ from app.control_plane.model import render_checked, sha256_of
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
                                               build_document, missing_secrets)
-from app.control_plane.store import Store
+from app.control_plane.store import Store, StoreError
 from app.gateway_client import DeviceAuthorization, GatewayClient, GatewayError
 from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
 from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
@@ -1361,7 +1361,8 @@ def test_a_failure_without_its_text_says_where_to_look(first_run, gateway, monke
     # In a repair, the folder is right, and the file is lost.
     ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'",
      'first line below that starts with "claude gateway: ENOENT"'),
-    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "Get back in"),
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'",
+     "Bring back a lost"),
     ("claude gateway: expected 200 OK, got: 502 Bad Gateway", None),
     ("claude gateway: expected 200 OK, got: 503 Service Unavailable", None),
     ("claude gateway: undefined env var in config: X", "variable"),
@@ -2245,6 +2246,9 @@ def test_a_repair_goes_back_to_an_earlier_version(finished, monkeypatch, mistake
     good = newest()
     with client() as c:
         assert publish_as_person(c, with_mistakes(good, *mistakes)) == 2
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:     # as an older release wrote it
+        conn.execute("UPDATE control_plane.config_versions SET rendered = rendered || "
+                     "'# older\n' WHERE id = 1")
     reopen(monkeypatch)
     with client() as c:
         unlock(c)
@@ -2253,11 +2257,13 @@ def test_a_repair_goes_back_to_an_earlier_version(finished, monkeypatch, mistake
         assert location(go_back(c, 1)) == "/setup/finish#gateway"
         assert answers() == {}                         # or the next start would publish them
         page = c.get("/setup/finish").text
-        assert "Waiting for the gateway to try version 3" in page
+        assert "Waiting for the gateway to try version 3 (setup reopened: copy of v1)" in page
         assert "your last change" not in page and 'action="/setup/publish"' not in page
         assert "Wait" in refused(c.get("/setup/proof"))
         assert canary(c) == 3 and newest() == good
-        assert "Sign in to finish" in c.get("/setup/finish").text
+        page = c.get("/setup/finish").text
+        assert "Sign in to finish" in page
+        assert "with these settings, as version 3." in page
         assert setup_row("reopened_with") == (None,)
         sign_in(c, "admins")
         assert location(c.get("/setup/proof")) == "/spend/dashboard"
@@ -2286,7 +2292,7 @@ def test_the_last_version_with_a_proven_sign_in_comes_first(finished, monkeypatc
         assert offered(c) == [1, *range(last - 1, last - 1 - setup_routes.EARLIER_SHOWN, -1)]
         page = c.get("/setup/finish").text
         assert page.count("sign-in settings that worked") == 1
-        assert "<b>of a person" not in page
+        assert "<b>of a person" not in page and "of a person" not in page    # versions 2 and 3
         assert "can't go back" in refused(go_back(c, 2))    # it ran, but the page doesn't offer it
 
 
@@ -2357,8 +2363,9 @@ def test_the_question_names_the_keys_that_go_back(finished, monkeypatch):
         unlock(c)
         page = c.get("/setup/finish").text
         question = re.search(r'action="/setup/back"[^>]*data-confirm="([^"]*)"', page)[1]
-        assert "version 1" in question and "oidc_client_secret" in question
-        assert "everything" in question.lower() and KEY not in page
+        assert question.startswith("Go back to version 1? Everything") and KEY not in page
+        assert "These keys go back" in question and "oidc_client_secret" in question
+        assert "changes on these pages are dropped" in question
 
 
 @requires_db
@@ -2370,8 +2377,9 @@ def test_going_back_waits_for_a_version_of_a_person_but_replaces_its_own(finishe
     reopen(monkeypatch)
     with client() as c:
         unlock(c)
+        save(c, "people", admin_groups="typed-before")
         assert "Another version waits" in refused(go_back(c, 1))
-        assert len(states()) == 3
+        assert len(states()) == 3 and answers()["people"]["admin_groups"] == ["typed-before"]
         canary(c, "claude gateway: of a person")
         go_back(c, 1)
         assert location(go_back(c, 1)) == "/setup/finish#gateway"
@@ -2389,7 +2397,8 @@ def test_a_failed_way_back_leaves_the_others(finished, monkeypatch):
         go_back(c, 1)
         canary(c, "claude gateway: something new")
         page = c.get("/setup/finish").text
-        assert "something new" in page and "go back to another version" in page
+        assert "something new" in page and "Go back to another version" in page
+        assert "Check again" in page               # the sign-in comes when the replica is back
         assert offered(c) == [1]
 
 
@@ -2449,9 +2458,97 @@ def test_a_step_can_not_be_saved_while_the_gateway_tries_the_copy(finished, monk
         unlock(c)
         go_back(c, 1)
         assert "has tried version 3" in refused(save(c, "people", admin_groups="more"))
+        assert "has tried version 3" in refused(c.post("/setup/publish"))      # of an old page
         assert answers() == {}
         canary(c)
         save(c, "people", admin_groups="more")
         publish(c)
     assert newest()["gateway"]["oidc"] == good["gateway"]["oidc"]
     assert newest()["gateway"]["admin"] == {"admin_groups": ["more"]}
+
+
+@pytest.fixture
+def mistaken(finished, monkeypatch):
+    """A repair whose active version 2 has a wrong address, and version 1 before it."""
+    with client() as c:
+        publish_as_person(c, with_mistakes(newest(), ADDRESS))
+    reopen(monkeypatch)
+    return finished
+
+
+@requires_db
+def test_the_list_shows_what_ran_the_last_one_first(finished, monkeypatch):
+    good = newest()
+    with client() as c:
+        for _ in range(3):
+            publish_as_person(c, with_mistakes(good, ADDRESS), "<i>of a person")
+        draft = publish_as_person(c, good, runs=False)
+        c.portal.call(c.app.state.store.cancel_candidate, draft)
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.config_versions SET published_at = CASE id "
+                     "WHEN 1 THEN NULL WHEN 2 THEN timestamptz '2026-01-03 12:00Z' "
+                     "ELSE timestamptz '2026-01-02 12:00Z' END WHERE id < 4")
+        conn.execute("UPDATE control_plane.setup SET proven_sign_in = NULL")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        assert offered(c) == [2, 3, 1]
+        page = c.get("/setup/finish").text
+        assert "Started 2026-01-03" in page and "No start date" in page
+        assert page.count("&lt;i&gt;of a person") == 2      # version 4 is the active one
+        assert "These keys go back" not in page             # each has the keys of the active one
+
+
+@requires_db
+def test_the_copy_of_a_persons_version_belongs_to_the_setup(finished, monkeypatch):
+    good = newest()
+    with client() as c:
+        publish_as_person(c, good)
+        publish_as_person(c, with_mistakes(good, ADDRESS))
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        go_back(c, 2)
+        assert "Waiting for the gateway to try version 4" in c.get("/setup/finish").text
+        assert states()[3] == (4, "candidate", "setup")
+
+
+@requires_db
+def test_going_back_is_over_when_the_repair_has_ended(mistaken):
+    with client() as c:
+        unlock(c)
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.setup SET reopened_with = %s", (DAY,))
+        assert location(go_back(c, 1)) == "/spend/dashboard" and len(states()) == 2
+
+
+@requires_db
+def test_a_refused_change_of_a_repair_can_be_started_again(mistaken):
+    with client() as c:
+        unlock(c)
+        save(c, "people", admin_groups="right")
+        publish(c)
+        canary(c, "claude gateway: something new")
+        page = c.get("/setup/finish").text
+        assert 'action="/setup/publish"' in page and "Correct this, then start it again" in page
+
+
+@requires_db
+def test_without_the_folder_for_keys_nobody_goes_back(mistaken, monkeypatch):
+    monkeypatch.setattr(main.settings, "secrets_dir", str(mistaken / "none"))
+    with client() as c:
+        unlock(c)
+        page = html.unescape(c.get("/setup/finish").text)
+        assert "You can't go back to it: The console can't read its folder" in page
+        assert "nothing changed" not in page
+        assert "can't read its folder" in refused(go_back(c, 1)) and len(states()) == 2
+
+
+@requires_db
+def test_a_lost_race_of_the_way_back_says_so(mistaken, monkeypatch):
+    async def lost(*args):
+        raise StoreError("another version became the candidate first")
+    with client() as c:
+        unlock(c)
+        monkeypatch.setattr(c.app.state.store, "submit_candidate", lost)
+        assert "became the candidate first" in refused(go_back(c, 1))

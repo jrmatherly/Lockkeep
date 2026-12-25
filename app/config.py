@@ -92,7 +92,8 @@ class Settings(BaseSettings):
     setup_token: str = ""
 
     # A new value opens a finished setup again at the next start, to repair the sign-in and the
-    # admin groups. The end of the setup stores the value, and a used one opens nothing.
+    # admin groups, or to go back to an earlier version. The end of the setup stores the value,
+    # and a used one opens nothing.
     setup_reopen: str = ""
 
     @model_validator(mode="after")

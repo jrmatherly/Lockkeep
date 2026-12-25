@@ -272,15 +272,16 @@ Whoever controls the console can change what runs on people's computers, so let 
 4. Select **Publish** next to the new version, and wait until it is `active`.
 5. The top of the page now says that nobody has signed in with the new version yet. Select **Test sign-in** there, and
    sign in. Go on only when this message is gone. If the sign-in fails, select **Roll back to version N**. The next step
-   ends your session, and after that only [Go back to an earlier version](#go-back-to-an-earlier-version) helps.
+   ends your session. After that, only [Go back to an earlier version](#go-back-to-an-earlier-version) can correct the
+   gateway's address.
 6. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
 7. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
    address is a part of each sign-in.
 
 ## Get back in
 
-A mistake in the sign-in or in the admin group can lock out every admin. You can then open the setup again and
-repair it. You need nothing but access to the computer that runs Lockkeep.
+A mistake in the sign-in, the admin group, the gateway's address or `access_control` can lock out every admin. You can
+then open the setup again and repair it. You need nothing but access to the computer that runs Lockkeep.
 
 1. In the folder `Lockkeep`, add a line with today's date to `.env`, and start Lockkeep again:
 
@@ -300,8 +301,10 @@ repair it. You need nothing but access to the computer that runs Lockkeep.
    accepts you as an admin, the pages close again, and the console opens **Effective spend**. With several gateway
    replicas, the button appears when each of them runs the version. A replica that is gone still counts for 10 minutes.
 
-**Unless you go back to an earlier version, everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
-are signed in keep working, except that the gateway restarts once when you change something.
+**A change on Sign-in or People leaves everything else as it is:** your model providers, keys, policies, spend limits
+and old versions. People who are signed in keep working, except that the gateway restarts once. Going back to an
+earlier version changes the whole config, but not the spend limits or the old versions. If it changes the gateway's
+address, everybody has to sign in once more.
 
 - An address on the same server keeps the client secret, unless you paste a new one. If the gateway signs in with a
   certificate, a client secret that you paste replaces it. A provider on another server needs its own secret. The last
@@ -327,23 +330,26 @@ the console writes a new one to its log.
 
 **Sign-in** and **People** can't correct a wrong address of the gateway (`listen.public_url`) or a wrong range in
 `access_control`, and both can stop the sign-in that ends the repair. They also can't correct another setting that the
-console refuses, such as one that holds one of [the gateway's own secrets](configuration-pages.md#gateway-config).
-For such a mistake, the last page lists the versions that ran before the active one:
+console refuses, such as one that holds one of [the gateway's own secrets](configuration-pages.md#gateway-config). For
+such a mistake, open **Finish** at the top of the setup pages. It lists the versions that ran before the active one:
 
-1. Under **Go back to an earlier version**, choose the last version from before the mistake. If the list
-   starts with the last one whose sign-in settings worked, it says so. That version can still have a wrong range in
+1. Under **Go back to an earlier version**, choose the last version from before the mistake. If the list starts with
+   the last one whose sign-in settings worked, it says so. That version can still have a wrong range in
    `access_control`. The list also has the last 10 versions that ran, with their dates and notes.
-2. Select **Go back to version N** and confirm. The gateway tries a copy of that version, as with each change.
-3. When the gateway runs it, sign in as in step 4 above. If that fails, go back to another version. If the
-   gateway refuses the copy, it keeps the active version, and you can also sign in with that one.
+2. Select **Go back to version N** and confirm. The gateway tries a copy of that version, which gets a new number.
+3. When the gateway runs it, sign in as in step 4 above. If that fails, go back to another version. If the gateway
+   refuses the copy, it returns to the active version. If that one is right after all, because you corrected the
+   mistake at your provider, you can sign in with it when **Sign in to finish** appears.
 
 Everything in the config goes back to that version: also model providers, policies and grants. The question before it
-names the keys that go back to an older value. A change that you made on **Sign-in** or **People** in this repair is
-dropped. You can make one again when the gateway has tried the copy.
+names the keys that go back to an older value. If the provider doesn't accept such a key any more, it fails again:
+with an old client secret nobody can sign in, and with an old model key no model of that provider answers. Paste a new
+client secret on **Sign-in** when the gateway has tried the copy. A change that you made on **Sign-in** or **People**
+in this repair is dropped. You can make one again when the gateway has tried the copy.
 
-The page says why it can't use a version: the file of a key is gone, or the console refuses a setting that it allowed
-before. While a version of another person waits for the gateway, going back is refused. Try again when the gateway has
-tried that version.
+The page says why it can't use a version: the file of a key is gone (see [Bring back a lost key
+file](#bring-back-a-lost-key-file)), or the console refuses a setting that it allowed before. While a version of
+another person waits for the gateway, going back is refused. Try again when the gateway has tried that version.
 
 If no version in the list helps, an admin who is still signed in to the console can import a corrected config on
 **Gateway config**. The configuration pages work without the gateway.
@@ -351,8 +357,8 @@ If no version in the list helps, an admin who is still signed in to the console 
 ### Bring back a lost key file
 
 A repair can't bring back a lost key file, for example after a restore without the folder with the keys. The setup
-pages have no field for a model provider's key, and they show a missing file only after the gateway tried to start
-without it. The gateway keeps running, but it can't start again. Its log then says
+pages have no field for a model provider's key, and they show a missing file of the active version only after the
+gateway tried to start without it. The gateway keeps running, but it can't start again. Its log then says
 `ENOENT: no such file or directory, open '/secrets/...'`.
 
 - **With a [backup](#back-it-up),** bring back the folder with the keys, and start the gateway again:
@@ -366,7 +372,7 @@ without it. The gateway keeps running, but it can't start again. Its log then sa
   the keys again. Open the active version on **Gateway config**, select **Keys of this version**, paste each key whose
   file is gone, and publish the last draft. The gateway tries it, although it can't start with the active version.
 - **If nobody is signed in,** write the files yourself. List the files that the active version needs, and the files that
-  are there:
+  are there. For an earlier version, write `WHERE id = 3` with its number in place of `WHERE state = 'active'`:
 
   ```bash
   docker compose exec -T postgres psql -U postgres -d claude_gateway -At -c \

@@ -1,6 +1,6 @@
 """The pages of the setup: of a new install, and of a finished one that SETUP_REOPEN opens again to
-repair the sign-in and the admin groups. No admin can sign in then, so the setup code opens them,
-and each route starts with `require_setup`.
+repair the sign-in and the admin groups, or to go back to an earlier version. No admin can sign
+in then, so the setup code opens them, and each route starts with `require_setup`.
 
 The answers are in the database. A pasted key is not: it becomes a file at once, and the answers
 keep only the name of that file. No page, log line or message shows a key."""
@@ -108,8 +108,8 @@ KNOWN_FAILURES = {
     r"ENOENT: no such file or directory, open '/secrets/": "The gateway can't find the file "
     "of a key. In a new install, the folder in the console's SECRETS_DIR is probably not the "
     "gateway's /secrets. If the gateway worked before, the file is probably lost. The first line "
-    'below that starts with "claude gateway: ENOENT" names it, and "Get back in" in docs/setup.md '
-    "says how to bring it back.",
+    'below that starts with "claude gateway: ENOENT" names it, and "Bring back a lost key file" '
+    "in docs/setup.md says how.",
     r"undefined env var in config: ": "A variable isn't set on the gateway. The first line below "
     'that starts with "claude gateway: undefined env var" names it.',
 }
@@ -543,9 +543,13 @@ def _why_not(version: dict) -> str | None:
     try:
         check_rendered(version["rendered"])      # a rule may be newer than the version
         if names := missing_keys(version["document"]):
-            return f"The key file is gone for {names}, and the gateway can't start without it"
-    except (ConfigError, StepError) as e:
+            return (f"The key file is gone for {names}, and the gateway can't start without it. "
+                    '"Bring back a lost key file" in docs/setup.md says what to do')
+    except ConfigError as e:
         return str(e)
+    except StepError:                            # its text is for a form that wasn't saved
+        return ("The console can't read its folder for keys. Check that the folder in SECRETS_DIR "
+                "exists and lets the console's user read it")
     return None
 
 
@@ -590,17 +594,28 @@ async def _make_way(store: Store) -> None:
     waiting = next((v for v in await store.list_versions(1) if v["state"] == "candidate"), None)
     if waiting and waiting["created_by"] != ACTOR:
         raise StepError("Another version waits for the gateway, and the setup didn't publish it. "
-                        "Start again when the gateway has tried it")
+                        "Try again when the gateway has tried it")
     if waiting:
         with contextlib.suppress(StoreError):    # the gateway has just tried it
             await store.cancel_candidate(waiting["id"])
             await store.audit(ACTOR, "cancel", waiting["id"], {})
 
 
+async def _refuse_during_a_way_back(request: Request) -> None:
+    """While the gateway tries a copy of an earlier version, the pages still have the sign-in of
+    the version that the repair leaves. A save or a start would bring it back."""
+    version = await _published(request)
+    if version and version["state"] == "candidate" and await _has_no_answers(request):
+        raise StepError("Nothing changed, because the gateway still tries an earlier version. Do "
+                        f"this again when it has tried version {version['id']}. Finish shows what "
+                        "the gateway does")
+
+
 async def _publish(request: Request) -> None:
     """Make a version of the answers and hand it to the gateway. Raises before it stores
     anything when the answers can't be used."""
     store = request.app.state.store
+    await _refuse_during_a_way_back(request)
     answers, base = await _answers(request, to_save=True)
     # Without a pasted key, the gateway's variables must have it, and only the gateway sees them.
     step = first_unfinished(answers, may_paste_key(request), base)
@@ -629,8 +644,8 @@ async def publish(request: Request):
 
 
 async def _go_back(request: Request, number: str) -> None:
-    """Hand the gateway a copy of an earlier version. Raises before it stores anything when that
-    can't work."""
+    """Hand the gateway a copy of an earlier version. Refuses one that can't run before it stores
+    anything."""
     store = request.app.state.store
     source = next((v for v in await _earlier(request) if str(v["id"]) == number), None)
     if source is None:
@@ -649,9 +664,10 @@ async def _go_back(request: Request, number: str) -> None:
 
 @router.post("/back", dependencies=[Depends(require_setup)])
 async def go_back(request: Request):
+    number = str((await request.form()).get("version", ""))
     async with _open_and_locked(request):
         try:
-            await _go_back(request, str((await request.form()).get("version", "")))
+            await _go_back(request, number)
         except (StepError, StoreError) as e:
             return await _finish_page(request, f"{_readable(str(e))}.")
     return RedirectResponse("/setup/finish#gateway", status_code=303)
@@ -783,13 +799,9 @@ async def save_step(request: Request, step: str):
     async with _open_and_locked(request):
         old = None
         try:
+            # First, because the copy can become the active version at any time.
+            await _refuse_during_a_way_back(request)
             old, base = await _answers(request, to_save=True)
-            version = await _published(request)
-            if version and version["state"] == "candidate" and await _has_no_answers(request):
-                # The pages have the sign-in of the version that this leaves, and would save it.
-                raise StepError("Nothing was saved, because the gateway still tries an earlier "
-                                "version. Save this again when the gateway has tried version "
-                                f"{version['id']}")
             answers = check_step(step, form, old)
             if pasted:                           # after the check, which drops outdated keys
                 _save_keys(request, step, form, pasted, answers)
@@ -799,7 +811,7 @@ async def save_step(request: Request, step: str):
                 message += " Paste the key again, because the page doesn't keep it."
             # As in `unlock`, a typed text may have no bytes, and the page needs them.
             form = {k: v.encode("utf-8", "replace").decode() for k, v in form.items()}
-            if old is None:                      # the folder for keys can't be read
+            if old is None:                      # refused before the answers were read
                 old, base = await _answers(request)
             return _step_page(request, step, old, base, form, message)
         # When this fails, the new files stay: the database may have the answers that name them.
