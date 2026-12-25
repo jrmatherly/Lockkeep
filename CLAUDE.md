@@ -1,7 +1,6 @@
 # Guide for coding agents
 
-A web console for the Claude apps gateway, and the image that runs the gateway. The project is public. It
-isn't released yet.
+A web console for the Claude apps gateway, and the image that runs the gateway. The project is public.
 
 ## The leak rule
 

@@ -3,8 +3,8 @@
 A web console for the [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway). Admins use
 it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop.
 
-> **This project isn't ready to use yet.** There is no release and no published image, and the config format can
-> still change. You can try a new install with the [install guide](docs/setup.md).
+> **This is version 0.1.** The config format can still change before version 1.0. An update keeps your data: see
+> [Update to a new version](docs/setup.md#update-to-a-new-version).
 
 ![The page Effective spend: a table of users with their groups, spend, cap and status, such as Over
 cap](docs/images/effective-spend.png)
@@ -38,6 +38,8 @@ Get the code, and run one command in its folder. It prints two addresses and a s
 in the browser. [Set up a new install](docs/setup.md) explains each step.
 
 ```bash
+git clone --branch v0.1.0rc1 https://github.com/jrmatherly/Lockkeep.git
+cd Lockkeep
 ./install.sh
 ```
 

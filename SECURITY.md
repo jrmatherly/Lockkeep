@@ -14,7 +14,7 @@ it there.
 
 ## Which version gets fixes
 
-Only the newest version gets fixes. That is the latest release, or the branch `main` while there is no release.
+Only the newest version gets fixes.
 
 ## What Lockkeep protects
 

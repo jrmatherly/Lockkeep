@@ -38,6 +38,19 @@ def test_kubernetes_runs_the_same_version():
     assert image == console["name"]
 
 
+@pytest.mark.parametrize("guide", ["README.md", "docs/setup.md", "docs/kubernetes.md"])
+def test_the_guides_install_this_version(guide):
+    clones = re.findall(r"git clone .*", (ROOT / guide).read_text())
+    assert clones == [
+        f"git clone --branch v{VERSION} https://github.com/jrmatherly/Lockkeep.git"]
+
+
+def test_the_readme_names_this_version_and_does_not_warn_people_off():
+    readme = (ROOT / "README.md").read_text()
+    assert f"This is version {'.'.join(VERSION.split('.')[:2])}.**" in readme
+    assert "isn't ready to use yet" not in readme
+
+
 def test_the_release_starts_only_from_a_version_tag():
     assert triggers("release.yml") == {"push": {"tags": ["v*"]}}
 
