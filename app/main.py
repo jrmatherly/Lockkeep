@@ -26,26 +26,33 @@ from fastapi.templating import Jinja2Templates
 import psycopg
 
 from app.auth import (
+    SignedInAdmin,
     TokenTooLarge,
     admin_groups,
     clear_session,
     get_signed_in_admin,
     install_session_middleware,
     require_admin,
+    same_origin,
     set_admin_groups,
     store_gateway_token,
     use_admin_groups_of,
 )
 from app.config import settings
-from app.control_plane.internal_api import _db_error, setup_error_page
+from app.control_plane.internal_api import _db_error, setup_error_page, without_saved_keys
 from app.control_plane.internal_api import router as internal_router
+from app.control_plane.model import redact
 from app.control_plane.routes import router as config_router
-from app.control_plane.setup_routes import open_setup, setup_state, setup_unlocked
+from app.control_plane.secret_files import SecretFiles
+from app.control_plane.secrets_routes import router as secrets_router
+from app.control_plane.setup_routes import (
+    WRONG_ORIGIN, open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
-from app.control_plane.store import Store
+from app.control_plane.store import Store, log_error
 from app.gateway_client import GatewayClient, GatewayError
 
 
+log = logging.getLogger("uvicorn.error")
 STORE_RETRY_SECONDS = 15   # background re-open cadence while the store is down
 
 
@@ -54,18 +61,17 @@ async def _open_store(app: FastAPI) -> bool:
         store = await Store.open(settings.control_plane_database_url)
         try:
             active = await store.get_active()
-            setup = await store.get_setup()
+            await open_setup(app, store, active)
         except BaseException:
             await store.close()
             raise
         use_admin_groups_of(active and active["document"], at_start=True)
-        open_setup(app, setup)
         app.state.store = store
         app.state.store_error = None
         return True
     except Exception as e:  # noqa: BLE001 -- any DB/pool failure degrades the same way
         app.state.store_error = f"{type(e).__name__}: {e}"
-        logging.getLogger("uvicorn.error").error(
+        log.error(
             "control plane database unavailable; nobody can use the console: %s",
             app.state.store_error,
         )
@@ -78,7 +84,7 @@ async def _retry_store(app: FastAPI) -> None:
     while app.state.store is None:
         await asyncio.sleep(STORE_RETRY_SECONDS)
         if await _open_store(app):
-            logging.getLogger("uvicorn.error").info("control plane database reachable")
+            log.info("control plane database reachable")
 
 
 @asynccontextmanager
@@ -93,6 +99,8 @@ async def lifespan(app: FastAPI):
     app.state.store_error = None
     app.state.store_retry = None
     app.state.setup_state = "closed"
+    if settings.secrets_dir:
+        SecretFiles(Path(settings.secrets_dir)).remove_partials()
     set_admin_groups([] if settings.control_plane_database_url else None)
     if settings.control_plane_database_url and not await _open_store(app):
         app.state.store_retry = asyncio.create_task(_retry_store(app))
@@ -127,6 +135,7 @@ app.include_router(internal_router)
 # that nothing handles, and Postgres quotes the failing row, which holds the document.
 app.add_exception_handler(psycopg.Error, _db_error)
 app.include_router(config_router)
+app.include_router(secrets_router)
 app.include_router(setup_router)
 
 # What works during a first run. The supervisor needs /internal, and the setup ends with a sign-in.
@@ -189,10 +198,58 @@ async def signin_page(request: Request):
     return templates.TemplateResponse(request, "signin.html", {})
 
 
+def _admin_session(request: Request) -> dict | None:
+    """The session of an admin who can use the configuration pages, or None."""
+    return dict(request.session) if app.state.store and require_admin(request) else None
+
+
+async def _settled_version() -> dict | None:
+    """The version that a sign-in goes through now, when every replica runs it."""
+    try:
+        return await app.state.store.settled_version() if app.state.store else None
+    except psycopg.Error as e:
+        log_error(e, " during a sign-in")
+        return None
+
+
+async def _sign_in_problem(
+    admin: SignedInAdmin, version: dict | None
+) -> tuple[str | None, bool]:
+    """Remember that the sign-in of this version lets an admin in, unless that is known. Gives the
+    reason when it doesn't count, and whether the person was refused as an admin."""
+    if not admin.is_admin:
+        return "The sign-in finished, but none of the admin groups is in it.", True
+    not_yet = "The sign-in finished, but it doesn't count yet, because "
+    if version is None:
+        return (f"{not_yet}the console couldn't confirm that every replica ran the active version "
+                "from the start of the sign-in to its end. Wait until Gateway pods shows that "
+                "version for every replica, then test again."), False
+    store = app.state.store
+    try:
+        digest = sign_in_digest(version["document"])
+        if digest != (await store.get_setup())["proven_sign_in"]:
+            await GatewayClient(bearer_token=admin.token).list_spend_limits(limit=1)
+            await store.set_proven_sign_in(digest)
+    except psycopg.Error as e:
+        log_error(e, " after a sign-in")
+        return f"{not_yet}the console's database gave no answer. Test again later.", False
+    except GatewayError as e:
+        log.warning("a new sign-in isn't proven, because the gateway didn't take it as an admin: "
+                    "%s", e.message)
+        if e.status_code in (401, 403):
+            return ("The sign-in finished, but the gateway refused it as an admin: "
+                    f"{e.message}"), True
+        return f"{not_yet}the gateway gave no answer after it: {e.message}", False
+    return None, False
+
+
 @app.post("/signin/start")
 async def signin_start(request: Request):
     client = GatewayClient()
     in_setup = setup_unlocked(request)
+    # An admin who is signed in tests the sign-in, and needs a way back when the test fails.
+    is_test = not in_setup and _admin_session(request) is not None
+    version = await _settled_version()
     try:
         device = await client.start_device_authorization()
     except GatewayError as e:
@@ -201,11 +258,10 @@ async def signin_start(request: Request):
             why = ("the gateway has had too many sign-ins from this console. Wait up to 10 "
                    "minutes, then try again.")
         return templates.TemplateResponse(request, "signin.html", {
-            "error": f"Could not start sign-in: {why}", "in_setup": in_setup})
-    _pending_devices[device.device_code] = {"device": device}
-    return templates.TemplateResponse(
-        request, "device_code.html", {"device": device, "admin": None, "in_setup": in_setup}
-    )
+            "error": f"Could not start sign-in: {why}", "in_setup": in_setup, "is_test": is_test})
+    _pending_devices[device.device_code] = {"device": device, "version": version and version["id"]}
+    return templates.TemplateResponse(request, "device_code.html", {
+        "device": device, "admin": None, "in_setup": in_setup, "is_test": is_test})
 
 
 @app.post("/signin/poll")
@@ -231,9 +287,14 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    _pending_devices.pop(device_code, None)
+    started = (_pending_devices.pop(device_code, None) or {}).get("version")
+    # Another version may have reached a replica meanwhile, and that one may have issued the token.
+    version = await _settled_version() if started else None
+    if version and version["id"] != started:
+        version = None
+    before = _admin_session(request)
     try:
-        admin = store_gateway_token(request, result["access_token"])
+        admin = store_gateway_token(request, result["access_token"], version and version["id"])
     except ValueError:
         return JSONResponse({"status": "error",
                              "message": "The gateway's answer holds no valid token"})
@@ -243,9 +304,17 @@ async def signin_poll(request: Request):
             "groups. Your identity provider can limit the groups that it sends.")})
     if setup_unlocked(request):                  # it also explains a wrong group
         return JSONResponse({"status": "complete", "redirect": "/setup/proof"})
-    if not admin.is_admin:
-        return JSONResponse({"status": "complete", "redirect": "/not-authorized"})
-    return JSONResponse({"status": "complete", "redirect": "/spend/dashboard"})
+    problem, is_refused = await _sign_in_problem(admin, version)
+    if before is None:
+        there = "/spend/dashboard" if admin.is_admin else "/not-authorized"
+        return JSONResponse({"status": "complete", "redirect": there})
+    if is_refused:                               # the old session can still roll back
+        request.session.clear()
+        request.session.update(before)
+        problem += (" You are still signed in as before, so don't sign out. Roll back to a "
+                    "version whose sign-in worked, or correct the groups, then test again.")
+    done = f"error={quote(problem)}" if problem else "success=The sign-in works"
+    return JSONResponse({"status": "complete", "redirect": f"/config?{done}"})
 
 
 @app.get("/signout")
@@ -499,34 +568,98 @@ async def spend_limits_delete(request: Request, spend_limit_id: str):
     return RedirectResponse("/spend/limits?success=Cap deleted", status_code=303)
 
 
-# ---- Model catalog (this page is the READ-ONLY served view) ----
+# ---- Served models (this page changes nothing) ----
 # The upstream sample's model page performed an AWS-side
 # write (ECS env update + redeploy). Here the catalog is a section of the
 # console's own versioned document and is EDITED at /config/models; this
-# page stays read-only because it shows what the gateway is actually serving,
-# from its own /v1/models.
+# page shows what the gateway is actually serving, from its own /v1/models, and
+# can send one short message to such a model.
+
+
+NOT_SHOWN = ("[The console can't read its folder for keys, so it can't check this text for them "
+             "and doesn't show it. The console's log names the file or folder.]")
+
+
+def _start_of(text: str, length: int) -> str:
+    """The start of a text from a model or its provider, on one line and without keys. Anthropic's
+    API, or a proxy in its place, can repeat one."""
+    # shortcut: a key without a known shape stays when only the gateway's environment holds it. The
+    # gateway sends the same text to all its clients. Upgrade when it hides such a key from them.
+    if not text.strip():
+        return ""
+    text = without_saved_keys(text)
+    if text is None:
+        return NOT_SHOWN
+    line = " ".join(redact(text).split())[:length]
+    return line.encode(errors="replace").decode()    # half of a character pair has no bytes
 
 
 @app.get("/models", response_class=HTMLResponse)
-async def models_page(request: Request, error: str = ""):
+async def models_page(request: Request, success: str = ""):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
 
-    load_error = error or None
+    error = None
     catalog = []
     try:
         client = GatewayClient(bearer_token=admin.token)
         catalog = await client.list_models()
     except GatewayError as e:
-        load_error = f"Could not load the model catalog: {e.message}"
+        error = f"Could not load the model catalog: {e.message}"
 
     return render(
         request,
         "models.html",
         active_nav="models",
         catalog=catalog,
-        error=load_error,
+        error=error,
+        success=success or None,
+    )
+
+
+@app.get("/models/test")
+async def models_test_address():
+    """The address bar shows this address after a test."""
+    return RedirectResponse("/models", status_code=303)
+
+
+@app.post("/models/test", response_class=HTMLResponse)
+async def models_test(request: Request, model: str = Form("")):
+    """The page itself and no redirect: an address ends up in logs, and the result can hold text
+    of a model provider."""
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+    if not same_origin(request):                 # the message would cost this person's own spend
+        page = render(request, "models.html", active_nav="models", catalog=[], error=WRONG_ORIGIN)
+        page.status_code = 403
+        return page
+
+    client = GatewayClient(bearer_token=admin.token)
+    catalog, error, success = [], None, None
+    try:
+        catalog = await client.list_models()
+        if model not in [m["id"] for m in catalog]:
+            error = "The gateway's list doesn't have this model. Choose another one."
+        elif text := _start_of(await client.send_test_message(model), 80):
+            success = f"{model} answered: {text}"
+        else:
+            success = (f"{model} answered, but without text, for example because the test allows "
+                       "only a few tokens and it used them all to think.")
+    except GatewayError as e:
+        what = f"The test of {model}" if catalog else "The test"    # else `model` is typed text
+        why = _start_of(e.message, 300) or f"the gateway gave no reason (HTTP {e.status_code})"
+        error = f"{what} failed: {why}"
+
+    return render(
+        request,
+        "models.html",
+        active_nav="models",
+        catalog=catalog,
+        chosen=model,
+        error=error,
+        success=success,
     )
 
 

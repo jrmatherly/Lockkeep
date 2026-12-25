@@ -116,7 +116,8 @@ class Supervisor:
         self.current_id: int | None = None
         self.last_error = ""
         # Canary verdict per candidate id, kept until the control plane accepts
-        # the report: a re-offered candidate is re-reported, never re-applied.
+        # the report: a re-offered candidate is re-reported, not re-applied. A good one counts
+        # only while the version runs.
         self._verdicts: dict[int, tuple[bool, str | None]] = {}
         # The running config is a candidate that the console hasn't accepted, and there was
         # nothing before it. If the console withdraws it, no active version replaces it.
@@ -260,6 +261,11 @@ class Supervisor:
 
     def _canary(self, candidate: dict) -> None:
         vid = candidate["id"]
+        # The gateway may have died since. Or, after a cancel, this replica went back to the active
+        # version, and somebody publishes the same version again. A good verdict must not make it
+        # active without a run.
+        if self._verdicts.get(vid, (False,))[0] and not self._runs(candidate["sha256"]):
+            del self._verdicts[vid]
         if vid not in self._verdicts:
             self.log(f"supervisor: canarying candidate v{vid}")
             first = self.current_text is None

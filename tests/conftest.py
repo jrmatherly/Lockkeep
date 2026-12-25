@@ -27,6 +27,8 @@ requires_db = pytest.mark.skipif(
 )
 
 ADMIN_GROUP = "11111111-2222-3333-4444-555555555555"
+# The admin groups in the two gateway fixtures. A publish needs one of the version's own groups.
+FIXTURE_GROUPS = ["authors", "00000000-0000-4000-8000-000000000004"]
 
 
 def gateway_token(claims: dict) -> str:
@@ -47,7 +49,8 @@ def session_cookie(claims: dict) -> str:
 
 
 def admin_claims() -> dict:
-    return {"sub": "admin-sub-1", "email": "admin@example.test", "groups": [ADMIN_GROUP]}
+    return {"sub": "admin-sub-1", "email": "admin@example.com",
+            "groups": [ADMIN_GROUP, *FIXTURE_GROUPS]}
 
 
 @pytest.fixture(autouse=True)

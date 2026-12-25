@@ -5,7 +5,7 @@ Adapted from aws-samples/sample-claude-apps-gateway-on-aws
 (admin-console/app/config.py, MIT-0; see NOTICE). Differences: the AWS-side
 model-catalog write path (ECS service update via boto3) is removed -- the
 catalog is a section of the console's own versioned document, edited at
-/config/models, so the /models page stays a READ-ONLY view of what the gateway
+/config/models, so the /models page changes nothing and shows what the gateway
 serves; and the admin groups come from that document too (app/auth.py).
 
 All values are read from environment variables so the same container image
@@ -87,8 +87,13 @@ class Settings(BaseSettings):
     # Empty = the console keeps no key and writes nothing to disk.
     secrets_dir: str = ""
 
-    # The code that opens the first setup. Empty = the console makes a random one and logs it.
+    # The code that opens the first setup, and a repair with `setup_reopen`. Empty = the console
+    # makes a random one and logs it.
     setup_token: str = ""
+
+    # A new value opens a finished setup again at the next start, to repair the sign-in and the
+    # admin groups. The end of the setup stores the value, and a used one opens nothing.
+    setup_reopen: str = ""
 
     @model_validator(mode="after")
     def _control_plane_pair(self):

@@ -29,6 +29,11 @@
       <p><a href="/setup/finish">Back to the setup</a></p>
       </div>
       {% endif %}
+      {% if is_test %}
+      <div class="signin-help">
+      <p><strong>You stay signed in if this test fails.</strong> The gateway's log says why a sign-in failed, after &ldquo;token exchange failed&rdquo;. <a href="/config">Back to Gateway config</a></p>
+      </div>
+      {% endif %}
     </div>
   </div>
 

@@ -23,10 +23,11 @@ messages, test data and pull requests.
 | `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
 | `app/control_plane/model.py` | Import, render and check of a whole document |
 | `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
-| `app/control_plane/setup_routes.py` | The pages of the first setup, up to the sign-in that ends it. The setup code opens them, because nobody is an admin yet |
+| `app/control_plane/setup_routes.py` | The pages of the first setup, up to the sign-in that ends it, and of a repair that `SETUP_REOPEN` opens. The setup code opens them, because no admin can sign in |
 | `app/control_plane/secret_files.py` | Pasted keys in `SECRETS_DIR`. A document holds only `${file:/secrets/…}` |
-| `app/control_plane/setup_document.py` | The answers of the first setup, and the document that they become |
-| `app/control_plane/setup_checks.py` | The checks of the first setup that need the network |
+| `app/control_plane/secrets_routes.py` | The page that replaces a pasted key or deletes an old file |
+| `app/control_plane/setup_document.py` | The answers of the first setup or of a repair, and the document that they become |
+| `app/control_plane/setup_checks.py` | The checks of the first setup and of a repair that need the network |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
 | `install.sh`, `compose.yaml` | A new install with one command. `docs/setup.md` is its guide |

@@ -1,6 +1,5 @@
 """The setup pages: who gets in, what is saved, and where a pasted key may appear."""
 import asyncio
-import hashlib
 import html
 import json
 import logging
@@ -10,7 +9,7 @@ import stat
 import time
 import types
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import psycopg
@@ -27,7 +26,7 @@ from app.control_plane.secret_files import SecretFiles
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
                                               build_document, missing_secrets)
 from app.control_plane.store import Store
-from app.gateway_client import GatewayClient, GatewayError
+from app.gateway_client import DeviceAuthorization, GatewayClient, GatewayError
 from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
 from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
                                        SIGN_INS)
@@ -89,6 +88,12 @@ def refused(r) -> str:
 def location(r) -> str:
     assert r.status_code == 303, (r.status_code, r.text)
     return r.headers["location"]
+
+
+def assert_finished(r) -> None:
+    """The first setup has ended, and the test of a model is next. A repair ends elsewhere."""
+    assert unquote(location(r)).startswith("/models?success=The setup is finished")
+    assert " " not in location(r)
 
 
 def request(origin: str | None, host: str = "localhost:8080") -> Request:
@@ -1053,12 +1058,29 @@ def canary(c: TestClient, failure: str | None = None) -> int:
     return version
 
 
-def sign_in(c: TestClient, *groups: str, issued: float = 60, **claims) -> str:
-    """Finish a sign-in at the gateway, `issued` seconds from now. Gives the page that follows."""
+def start_sign_in(c: TestClient) -> str:
+    """Gives the page with the code."""
+    async def start(self):
+        url = "https://gateway.example.com/device"
+        return DeviceAuthorization("device", "ABCD", url, url, 600, 5)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(GatewayClient, "start_device_authorization", start)
+        r = c.post("/signin/start")
+    assert r.status_code == 200
+    return r.text
+
+
+def sign_in(c: TestClient, *groups: str, **claims) -> str:
+    """Sign in at the gateway. Gives the page that follows."""
+    start_sign_in(c)
+    return finish_sign_in(c, *groups, **claims)
+
+
+def finish_sign_in(c: TestClient, *groups: str, issued: float = 60, **claims) -> str:
+    """The gateway issues the token `issued` seconds from now."""
     async def token(self, device_code):
         return {"access_token": gateway_token({
             "sub": "person-1", "groups": list(groups), "iat": time.time() + issued, **claims})}
-    main._pending_devices["device"] = {}
     with pytest.MonkeyPatch.context() as m:
         m.setattr(GatewayClient, "poll_token", token)
         r = c.post("/signin/poll", json={"device_code": "device"}).json()
@@ -1335,6 +1357,10 @@ def test_a_failure_without_its_text_says_where_to_look(first_run, gateway, monke
     ("claude gateway: expected 200 OK, got: 404 Not Found", "address"),
     ("claude gateway: could not connect to Postgres: Failed", "GATEWAY_POSTGRES_URL"),
     ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "SECRETS_DIR"),
+    # In a repair, the folder is right, and the file is lost.
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'",
+     'first line below that starts with "claude gateway: ENOENT"'),
+    ("claude gateway: ENOENT: no such file or directory, open '/secrets/x.1'", "Get back in"),
     ("claude gateway: expected 200 OK, got: 502 Bad Gateway", None),
     ("claude gateway: expected 200 OK, got: 503 Service Unavailable", None),
     ("claude gateway: undefined env var in config: X", "variable"),
@@ -1357,8 +1383,9 @@ def test_the_proof_finishes_the_setup_for_good(gateway):
         answer_all(c)
         publish(c)
         canary(c)
+        assert "test message to a model" in c.get("/setup/finish").text
         assert sign_in(c, "admins", "other") == "/setup/proof"
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
         assert gateway.bearers == [f"Bearer {gateway_token_of(c)}"]
         assert auth.SESSION_KEY_UNLOCK not in session_of(c)
         with psycopg.connect(TEST_DB) as conn:
@@ -1384,13 +1411,17 @@ def gateway_token_of(c: TestClient) -> str:
     return session_of(c)[auth.SESSION_KEY_TOKEN]
 
 
-def test_the_digest_covers_the_whole_sign_in_section_and_nothing_else():
+def test_the_digest_covers_what_decides_a_sign_in_and_nothing_else():
     oidc = {"issuer": "https://id.example.com", "client_id": "é"}
-    digest = setup_routes.sign_in_digest({"gateway": {"oidc": oidc}})
-    assert digest == hashlib.sha256(json.dumps(oidc, sort_keys=True).encode()).hexdigest()
-    turned = {"gateway": {"oidc": dict(reversed(oidc.items())), "admin": 1}, "site": 1}
-    assert setup_routes.sign_in_digest(turned) == digest
-    assert setup_routes.sign_in_digest({"gateway": {"oidc": {**oidc, "scopes": []}}}) != digest
+    listen = {"public_url": "https://gateway.example.com", "port": 8080}
+    digest = setup_routes.sign_in_digest({"gateway": {"oidc": oidc, "listen": listen}})
+    assert re.fullmatch("[0-9a-f]{64}", digest)
+    for same in ({"oidc": dict(reversed(oidc.items())), "listen": listen, "admin": 1},
+                 {"oidc": oidc, "listen": {**listen, "port": 1, "trusted_proxies": ["x"]}}):
+        assert setup_routes.sign_in_digest({"gateway": same, "site": 1}) == digest
+    for other in ({"oidc": {**oidc, "scopes": []}, "listen": listen}, {"oidc": oidc},
+                  {"oidc": oidc, "listen": {"public_url": "https://other.example.com"}}):
+        assert setup_routes.sign_in_digest({"gateway": other}) != digest
 
 
 @requires_db
@@ -1437,7 +1468,7 @@ def test_a_refused_person_sees_both_lists(gateway, status_code, groups, wanted, 
         publish(c)
         canary(c)
         sign_in(c, "right", issued=120)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1473,7 +1504,7 @@ def test_a_sign_in_from_before_the_publish_proves_nothing(gateway):
         sign_in(c, "admins", issued=-60)
         r = c.get("/setup/proof")
         assert "before the gateway started with these answers" in refused(r)
-        assert "the clocks of the gateway and the database differ" in refused(r)
+        assert "clock differs from the clock of the database or of the console" in refused(r)
         assert 'action="/signin/start"' in r.text and gateway.bearers == []
         assert_open(c)
 
@@ -1487,7 +1518,7 @@ def test_the_proof_uses_the_groups_of_the_active_version(gateway):
         canary(c)
         sign_in(c, "admins")
         auth.set_admin_groups(["older"])
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1497,7 +1528,7 @@ def test_a_token_without_its_time_is_left_to_the_gateway(gateway):
         publish(c)
         canary(c)
         sign_in(c, "admins", iat=None)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
         assert len(gateway.bearers) == 1
 
 
@@ -1528,7 +1559,7 @@ def test_nobody_finishes_with_a_change_that_the_gateway_does_not_have(gateway, c
         publish(c)
         canary(c)
         sign_in(c, "admins", "new", issued=120)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1544,7 +1575,7 @@ def test_the_proof_names_a_folder_for_keys_that_can_not_be_read(first_run, gatew
         assert "runs with your answers" not in r.text          # nobody can tell
         assert_open(c)
         monkeypatch.setattr(main.settings, "secrets_dir", str(first_run))
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1570,27 +1601,13 @@ def test_the_setup_ends_when_the_database_stored_its_end_and_lost_the_answer(
         r = c.get("/setup/proof")
         assert r.status_code == 503 and 'href="/setup/proof">Try again' in r.text
         monkeypatch.setattr(store, "complete_setup", complete)
-        assert location(c.request(method, path, data=data)) == "/spend/dashboard"
+        assert_finished(c.request(method, path, data=data))
         assert auth.SESSION_KEY_UNLOCK not in session_of(c)
         assert c.get("/setup").status_code == 404
         assert c.get("/config").status_code == 200         # the person who has proven it is in
     assert answers() == {} and states() == [(1, "active", "setup")]
     assert set(first_run.iterdir()) == files
     assert [a for a, in rows("action", "audit_events")].count("setup_complete") == 1
-
-
-@requires_db
-def test_a_reopened_setup_stays_open_although_its_row_is_finished(gateway):
-    with client() as c:
-        answer_all(c)
-        set_completed("now()")
-        c.app.state.setup_state = "reopened"
-        assert location(c.get("/setup")) == "/setup/organization"
-        answer_all(c)
-        publish(c)
-        assert states() == [(1, "candidate", "setup")]
-        canary(c)
-        assert "sign in" in refused(c.get("/setup/proof")).lower()
 
 
 @requires_db
@@ -1610,7 +1627,7 @@ def test_a_gateway_that_does_not_answer_refuses_nobody(gateway, answer):
         assert 'href="/setup/proof"' in r.text and "<gateway>" not in r.text
         assert_open(c)
         gateway.answer = lambda: httpx.Response(200, json=NO_LIMITS)
-        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert_finished(c.get("/setup/proof"))
 
 
 @requires_db
@@ -1688,3 +1705,483 @@ def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
         page = c.post("/signin/start").text
         assert "10 minutes" in page and 'href="/setup/finish"' in page
         assert 'http-equiv="refresh"' not in page
+
+
+# ---- a finished setup that is opened again ----
+
+DAY = "2026-12-24"
+REPAIR_PAGES = ("sign_in", "people", "finish")
+
+
+@pytest.fixture
+def finished(first_run, gateway):
+    """A console whose first setup has ended with version 1. Gives the folder for keys."""
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        assert_finished(c.get("/setup/proof"))
+    gateway.bearers.clear()
+    return first_run
+
+
+def reopen(monkeypatch, value: str = DAY) -> None:
+    monkeypatch.setattr(main.settings, "setup_reopen", value)
+
+
+def setup_row(columns: str) -> tuple:
+    with psycopg.connect(TEST_DB) as conn:
+        return conn.execute(f"SELECT {columns} FROM control_plane.setup").fetchone()
+
+
+def newest() -> dict:
+    return rows("document", "config_versions")[-1][0]
+
+
+def change_active(path: str, value) -> None:
+    """What `psql` does: a change of the active version that no page made."""
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.config_versions SET document = "
+                     "jsonb_set(document::jsonb, %s, %s)::json WHERE state = 'active'",
+                     (path, json.dumps(value)))
+
+
+@requires_db
+def test_a_new_value_opens_the_finished_setup_for_a_repair(finished, monkeypatch, caplog):
+    before = newest()
+    reopen(monkeypatch, f" {DAY} ")
+    with client() as c:
+        assert "SETUP_REOPEN" in caplog.text and "isn't set up yet" not in caplog.text
+        assert CODE not in caplog.text and "SETUP_TOKEN" in caplog.text
+        # Everybody else keeps working.
+        c.cookies.set("session", session_cookie({"sub": "u", "groups": ["admins"]}),
+                      domain="localhost.local")
+        assert c.get("/config").status_code == 200
+        assert location(c.get("/")) == "/spend/dashboard"
+        assert "Repair" in c.get("/setup").text
+        unlock(c)
+        assert location(c.get("/setup")) == "/setup/finish"
+        for step in set(STEPS) - {"sign_in", "people"}:
+            assert c.get(f"/setup/{step}").status_code == 404
+            assert save(c, step).status_code == 404
+        pages = {p: c.get(f"/setup/{p}") for p in REPAIR_PAGES}
+        for name, page in pages.items():
+            assert page.status_code == 200, name
+            for step in set(STEPS) - {"sign_in", "people"}:
+                assert f"/setup/{step}" not in page.text, (name, step)
+            assert "Every other setting stays" in page.text, name
+            assert "for good" not in page.text and "first setup" not in page.text.lower()
+        assert 'value="example-client"' in pages["sign_in"].text
+        assert "https://gateway.example.com/oauth/callback" in pages["sign_in"].text
+        assert "admins</textarea>" in pages["people"].text
+        assert "example-client" in pages["finish"].text and "admins" in pages["finish"].text
+
+        assert answers() == {}
+        r = save(c, "sign_in", issuer="https://id.example.com", client_id="right-client")
+        assert location(r) == "/setup/people"
+        assert set(answers()) == {"sign_in", "people"}
+        assert location(save(c, "people", admin_groups="right")) == "/setup/finish"
+        assert "doesn't have your last change" in c.get("/setup/finish").text
+        publish(c)
+        assert rows("id, state, created_by, note", "config_versions")[-1] == (
+            2, "candidate", "setup", "setup reopened")
+        new = newest()
+        assert new["gateway"]["oidc"] == {**before["gateway"]["oidc"],
+                                          "client_id": "right-client"}
+        assert new["gateway"]["admin"] == {"admin_groups": ["right"]}
+        assert {k: json.dumps(v) for k, v in new.items() if k != "gateway"} == {
+            k: json.dumps(v) for k, v in before.items() if k != "gateway"}
+        assert "data-setup-wait" in c.get("/setup/finish").text
+        canary(c)
+        assert sign_in(c, "right") == "/setup/proof"
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert setup_row("answers, reopened_with, proven_sign_in, completed_by") == (
+            {}, DAY, setup_routes.sign_in_digest(new), "oidc:person-1")
+        assert c.get("/setup").status_code == 404
+    caplog.clear()
+    with client() as c:                                # the same value again
+        assert c.get("/setup").status_code == 404 and "SETUP_REOPEN" not in caplog.text
+    reopen(monkeypatch, "2026-12-25")
+    with client() as c:
+        assert c.get("/setup").status_code == 200
+
+
+@requires_db
+def test_a_restart_before_the_proof_opens_the_repair_again_with_its_answers(
+        finished, monkeypatch, caplog):
+    reopen(monkeypatch)
+    for start in range(2):
+        with client() as c:
+            unlock(c)
+            if not start:
+                save(c, "people", admin_groups="right")
+            assert "right</textarea>" in c.get("/setup/people").text
+    assert caplog.text.count("SETUP_REOPEN") == 2
+    # An abandoned repair must not come back later, over newer settings.
+    reopen(monkeypatch, "")
+    with client() as c:
+        assert c.get("/setup").status_code == 404
+    assert answers() == {}
+
+
+@requires_db
+def test_a_repair_without_a_set_code_logs_a_new_one(finished, monkeypatch, caplog):
+    monkeypatch.setattr(main.settings, "setup_token", "")
+    reopen(monkeypatch)
+    with client() as c:
+        code = re.search(r"setup code: (\S+)", caplog.text)[1]
+        assert location(unlock(c, code)) == "/setup"
+        assert "isn't set up yet" not in caplog.text
+
+
+@requires_db
+def test_without_an_active_version_there_is_nothing_to_repair(first_run, monkeypatch, caplog):
+    set_completed("now()")
+    reopen(monkeypatch)
+    with client() as c:
+        assert c.get("/setup").status_code == 404
+    assert "SETUP_REOPEN" in caplog.text and "no version is active" in caplog.text
+
+
+@requires_db
+def test_the_first_run_uses_the_value_up(first_run, gateway, monkeypatch):
+    reopen(monkeypatch)
+    with client() as c:
+        assert location(c.get("/config")) == "/setup"
+        answer_all(c)
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        assert_finished(c.get("/setup/proof"))
+    with client() as c:
+        assert c.get("/setup").status_code == 404
+    assert setup_row("reopened_with") == (DAY,)
+
+
+@requires_db
+def test_a_way_in_that_was_repaired_at_the_provider_needs_only_a_new_sign_in(
+        finished, gateway, monkeypatch):
+    """Also when a person made the active version."""
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.config_versions SET created_by = 'oidc:x', "
+                     "published_at = now() - interval '1 hour'")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/finish").text
+        assert 'action="/signin/start"' in page and 'action="/setup/publish"' not in page
+        sign_in(c, "admins", issued=-60)               # after the publish, before the repair
+        r = c.get("/setup/proof")
+        assert "before" in refused(r) and "opened again" in refused(r) and gateway.bearers == []
+        assert setup_row("reopened_with") == (None,)
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+    assert setup_row("reopened_with") == (DAY,) and states() == [(1, "active", "oidc:x")]
+
+
+@requires_db
+def test_a_failed_version_of_a_person_does_not_hold_a_repair_up(finished, monkeypatch):
+    async def fails():
+        s = await Store.open(TEST_DB)
+        v = await s.get_active()
+        await s.create_version(v["document"], v["rendered"], "sha", "oidc:other", "")
+        await s.submit_candidate(2)
+        await s.claim_candidate("p")
+        await s.report_candidate(2, "p", False, "claude gateway: of a person")
+        await s.record_pod("p", v["rendered_sha"], v["id"])       # it went back
+        await s.close()
+    asyncio.run(fails())
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/finish").text
+        assert "of a person" not in page and 'action="/signin/start"' in page
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_the_sign_in_of_a_repair_does_not_promise_the_old_session(finished, monkeypatch):
+    """It replaces the session, also the one of an admin."""
+    reopen(monkeypatch)
+    with client() as c:
+        c.cookies.set("session", session_cookie({"sub": "u", "groups": ["admins"]}),
+                      domain="localhost.local")
+        assert "You stay signed in" in start_sign_in(c)
+        unlock(c)
+        page = start_sign_in(c)
+        assert "Back to the setup" in page and "You stay signed in" not in page
+
+
+@requires_db
+def test_a_sign_in_from_before_the_repaired_version_proves_nothing(finished, gateway, monkeypatch):
+    reopen(monkeypatch)
+    with client() as c:
+        c.app.state.setup_opened_at -= 3600
+        unlock(c)
+        save(c, "people", admin_groups="right")
+        publish(c)
+        canary(c)
+        sign_in(c, "right", issued=-60)
+        assert "before" in refused(c.get("/setup/proof")) and gateway.bearers == []
+        sign_in(c, "right")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+def replica_q(c: TestClient, version: int) -> None:
+    """A second replica says that it runs this version."""
+    sha = dict(rows("id, rendered_sha", "config_versions"))[version]
+    c.get("/internal/config/active", params={"pod": "q", "current_sha": sha}, headers=SUPERVISOR)
+
+
+@requires_db
+@pytest.mark.parametrize("behind", ["all along", "at the start", "at the end", "at the proof"])
+def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
+        finished, gateway, monkeypatch, behind):
+    """The sign-in may have gone through the replica that still has the old settings."""
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        replica_q(c, 1)
+        save(c, "sign_in", client_id="wrong-client")
+        publish(c)
+        assert canary(c) == 2
+        page = c.get("/setup/finish").text
+        assert "Not every replica runs this version yet" in page
+        assert 'action="/signin/start"' not in page and 'href="/setup/finish">Check' in page
+        if behind in ("at the end", "at the proof"):
+            replica_q(c, 2)
+        start_sign_in(c)
+        replica_q(c, 2 if behind in ("at the start", "at the proof") else 1)
+        finish_sign_in(c, "admins")
+        if behind != "all along":
+            replica_q(c, 1 if behind == "at the proof" else 2)
+        said = refused(c.get("/setup/proof"))
+        assert ("Not every replica runs this version yet" in said) == (
+            behind in ("all along", "at the proof"))
+        assert ("You signed in before" in said) == (behind in ("at the start", "at the end"))
+        assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
+        replica_q(c, 2)
+        assert 'action="/signin/start"' in c.get("/setup/finish").text
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_the_first_setup_does_not_wait_for_every_replica(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        c.get("/internal/config/active", params={"pod": "q"}, headers=SUPERVISOR)
+        assert 'action="/signin/start"' in c.get("/setup/finish").text
+        sign_in(c, "admins")
+        assert_finished(c.get("/setup/proof"))
+
+
+@requires_db
+def test_a_mistake_in_a_setting_that_no_page_shows_can_be_repaired(finished, monkeypatch):
+    before = newest()
+    change_active("{gateway,oidc,allowed_email_domains}", ["private.example"])
+    change_active("{gateway,oidc,email_claim}", "private-claim")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/sign_in").text
+        box = re.search(r'<input type="checkbox"[^>]*name="leave_out"[^>]*>', page)[0]
+        assert "checked" not in box and "more people can sign in" in page
+        assert "allowed_email_domains, email_claim" in page
+        assert "private.example" not in page and "private-claim" not in page
+        assert "Other settings that stay" in c.get("/setup/finish").text
+        assert location(save(c, "sign_in", leave_out="on")) == "/setup/people"
+        assert answers()["sign_in"]["leave_out"] is True
+        assert " checked" in re.search(r'<input[^>]*name="leave_out"[^>]*>',
+                                       c.get("/setup/sign_in").text)[0]
+        page = c.get("/setup/finish").text
+        assert "Other settings that stay" not in page
+        assert "allowed_email_domains, email_claim" in page and "more people can sign in" in page
+        assert "another provider" not in page and "private" not in page
+        publish(c)
+        canary(c)
+        assert newest() == before
+        assert 'name="leave_out"' not in c.get("/setup/sign_in").text
+        assert "allowed_email_domains" not in c.get("/setup/finish").text
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_an_admin_group_that_locks_everybody_out_can_be_repaired(finished, monkeypatch):
+    change_active("{gateway,admin,admin_groups}", ["${ADMINS}"])
+    before = newest()
+    reopen(monkeypatch)
+    with client() as c:
+        assert sign_in(c, "admins") == "/not-authorized"
+        unlock(c)
+        assert location(c.get("/setup")) == "/setup/people"
+        assert "${ADMINS}</textarea>" in c.get("/setup/people").text
+        assert "must not hold" in refused(c.post("/setup/publish"))
+        save(c, "people")
+        publish(c)
+        canary(c)
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+        assert c.get("/config").status_code == 200
+    before["gateway"]["admin"]["admin_groups"] = ["admins"]
+    assert newest() == before
+
+
+@requires_db
+def test_a_repair_starts_from_the_version_that_is_active_when_it_publishes(finished, monkeypatch):
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        save(c, "people", admin_groups="right")
+        change_active("{gateway,session,ttl_hours}", 3)   # an admin publishes meanwhile
+        publish(c)
+    assert newest()["gateway"]["session"]["ttl_hours"] == 3
+    assert newest()["gateway"]["admin"] == {"admin_groups": ["right"]}
+
+
+@requires_db
+def test_a_repair_waits_for_the_version_of_a_person(finished, gateway, monkeypatch):
+    reopen(monkeypatch)
+
+    async def other():
+        s = await Store.open(TEST_DB)
+        v = await s.get_active()
+        await s.create_version(v["document"], v["rendered"], "sha", "oidc:other", "")
+        await s.submit_candidate(2)
+        await s.close()
+    asyncio.run(other())
+    with client() as c:
+        unlock(c)
+        sign_in(c, "admins")
+        assert "Wait" in refused(c.get("/setup/proof")) and gateway.bearers == []
+        save(c, "people", admin_groups="right")
+        assert "Another version waits" in refused(c.post("/setup/publish"))
+
+
+@requires_db
+def test_a_refused_repair_can_not_be_finished_with_the_old_version(
+        finished, gateway, monkeypatch):
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        save(c, "people", admin_groups="right")
+        publish(c)
+        canary(c, "claude gateway: something new")
+        assert "something new" in c.get("/setup/finish").text
+        save(c, "people")                              # as in the active version
+        sign_in(c, "admins")
+        assert "doesn't have your last change" in refused(c.get("/setup/proof"))
+        assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
+
+
+@requires_db
+def test_a_pasted_client_secret_replaces_a_certificate_and_the_page_says_so(
+        finished, monkeypatch):
+    change_active("{gateway,oidc,client_assertion}", {
+        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
+    change_active("{gateway,oidc,token_endpoint_auth_method}", "private_key_jwt")
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("UPDATE control_plane.config_versions SET document = "
+                     "(document::jsonb #- '{gateway,oidc,client_secret}')::json")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        assert "replaces the certificate" not in c.get("/setup/finish").text
+        assert "paste here replaces the certificate" in c.get("/setup/sign_in").text
+        assert location(save(c, "sign_in", paste_client_secret=KEY)) == "/setup/people"
+        page = c.get("/setup/finish").text
+        assert "replaces the certificate" in page and "another provider" not in page
+        assert "If you need one of them" not in page     # one alone would be refused
+        assert "client_assertion, token_endpoint_auth_method" in page
+        publish(c)
+        assert canary(c) == 2
+        oidc = newest()["gateway"]["oidc"]
+        assert "client_secret" in oidc and "client_assertion" not in oidc
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_a_new_server_needs_its_own_key_and_the_page_says_what_goes(
+        finished, gateway, monkeypatch):
+    old = newest()["gateway"]["oidc"]["client_secret"]
+    change_active("{gateway,oidc,groups_jsonpath}", "$.x")
+    change_active("{gateway,oidc,allowed_email_domains}", ["example.com"])
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/finish").text
+        assert "groups_jsonpath" in page and "don't fit" not in html.unescape(page)
+        assert "keep the one that the gateway uses" in c.get("/setup/sign_in").text
+        assert "All saved" not in page and "OIDC_CLIENT_SECRET" not in page
+        save(c, "sign_in", issuer="https://new.example.com")
+        page = html.unescape(c.get("/setup/finish").text)
+        assert re.search(r"don't fit.*groups_jsonpath", page)
+        assert "OIDC_CLIENT_SECRET" in page and 'href="/setup/sign_in"' in page
+        assert "keep the one that the gateway uses" not in c.get("/setup/sign_in").text
+        assert location(c.get("/setup")) == "/setup/sign_in"
+        assert "OIDC_CLIENT_SECRET" in refused(c.post("/setup/publish"))
+        save(c, "sign_in", issuer="https://new.example.com", paste_client_secret=KEY)
+        assert "All saved" not in c.get("/setup/finish").text
+        publish(c)
+        new = newest()["gateway"]["oidc"]
+        assert new["client_secret"] != old and new["client_secret"].startswith("${file:")
+        assert "groups_jsonpath" not in new and new["allowed_email_domains"] == ["example.com"]
+
+
+@requires_db
+def test_a_repair_without_a_folder_names_the_variable(finished, gateway, monkeypatch):
+    monkeypatch.setattr(main.settings, "secrets_dir", "")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/sign_in").text
+        assert "OIDC_CLIENT_SECRET" in page and "/setup/secrets" not in page
+        save(c, "sign_in", issuer="https://new.example.com")
+        assert "OIDC_CLIENT_SECRET" in c.get("/setup/finish").text
+        publish(c)
+        assert newest()["gateway"]["oidc"]["client_secret"] == "${OIDC_CLIENT_SECRET}"
+
+
+@requires_db
+@pytest.mark.parametrize("method, path, data", [
+    ("GET", "/setup/proof", None), ("GET", "/setup", None), ("POST", "/setup/publish", None),
+    ("POST", "/setup/people", PEOPLE)])
+def test_a_repair_ends_when_the_database_stored_its_end_and_lost_the_answer(
+        finished, monkeypatch, method, path, data):
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        store = c.app.state.store
+        complete = store.complete_setup
+
+        async def lose(*args):
+            await complete(*args)
+            raise psycopg.OperationalError("connection lost")
+        monkeypatch.setattr(store, "complete_setup", lose)
+        sign_in(c, "admins")
+        assert c.get("/setup/proof").status_code == 503
+        assert location(c.request(method, path, data=data)) == "/spend/dashboard"
+        assert c.get("/setup").status_code == 404
+    assert answers() == {} and states() == [(1, "active", "setup")]
+
+
+@requires_db
+@pytest.mark.parametrize("group, status_code", [("other", 200), ("admins", 403)])
+def test_a_person_whom_the_gateway_refuses_does_not_end_a_repair(
+        finished, gateway, monkeypatch, group, status_code):
+    if status_code != 200:
+        gateway.answer = refusal(status_code)
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        sign_in(c, group)
+        r = c.get("/setup/proof")
+        assert refused(r) and 'id="your-groups"' in r.text
+        assert c.get("/setup/people").status_code == 200
+    assert setup_row("reopened_with") == (None,)

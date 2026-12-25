@@ -55,6 +55,7 @@ DEFAULT_SESSION_SECONDS = 8 * 60 * 60
 SESSION_KEY_TOKEN = "gateway_token"  # nosec B105
 SESSION_KEY_EXPIRES_AT = "gateway_token_expires_at"
 SESSION_KEY_UNLOCK = "setup_unlocked"
+SESSION_KEY_SIGN_IN_VERSION = "setup_sign_in_version"
 
 _PORTS = {"http": 80, "https": 443}
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
@@ -68,11 +69,12 @@ class TokenTooLarge(Exception):
     """The session cookie for this token would be longer than a browser takes."""
 
 
-def _stored_groups(document: dict) -> list[str]:
-    """What `gateway.admin.admin_groups` holds, or [] when it is malformed."""
+def _stored_groups(document: dict, section: str = "admin",
+                   key: str = "admin_groups") -> list[str]:
+    """What this list in a section of `gateway` holds, or [] when it is malformed."""
     node: Any = document
-    for key in ("gateway", "admin", "admin_groups"):
-        node = node.get(key) if isinstance(node, dict) else None
+    for name in ("gateway", section, key):
+        node = node.get(name) if isinstance(node, dict) else None
     return [g for g in node if isinstance(g, str) and g] if isinstance(node, list) else []
 
 
@@ -80,6 +82,41 @@ def admin_groups_of(document: dict) -> list[str]:
     """The groups that `gateway.admin.admin_groups` names. A `${NAME}` reference is left out,
     because only the gateway knows its value."""
     return [g for g in _stored_groups(document) if "${" not in g]
+
+
+MOVE_ON = ("To move to another group, domain or provider, list the old and the new one together, "
+           "publish that and sign in through the new settings. Then remove the old one")
+
+
+def lockout_problem(document: dict, groups: list[str], email: str | None = None) -> str | None:
+    """Why a person with these groups and this email address couldn't use the console any more
+    after this version, or None. The text ends up in a URL, so it names the setting and no
+    value."""
+    mine = {g for g in groups if isinstance(g, str)} if isinstance(groups, list) else set()
+    admins = _stored_groups(document)
+    if any("${" in g for g in admins):
+        return ("admin.admin_groups has a ${NAME} reference, and only the gateway knows its "
+                "value, so write the group names out")
+    if not mine & set(admins):
+        return ("admin.admin_groups has none of your groups, so this version would lock you out "
+                f"of the console. {MOVE_ON}")
+    allowed = _stored_groups(document, "oidc", "allowed_groups")
+    if allowed and not mine & set(allowed):
+        if any("${" in g for g in allowed):
+            return ("oidc.allowed_groups has a ${NAME} reference and none of your groups, so the "
+                    "console can't tell whether you could sign in again. Add one of your groups, "
+                    "or write the group names out")
+        return ("oidc.allowed_groups has none of your groups, so the gateway would refuse your "
+                f"next sign-in. {MOVE_ON}")
+    domains = _stored_groups(document, "oidc", "allowed_email_domains")
+    if (isinstance(email, str) and "@" in email and domains
+            and not any("${" in d for d in domains)):
+        # As the gateway compares them: the whole domain, without case, spaces or one leading @.
+        allowed = {d.strip().removeprefix("@").lower() for d in domains}
+        if email.rpartition("@")[2].lower() not in allowed:
+            return ("oidc.allowed_email_domains doesn't have the domain of your email address, so "
+                    f"the gateway would refuse your next sign-in. {MOVE_ON}")
+    return None
 
 
 def admin_groups() -> list[str]:
@@ -183,7 +220,8 @@ def get_signed_in_admin(request: Request) -> SignedInAdmin | None:
         return None
 
 
-def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
+def store_gateway_token(request: Request, token: str, version: int | None = None) -> SignedInAdmin:
+    """Sign the person in. `version` is what every replica ran during the sign-in, if known."""
     claims = decode_jwt_payload_unverified(token)
     exp = claims.get("exp")
     if not isinstance(exp, (int, float)):
@@ -193,6 +231,7 @@ def store_gateway_token(request: Request, token: str) -> SignedInAdmin:
     # The last step of the setup is a sign-in, and the setup goes on after it.
     if unlock := request.session.get(SESSION_KEY_UNLOCK):
         session[SESSION_KEY_UNLOCK] = unlock
+        session[SESSION_KEY_SIGN_IN_VERSION] = version
     if _cookie_bytes(session) > COOKIE_MAX_BYTES:
         raise TokenTooLarge
     request.session.clear()

@@ -144,7 +144,7 @@ You can add more than one provider. The gateway uses the first one, and goes to 
 
 **What was tried.** Real answers from a model came back through a proxy that works like Anthropic's API. The other
 rows follow [Anthropic's reference](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams), and
-are untested here.
+are untested here. After the setup, you can send a test message to see whether yours answers.
 
 ## 7. Extras and keys
 
@@ -165,8 +165,8 @@ page shows it again.
 4. Check that both pages show the same code, and select **This matches my device — continue**.
 5. Sign in with your own account.
 
-The first tab continues by itself and opens **Effective spend**. You are signed in as an admin, and the setup
-pages are gone.
+The first tab continues by itself and opens **Served models**. You are signed in as an admin, and the setup pages
+are gone.
 
 If you aren't in the admin group, the page shows the groups from your sign-in beside the group that you entered.
 Correct the group on **People**, start the gateway again, and sign in again.
@@ -183,8 +183,12 @@ docker compose logs gateway | grep "token exchange failed"
 
 ## What to do next
 
-**Send a first message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
-now. On your own computer, add these two settings to `~/.claude/settings.json`:
+**Send a test message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
+now. On **Served models**, choose a model and select **Send a test message**. It costs a few tokens. The page shows
+the start of the answer, or the gateway's own error. If a key is wrong, replace it on
+[Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more.
+
+**Use Claude Code with it.** On your own computer, add these two settings to `~/.claude/settings.json`:
 
 ```json
 {
@@ -200,10 +204,12 @@ set them.
 Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
 
-**Set a spend limit.** [Sign in and manage spend](console.md) describes the pages.
+**Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 
 **Change a setting later.** [Which configuration page to use](configuration-pages.md) helps you choose the page,
-and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway.
+and [Publish a configuration](publish-runbook.md) describes how a change reaches the gateway. A new model provider also
+needs its key: see [Add a key](configuration-pages.md#add-a-key). If a change ever locks out every admin, see
+[Get back in](#get-back-in).
 
 ## Use an https address
 
@@ -264,9 +270,122 @@ Whoever controls the console can change what runs on people's computers, so let 
    the `X-Forwarded-For` header. Without this, everybody shares one limit on sign-ins, just when everybody has to
    sign in again. Then select **Save draft**.
 4. Select **Publish** next to the new version, and wait until it is `active`.
-5. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
-6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
+5. The top of the page now says that nobody has signed in with the new version yet. Select **Test sign-in** there, and
+   sign in. Go on only when this message is gone. If the sign-in fails, select **Roll back to version N**. The next step
+   ends your session, and [Get back in](#get-back-in) can't correct the gateway's address.
+6. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
+7. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
    address is a part of each sign-in.
+
+## Get back in
+
+A mistake in the sign-in or in the admin group can lock out every admin. You can then open the setup again and
+repair it. You need nothing but access to the computer that runs Lockkeep.
+
+1. In the folder `Lockkeep`, add a line with today's date to `.env`, and start Lockkeep again:
+
+   ```bash
+   echo "SETUP_REOPEN=$(date +%F)" >> .env
+   ./install.sh
+   ```
+
+   If you repair it twice on one day, write another value, such as `2027-01-31-b`.
+2. Open `http://localhost:8090/setup`, or `/setup` at your own address for the console. Enter the setup code, which
+   the command prints.
+3. The page shows the sign-in and the admin group that the gateway uses now. Select **Change** next to what is
+   wrong, correct it, and select **Start the gateway with these answers**. If the mistake was at your provider and
+   you corrected it there, leave this step out.
+4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
+   accepts you as an admin, the pages close again, and the console opens **Effective spend**. With several gateway
+   replicas, the button appears when each of them runs the version. A replica that is gone still counts for 10 minutes.
+
+**Everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
+are signed in keep working, except that the gateway restarts once when you change something.
+
+- An address on the same server keeps the client secret, unless you paste a new one. If the gateway signs in with a
+  certificate, a client secret that you paste replaces it. A provider on another server needs its own secret. The last
+  page names the settings that the new version leaves out because of that.
+- **Leave out what this page doesn't ask for** on **Sign-in** is for a mistake in another setting of the sign-in, such
+  as `allowed_email_domains`, `groups_jsonpath` or `discovery_url`. The page lists their names. If you tick the box,
+  the new version has none of them, and you can add the right ones on **Gateway config** later. Without
+  `allowed_email_domains`, more people can sign in. If you don't tick it, they stay. With a provider on another
+  server, only `allowed_email_domains` stays.
+- The pages take no `${NAME}` reference. If the client ID or a group is one, type its value.
+- **An old group can stop the move to another provider.** While **Who may use Claude** has a list, each group in a
+  policy or in a grant on **MCP catalog** must be in it, or the console refuses the version. Add the old group to that
+  list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
+  your provider can then use Claude. After the repair, replace the old group in the policy or the grant, and then
+  correct the list.
+- The used value can stay in `.env`. Only a new value opens the setup again. Until somebody has finished the repair,
+  each start opens it.
+
+Without `install.sh`, set `SETUP_REOPEN` on the console and restart it. The code is the value of `SETUP_TOKEN`, or
+the console writes a new one to its log.
+
+**What this can't correct:** a wrong address of the gateway (`listen.public_url`) and a wrong range in
+`access_control`. Both can stop the sign-in that ends the repair.
+
+- If an admin is still signed in to the console, select **Roll back to this** on the version before the mistake. The
+  configuration pages work without the gateway.
+- If nobody is, make that version active again in the database. List the versions first:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -c \
+    "SELECT id, state, published_at, note FROM control_plane.config_versions ORDER BY id DESC LIMIT 20"
+  ```
+
+  If a version is `candidate`, wait until it isn't, and list them again. The gateway tries it first, and that can undo
+  your change. Then choose one that is `superseded`, because such a version has run before. The one with
+  the newest `published_at` still has its key files. If somebody deleted files on **Keys**, an older one may not, and
+  the gateway can't start without them. Write the number in place of `3`:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -v old=3 -v ON_ERROR_STOP=1 -1 <<'SQL'
+  UPDATE control_plane.config_versions SET state = 'superseded', state_at = now() WHERE state = 'active'
+    AND EXISTS (SELECT 1 FROM control_plane.config_versions WHERE id = :old AND state = 'superseded');
+  UPDATE control_plane.config_versions SET state = 'active', state_at = now()
+    WHERE id = :old AND state = 'superseded';
+  SQL
+  ```
+
+  It prints `UPDATE 1` twice. `UPDATE 0` means that the number was wrong and nothing changed. The gateway takes the
+  version on its next poll, and you can sign in. The console doesn't list this change.
+
+**It can't bring back a lost key file either,** for example after a restore without the folder with the keys. The setup
+pages have no field for a model provider's key, and they show a missing file only after the gateway tried to start
+without it. The gateway keeps running, but it can't start again. Its log then says
+`ENOENT: no such file or directory, open '/secrets/...'`.
+
+- **With a [backup](#back-it-up),** bring back the folder with the keys, and start the gateway again:
+
+  ```bash
+  docker compose run --rm --no-deps -T --user 10001:1000 console tar -C /secrets -xf - < ../lockkeep-backup/secrets.tar
+  docker compose restart gateway
+  ```
+
+- **Without one,** or for a key that is newer than the backup, an admin who is still signed in to the console can paste
+  the keys again. Open the active version on **Gateway config**, select **Keys of this version**, paste each key whose
+  file is gone, and publish the last draft. The gateway tries it, although it can't start with the active version.
+- **If nobody is signed in,** write the files yourself. List the files that the active version needs, and the files that
+  are there:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -At -c \
+    "SELECT DISTINCT found[1] FROM control_plane.config_versions,
+     regexp_matches(rendered, '/secrets/([a-z0-9_]+[.][0-9a-f]{8})', 'g') AS found WHERE state = 'active'"
+  docker compose exec -T console ls /secrets
+  ```
+
+  For each one that is missing, save the key alone in a file `key.txt`. If you don't have the old key any more, create a
+  new one at the provider. Write the name from the list in place of `provider_anthropic_key.0123abcd`:
+
+  ```bash
+  test -s key.txt && docker compose exec -T console sh -c \
+    'f=/secrets/provider_anthropic_key.0123abcd; umask 227; rm -f "$f"; cat > "$f"' < key.txt && rm key.txt
+  ```
+
+  If `key.txt` is still there afterwards, the key isn't saved yet. Often the file was empty. Correct it, and run the
+  command again. Then run `docker compose restart gateway`, and sign in.
 
 ## Back it up
 
@@ -285,8 +404,8 @@ the keys themselves,** because it holds them.
 
 `umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
-Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, because
-nothing deletes them yet.
+Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, until you
+delete them on the page [Keys](configuration-pages.md#keys).
 
 To bring it back into a new, empty install, start with the old `.env`:
 
@@ -311,29 +430,3 @@ If you lost the database and have no backup, see [Recovery](../gateway/README.md
 | **Delete it with all its data and keys** | `docker compose down -v` |
 
 After a restart of the computer, it starts by itself together with Docker.
-
-## What doesn't work yet
-
-- **The setup can't be opened again.** After it ends, a change to the sign-in or to the admin group is a normal
-  change of the configuration. If a mistake there locks out every admin, no page lets you back in.
-  If you have a [backup](#back-it-up) from before the mistake, bring it back into a new, empty install. You lose only
-  what changed after the backup. Without a backup, the way back is a new, empty database and the setup again, as
-  [Recovery](../gateway/README.md#recovery) describes. Then you lose the spend limits, the recorded spend and the
-  old versions, and you need your keys again. You keep your other settings only if you have an export of them. In
-  both cases, `docker compose down -v` and then `./install.sh` make the empty install. **The first command deletes
-  all data and keys here,** so check your backup before you run it. Before you publish such a change, read
-  [What the first replica can't tell you](publish-runbook.md#what-the-first-replica-cant-tell-you).
-- **No page replaces a key after the setup.** Give the gateway a variable instead. Add the key to `.env`, such as
-  `LOCKKEEP_ANTHROPIC_KEY=...`, and create the file `compose.override.yaml`. Don't use the name `ANTHROPIC_API_KEY`:
-  if your shell has a variable with that name, Compose prefers it to the one in `.env`.
-
-  ```yaml
-  services:
-    gateway:
-      environment:
-        LOCKKEEP_ANTHROPIC_KEY: ${LOCKKEEP_ANTHROPIC_KEY}
-  ```
-
-  Run `./install.sh`. Then write `${LOCKKEEP_ANTHROPIC_KEY}` in place of the old `${file:...}` in the config, and
-  publish it, as in [After the setup](#after-the-setup).
-- **It is for new installs only.** Don't use this version with a console that already has admins.

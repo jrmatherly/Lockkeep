@@ -13,7 +13,7 @@ of the document they edit, and so in who gets the change.
 | Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
-| The gateway itself | `gateway.yaml` | Gateway config, Model catalog |
+| The gateway itself | `gateway.yaml` | Gateway config, Model catalog, Keys |
 | Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
@@ -23,7 +23,7 @@ point at it. It isn't published yet.
 
 | Section | What it holds | Page |
 |---|---|---|
-| `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, and Model catalog for `models` |
+| `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, Model catalog for `models`, and Keys for a pasted key |
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
 | `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
@@ -59,7 +59,9 @@ A version's page says when its site details differ from the active version's.
 This page imports a `gateway.yaml`, lists the versions, and shows what each gateway replica runs. Use it for
 settings that have no page of their own, such as `upstreams`, `oidc`, `admin` and `access_control`.
 For the `oidc` settings of each identity provider, see
-[Set up your identity provider](console.md#set-up-your-identity-provider).
+[Set up your identity provider](console.md#set-up-your-identity-provider). After a change there or of
+`listen.public_url`, every configuration page asks for a
+[test of the sign-in](publish-runbook.md#change-the-sign-in).
 
 An import replaces the whole `gateway` section. The new draft keeps every other section of
 the active version, or of the newest version when none is active. The message after the import names that
@@ -78,8 +80,80 @@ literal secret, and a reference in text that reaches users or devices.
 Some fields can also take their whole value from a file:
 
 - `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
-  `auth`. Only a key that the console saved, as `${file:/secrets/<name>.<8 hex digits>}`.
+  `auth`. Only a key that the console saved, or one that you [paste afterwards](#add-a-key), as
+  `${file:/secrets/<name>.<8 hex digits>}`.
 - `oidc.ca_cert_pem` and `oidc.client_assertion.certificate_pem`. Any mounted file, as `${file:/path}`.
+
+## Keys
+
+This page replaces a key that somebody pasted into the console: the client secret of the sign-in, or the key of a
+model provider. The value goes into a new file in the folder `SECRETS_DIR`, and the new draft differs only in the name
+of that file. No page shows a value. The list of changes on **Gateway config** names the person, the key and the file.
+
+1. Create the new key at the provider. Keep the old one valid.
+2. On **Keys**, paste the new value and select **Save as a new draft**. The page stays on the draft, so you can replace
+   a second key in the same version. An AWS access key has two parts.
+3. [Publish](publish-runbook.md#publish) the draft. After a new client secret, the console asks for a
+   [test of the sign-in](publish-runbook.md#change-the-sign-in).
+4. When the version is `active` and works, turn the old key off at the provider.
+
+The page takes a key only over `https://` or on `localhost`. A key that the document takes from a variable can't be
+replaced here. The page lists the variables. Change the value where the gateway gets it, and restart the gateway.
+Without `SECRETS_DIR`, every key comes from there, also the key of a new provider.
+
+**If more than one file has the same name,** as `provider_anthropic_key.0123abcd` and `provider_anthropic_key.4567cdef`
+in an imported config, the page shows each file and replaces none of them. To replace one, write a new name in its
+place, such as `another_name.00000000`, and go on as in [Add a key](#add-a-key).
+
+**Saved files** lists each file with the versions that use it. You can delete a file unless one of these needs it:
+
+- the active version or the candidate
+- the last version that ran before the active one
+- the version in **Roll back to version N**, while the console asks for a
+  [test of the sign-in](publish-runbook.md#change-the-sign-in)
+- a [setup that is open](setup.md#get-back-in)
+
+A draft or an older version may lose its file. The page names these versions before you delete it. The console then
+refuses to publish them or to roll back to them. To use such a version again, open it on **Gateway config**, select
+**Keys of this version**, and paste the key again. That makes a new draft. Publish the draft, not the old version.
+
+An imported config can write the path of a file in an unusual way, such as `/run/../secrets/NAME` or `secrets/NAME`.
+**Saved files** still counts that use, so the rules above hold. But the page can't replace such a key, and the console
+doesn't notice before a publish that its file is gone. Write the path as `/secrets/NAME`.
+
+The path of a service account's file can also be a variable of the gateway, such as `/secrets/${NAME}`. The console can't
+see which file that is. So **Saved files** doesn't count this use, and lets you delete the file.
+
+### Add a key
+
+A new model provider needs a key that the document doesn't have yet, and so does a new sign-in provider. Write the name
+of a file that doesn't exist yet into the config, and then paste the key:
+
+1. On **Gateway config**, open the active version. Copy its YAML without the `managed:` block, and make your change.
+2. In place of the key, write a name of your own and eight zeros. The name can have lowercase letters, digits and `_`,
+   at most 40 characters:
+
+   ```yaml
+   upstreams:
+     - name: second
+       provider: anthropic
+       auth:
+         api_key: ${file:/secrets/provider_second_key.00000000}
+   ```
+
+   For a new sign-in provider, write `client_secret: ${file:/secrets/oidc_client_secret.00000000}`. Don't leave the old
+   secret there, or the gateway would send it to the new provider.
+
+   The JSON file of a Google service account takes the path alone, without `${file:}`:
+
+   - Google as the sign-in provider needs two files: the client secret as above, and
+     `service_account_json_path: /secrets/google_service_account.00000000` under `google_groups`.
+   - Vertex takes `service_account_json: /secrets/provider_second_key.00000000` under `auth`.
+
+   An AWS access key has two parts, `aws_access_key_id` and `aws_secret_access_key`. Give each part its own name. With
+   one name for both, **Keys** shows a single field.
+3. Import the YAML, open the new draft, and select **Keys of this version**. The page says that the file is gone.
+4. Paste the key and select **Save as a new draft**. Then publish that draft.
 
 ## Model catalog
 

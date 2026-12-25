@@ -26,7 +26,7 @@ esac
 CDPATH='' cd -- "$(dirname -- "$0")"
 # Compose prefers a variable of the shell to the same one in .env.
 # shellcheck disable=SC2086 # one word for each name
-unset $names PUBLIC_URL
+unset $names PUBLIC_URL SETUP_REOPEN
 
 if [ "$*" = "" ]; then
 	docker compose version >/dev/null 2>&1 ||
@@ -70,7 +70,7 @@ if [ "$*" = "" ]; then
 			"If a port is in use, stop the other program on 8090 or 8091. Then run ./install.sh again."
 	address=$(value PUBLIC_URL)
 	printf '\nLockkeep runs. Open this address in a browser:\n\n  %s\n' "${address:-http://localhost:8090}"
-	printf '\nThe first step asks for the address of the gateway. On this computer, it is:\n\n  %s\n' \
+	printf '\nIn a new install, the first step asks for the address of the gateway. On this computer, it is:\n\n  %s\n' \
 		"http://localhost:8091"
 fi
-printf '\nThe setup code, which you need until the setup is finished:\n\n  %s\n\n' "$(value SETUP_TOKEN)"
+printf '\nThe setup code, which you need for the setup and to repair the sign-in later:\n\n  %s\n\n' "$(value SETUP_TOKEN)"

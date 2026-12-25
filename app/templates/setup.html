@@ -29,13 +29,13 @@
   {% else %}
   <input type="password" id="{{ key_field }}{{ setting }}" name="{{ key_field }}{{ setting }}" autocomplete="off" spellcheck="false" aria-describedby="{{ key_field }}{{ setting }}_hint">
   {% endif %}
-  <div class="form-field__hint" id="{{ key_field }}{{ setting }}_hint">{% if file %}A key was saved on {{ file.created.strftime("%Y-%m-%d") }}. Leave this blank to keep it.{% else %}You can also add it later.{% endif %} {{ note }}</div>
+  <div class="form-field__hint" id="{{ key_field }}{{ setting }}_hint">{% if file %}A key was saved on {{ file.created.strftime("%Y-%m-%d") }}. Leave this blank to keep it.{% elif setting in kept and not owner %}Leave this blank to keep the one that the gateway uses now.{% else %}You can also add it later.{% endif %} {{ note }}</div>
 </div>
 {% endif %}
 {% endmacro %}
 
 {% macro no_key_note() %}
-<div class="alert alert--info" data-insecure-only{% if may_ask %} hidden{% endif %}>{{ no_key }} {% if no_key_is_http %}Open the console through its <span class="mono">https://</span> address, and set <span class="mono">PUBLIC_URL</span> to that address. Or open it as <span class="mono">localhost</span> on the computer that runs it, for example through an SSH tunnel. {% endif %}{% if step == "secrets" %}{{ "Or set" if no_key_is_http else "Set" }} the keys on the gateway yourself, as this page shows below.{% else %}{{ "Or keep" if no_key_is_http else "Keep" }} the keys outside the console. Answer the other questions here, and the step <a href="/setup/secrets">Keys</a> shows what to set on the gateway.{% endif %}</div>
+<div class="alert alert--info" data-insecure-only{% if may_ask %} hidden{% endif %}>{{ no_key }} {% if no_key_is_http %}Open the console through its <span class="mono">https://</span> address, and set <span class="mono">PUBLIC_URL</span> to that address. Or open it as <span class="mono">localhost</span> on the computer that runs it, for example through an SSH tunnel. {% endif %}{% if step == "secrets" %}{{ "Or set" if no_key_is_http else "Set" }} the keys on the gateway yourself, as this page shows below.{% else %}{{ "Or keep" if no_key_is_http else "Keep" }} the keys outside the console. {% if repair %}Without a new key, the gateway keeps the one that it uses now. For a provider on another server, set {% if preset == "google" %}the variables <span class="mono">OIDC_CLIENT_SECRET</span> and <span class="mono">GOOGLE_SERVICE_ACCOUNT</span> (the path of the key file){% else %}the variable <span class="mono">OIDC_CLIENT_SECRET</span>{% endif %} on the gateway first.{% else %}Answer the other questions here, and the step <a href="/setup/secrets">Keys</a> shows what to set on the gateway.{% endif %}{% endif %}</div>
 {% endmacro %}
 
 {% block content %}
@@ -62,7 +62,7 @@
   <h1>Sign-in</h1>
   <p class="page-header__description">People sign in with the accounts that they already have. Tell the gateway which service keeps those accounts.</p>
 </div>
-{% if not redirect_url %}
+{% if not redirect_url and not repair %}
 <div class="alert alert--info">This step needs the gateway's address. Fill in <a href="/setup/organization">Organization</a> first.</div>
 {% endif %}
 {% if preset not in presets %}
@@ -129,8 +129,14 @@
         <div class="form-field__hint" id="userinfo_fallback_hint">For a provider that leaves the email address or the groups out of the ID token.</div>
       </div>
       {% endif %}
+      {% if repair and (unasked or dropped) %}
+      <div class="form-field">
+        <label for="leave_out"><input type="checkbox" id="leave_out" name="leave_out" aria-describedby="leave_out_hint"{% if values.leave_out %} checked{% endif %}> {{ labels.leave_out }}</label>
+        <div class="form-field__hint" id="leave_out_hint">The active version also has these settings for the sign-in: <span class="mono">{{ (unasked + dropped)|sort|join(", ") }}</span>. Tick the box if a mistake in one of them may be the reason that nobody can sign in. The new version then has none of them. Some of them can limit who may sign in, such as <span class="mono">allowed_email_domains</span>, and without such a limit more people can sign in.</div>
+      </div>
+      {% endif %}
       {{ no_key_note() }}
-      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret.") }}
+      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret." ~ (" The gateway signs in with a certificate now. A secret that you paste here replaces the certificate." if repair and "client_assertion" in unasked + dropped else "")) }}
       {% if preset == "google" %}{{ key("service_account_json", note="Paste the whole key file of the service account.") }}{% endif %}
       <button type="submit" class="btn btn--primary">Save and continue</button>
     </form>

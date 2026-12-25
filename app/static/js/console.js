@@ -20,7 +20,7 @@
     toggleScopeFields();
   }
 
-  // Setup: only the server knows whether it takes a key, and only the browser knows whether the
+  // Pasted keys: only the server knows whether it takes one, and only the browser knows whether the
   // page came over a safe connection. Without one, the reason takes the place of the key fields.
   if (!window.isSecureContext) {
     document.querySelectorAll("[data-secure-only]").forEach(function (el) {
@@ -137,6 +137,16 @@
     form.addEventListener("submit", function (ev) {
       if (!window.confirm(form.dataset.confirm)) ev.preventDefault();
     });
+  });
+
+  // A slow form that costs something: a second click would send it again.
+  document.querySelectorAll("form[data-submit-once]").forEach(function (form) {
+    var button = form.querySelector("button[type=submit]");
+    form.addEventListener("submit", function () { button.disabled = true; });
+    // Back can restore the page with the button as it was.
+    window.addEventListener("pageshow", function () { button.disabled = false; });
+    // Esc stops the wait, and the page stays.
+    window.addEventListener("keydown", function (ev) { if (ev.key === "Escape") button.disabled = false; });
   });
 
   // Copy-to-clipboard for GUIDs / model IDs (data-copy holds the value) or a

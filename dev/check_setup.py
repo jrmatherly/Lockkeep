@@ -112,8 +112,8 @@ def run() -> None:
         redirect = sign_in(console)
         begin("finish the setup")
         r = console.get(redirect)
-        check(r.headers.get("location") == "/spend/dashboard",
-              r.headers.get("location") or r.status_code)
+        page = r.headers.get("location", "").partition("?")[0]
+        check(page == "/models", page or r.status_code)
         begin("open the setup again")
         check((r := console.get("/setup")).status_code == 404, r.status_code)
 

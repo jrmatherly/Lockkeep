@@ -549,6 +549,39 @@ def test_candidate_is_not_reapplied_while_report_is_unacked(tmp_path):
     assert s._verdicts == {}   # accepted on the third try
 
 
+def test_a_good_verdict_counts_only_while_the_version_runs(tmp_path):
+    """The report got lost, the version was cancelled, and somebody publishes it again."""
+    active = {"id": 1, "sha256": "s1", "yaml": "a: 1\n"}
+    h = Harness(tmp_path, active=active, candidate=GOOD, ready_script=[True, True, True, False])
+    answering(h, None)
+    s = h.make()
+    s.boot()
+    s.tick()
+    h.candidate = None
+    s.tick()
+    assert s.current_id == 1
+    h.candidate = GOOD
+    s.tick()
+    assert h.spawned == ["a: 1\n", "a: 2\n", "a: 1\n", "a: 2\n", "a: 1\n"]
+    assert [body["ok"] for _, body in h.posts] == [True, False] and s.current_sha == "s1"
+
+
+def test_a_good_verdict_ends_with_a_gateway_that_does_not_come_back(tmp_path):
+    """The report got lost, and then the gateway died."""
+    active = {"id": 1, "sha256": "s1", "yaml": "a: 1\n"}
+    h = Harness(tmp_path, active=active, candidate=GOOD, ready_script=[True, True] + [False] * 5)
+    answering(h, None)
+    s = h.make()
+    s.boot()
+    s.tick()
+    s.child.exit_code = 1
+    s.tick()
+    assert [body["ok"] for _, body in h.posts] == [True, False]
+    h.candidate, h.ready_script = None, []
+    s.tick()
+    assert h.spawned[-1] == "a: 1\n" and s.current_id == 1
+
+
 def test_supervisor_error_during_apply_is_reported_as_failure(tmp_path):
     h = Harness(
         tmp_path,

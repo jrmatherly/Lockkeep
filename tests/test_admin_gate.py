@@ -74,6 +74,67 @@ def test_the_groups_of_a_document(doc, groups):
     assert real_admin_groups_of(doc) == groups
 
 
+WRITE_OUT = "write the group names out"
+
+
+@pytest.mark.parametrize("admins, allowed, groups, reason", [
+    (["admins"], None, ["admins", "x"], None),
+    (["admins"], ["admins"], ["admins"], None),
+    (["admins"], ["staff"], ["admins", "staff"], None),       # the sign-in works through `staff`
+    (["admins"], ["staff"], ["admins"], "oidc.allowed_groups has none of your groups"),
+    (["other"], None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["Admins"], None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["other"], ["other"], ["admins"], "admin.admin_groups has none of your groups"),
+    ([], None, ["admins"], "admin.admin_groups has none of your groups"),
+    ("admins", None, ["admins"], "admin.admin_groups has none of your groups"),
+    (["admins"], None, "admins", "admin.admin_groups has none of your groups"),
+    (["admins"], None, [["admins"], 7], "admin.admin_groups has none of your groups"),
+    (["${ADMINS}"], None, ["admins"], WRITE_OUT),
+    (["admins", "x-${ADMINS}"], None, ["admins"], WRITE_OUT),
+    (["${ADMINS}"], None, ["${ADMINS}"], WRITE_OUT),
+    (["admins"], ["${STAFF}"], ["admins"], WRITE_OUT),
+    (["admins"], ["${STAFF}", "admins"], ["admins"], None),
+])
+def test_what_would_lock_the_admin_out(admins, allowed, groups, reason):
+    doc = document(admins)
+    doc["gateway"]["oidc"] = {} if allowed is None else {"allowed_groups": allowed}
+    said = auth.lockout_problem(doc, groups)
+    assert (reason in said) if reason else said is None
+    if reason and reason != WRITE_OUT:
+        assert "list the old and the new one together" in said
+        assert "sign in through the new settings" in said and "remove the old one" in said
+        assert "Admins" not in said and "staff" not in said
+
+
+@pytest.mark.parametrize("domains, email, refused", [
+    (["example.com"], "me@example.com", False),
+    (["other.example", "EXAMPLE.com"], "me@Example.COM", False),
+    ([" @example.com "], "me@example.com", False),
+    (["example.com"], '"a@b"@example.com', False),
+    (["other.example"], "me@example.com", True),
+    (["example.com"], "me@mail.example.com", True),            # not a subdomain either
+    (["mail.example.com"], "me@example.com", True),
+    (["*.example.com", ".example.com", "*"], "me@mail.example.com", True),
+    (["me@example.com"], "me@example.com", True),
+    # The console can't tell in these cases, so it leaves the decision to the gateway.
+    (["other.example"], None, False),
+    (["other.example"], "me", False),
+    (["other.example"], ["me@example.com"], False),
+    (["other.example", "${DOMAIN}"], "me@example.com", False),
+    ([], "me@example.com", False),
+    ("other.example", "me@example.com", False),
+])
+def test_an_email_domain_that_would_lock_the_admin_out(domains, email, refused):
+    """The gateway 2.1.355 was measured with each kind of domain."""
+    doc = document(["admins"])
+    doc["gateway"]["oidc"] = {"allowed_email_domains": domains, "allowed_groups": ["admins"]}
+    said = auth.lockout_problem(doc, ["admins"], email)
+    assert (said is not None) == refused
+    if refused:
+        assert "oidc.allowed_email_domains" in said and "example" not in said
+        assert "list the old and the new one together" in said
+
+
 def test_without_a_database_the_gateway_decides(monkeypatch):
     asked = []
 
@@ -141,7 +202,9 @@ def test_a_rollback_brings_back_the_admin_groups_of_the_old_version(truncate_db)
             c.post(f"/config/versions/{version_id}/publish")
             activate(version_id)
         assert is_admin(c, "new-group") and not is_admin(c, "old-group")
-        member_of(c, "new-group")
+        r = member_of(c, "new-group").post("/config/versions/1/rollback", follow_redirects=False)
+        assert "error=" in r.headers["location"]       # it would lock this person out
+        member_of(c, "old-group", "new-group")
         c.post("/config/versions/1/rollback")
         activate(3)
         assert is_admin(c, "old-group") and not is_admin(c, "new-group")
@@ -194,6 +257,7 @@ def test_the_not_authorized_page_says_whose_problem_it_is():
         auth.set_admin_groups(["authors"])
         page = c.get("/not-authorized").text
         assert "is not a member" in page and "no admin groups yet" not in page
+        assert "whoever runs the server can open the setup again" in " ".join(page.split())
         auth.set_admin_groups([])
         c.app.state.store_error = "PoolTimeout: secret-host"
         page = c.get("/not-authorized").text

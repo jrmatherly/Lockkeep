@@ -21,6 +21,9 @@
       </ol>
     </nav>
     {% endif %}
+    {% if step is defined and repair %}
+    <div class="alert alert--info"><strong>This repairs the sign-in of the gateway.</strong> You change only the sign-in and the admin groups. Every other setting stays as it is in the active version.</div>
+    {% endif %}
     {% if error %}<div class="alert alert--error" role="alert">{{ error }}</div>{% endif %}
     {% if warning %}<div class="alert alert--warning" role="status"><strong>Your answer is saved, but check this.</strong> {{ warning }}</div>{% endif %}
     {% block content %}{% endblock %}

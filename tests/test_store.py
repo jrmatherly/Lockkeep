@@ -57,6 +57,31 @@ def test_a_dead_connection_fails_soon(truncate_db):
     assert int(options["keepalives_idle"]) <= 60             # before a firewall forgets it
 
 
+def test_the_database_finds_every_key_file_that_a_version_may_need(truncate_db):
+    from app.control_plane.secret_files import files_used
+    from tests.test_secret_files import KEY_PATHS, OWN_PATHS, UNUSUAL_PATHS
+    documents = [{"a": "${file:/secrets/key.00000001}", "b": ["/secrets/sa_2.0123abcd"]},
+                 {"a": "${KEY}", "b": OWN_PATHS, "c": [f"${{file:{p}}}" for p in OWN_PATHS]}]
+    documents += [{"a": text} for p in KEY_PATHS + UNUSUAL_PATHS
+                  for text in (p, f"${{file:{p}}}")]
+
+    async def go():
+        s = await _open()
+        for document in documents:
+            await s.create_version(document, "", "sha", "x", "")
+        rows = await s.key_file_uses()
+        await s.close()
+        return rows
+
+    rows = run(go())
+    assert [(r["id"], r["state"], r["published_at"]) for r in reversed(rows)] == [
+        (i + 1, "draft", None) for i in range(len(documents))]
+    found = [set(r["files"]) for r in reversed(rows)]
+    assert all(files >= files_used(d) for files, d in zip(found, documents, strict=True))
+    assert found[0] == {"key.00000001", "sa_2.0123abcd"}
+    assert found[2:] == [{"key.00000001"}] * 18
+
+
 def test_create_is_draft_and_listed(truncate_db):
     async def go():
         s = await _open()
@@ -342,6 +367,27 @@ def test_superseded_is_not_directly_publishable(truncate_db):
             await s.close()
 
     run(go())
+
+
+def test_a_claim_says_what_the_replica_may_run_from_then_on(truncate_db):
+    async def go():
+        s = await _open()
+
+        async def rows():
+            return [(r["pod"], r["current_sha"], r["current_id"]) for r in await s.list_pods()]
+        vid = await _new(s, "sha-new")
+        await s.submit_candidate(vid)
+        await s.claim_candidate("pod-a")
+        first = await rows()
+        await s.record_pod("pod-a", "sha-old", None)
+        assert await s.claim_candidate("pod-b") is None      # it gets nothing, so it runs nothing
+        await s.claim_candidate("pod-a")                     # offered again
+        again = await rows()
+        await s.close()
+        return first, again, [("pod-a", "sha-new", vid)]
+
+    first, again, expected = run(go())
+    assert first == again == expected
 
 
 def test_pod_status_windows(truncate_db):
