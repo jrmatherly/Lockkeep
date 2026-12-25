@@ -6,6 +6,9 @@ it to set spend caps and to change what the gateway serves to Claude Code and Cl
 > **This project isn't ready to use yet.** There is no release and no published image, and the config format can
 > still change. You can try a new install with the [install guide](docs/setup.md).
 
+![The page Effective spend: a table of users with their groups, spend, cap and status, such as Over
+cap](docs/images/effective-spend.png)
+
 ## What it does
 
 - **Versions.** Every change to the gateway's config is a numbered version with a diff. You can go back to an
@@ -20,6 +23,44 @@ it to set spend caps and to change what the gateway serves to Claude Code and Cl
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
 
+**What was tried.** Sign-in with Dex and Pocket ID, and real answers from a model through a proxy that works
+like Anthropic's API. Every other sign-in provider and model provider is untested.
+
+## Install it
+
+You need these things:
+
+- A computer with Docker.
+- A sign-in provider that supports OpenID Connect, with a group for the admins.
+- A model provider: Anthropic, Amazon Bedrock, Google Cloud or Microsoft Foundry.
+
+Get the code, and run one command in its folder. It prints two addresses and a setup code, and the rest happens
+in the browser. [Set up a new install](docs/setup.md) explains each step.
+
+```bash
+./install.sh
+```
+
+![The step Model providers of the setup, with one provider added and buttons to add
+another](docs/images/setup.png)
+
+**Without any account.** To look around first, follow [Run the whole stack on your machine](dev/README.md). It
+has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
+
+**On Kubernetes.** The folder `kubernetes/` has manifests for the console and two copies of the gateway.
+[Install on Kubernetes](docs/kubernetes.md) is their guide.
+
+**A newer version.** [Update to a new version](docs/setup.md#update-to-a-new-version) keeps your answers, your
+keys and your data.
+
+## What isn't there yet
+
+- A test of most providers. See **What was tried** above.
+- An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
+- A Helm chart. `kubernetes/` has plain manifests.
+- The Office service, which configures the Claude add-in for Microsoft 365. The console's Fleet lane page
+  already has its settings.
+
 ## What is in the repository
 
 | Folder | What it is |
@@ -27,29 +68,17 @@ It works with any OpenID Connect sign-in provider and any model provider that th
 | `app/` | The console, a Python web application |
 | `gateway/` | An image that runs the gateway and tries new versions. [More](gateway/README.md) |
 | `docs/` | The guides below |
+| `kubernetes/` | The manifests for a cluster. [More](docs/kubernetes.md) |
 | `dev/` | The whole stack on one machine. [More](dev/README.md) |
 
-The console's Fleet lane page also has settings for the Office service, which configures the Claude add-in for
-Microsoft 365. That service isn't published yet.
+The guides:
 
 - [Set up a new install](docs/setup.md)
+- [Install on Kubernetes](docs/kubernetes.md)
 - [Sign in and manage spend](docs/console.md)
 - [Which configuration page to use](docs/configuration-pages.md)
 - [Publish a configuration](docs/publish-runbook.md)
 - [Export API](docs/export-api-contract.md)
-
-## Try it
-
-To install it with your own sign-in and model provider, you need Docker and one command. It prints two
-addresses and a setup code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each
-step.
-
-```bash
-./install.sh
-```
-
-To look around without any account, follow [Run the whole stack on your machine](dev/README.md). It has its own
-sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ## Settings
 
@@ -69,29 +98,13 @@ sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on
 a private network.
 
-## Run the tests
+## Get help and take part
 
-```bash
-uv sync --all-groups
-docker compose -f dev/docker-compose.yml up -d --wait postgres
-export CONTROL_PLANE_TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5434/cp_test
-.venv/bin/python -m pytest -q
-```
-
-Without the database variable, pytest skips the tests that need it. Only one test run at a time can use a
-database.
-
-Before your first commit, install the checks that look for secrets and private names. They need
-[pre-commit](https://pre-commit.com/) and [gitleaks](https://github.com/gitleaks/gitleaks).
-
-```bash
-pre-commit install -t pre-commit -t commit-msg
-export LEAK_CHECK_PUBLIC_ONLY=1     # you don't have the extra rules
-```
-
-If a check refuses a host, use `example.com` instead. You can commit from any address. An address in the commit
-message, such as in a `Signed-off-by` line, must be a GitHub `noreply` address. The `Co-authored-by` lines that
-GitHub adds when it merges a pull request may have any address.
+- **A question or a bug.** Open an [issue](https://github.com/jrmatherly/Lockkeep/issues). Remove keys, names
+  and addresses from what you paste, because issues are public.
+- **A security problem.** Don't open an issue. [SECURITY.md](SECURITY.md) says how to report it in private.
+- **A change of your own.** [CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests and what a pull
+  request needs.
 
 ## Similar projects
 

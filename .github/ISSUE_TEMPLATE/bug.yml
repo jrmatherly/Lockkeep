@@ -1,0 +1,51 @@
+name: Bug
+description: Something doesn't work as a guide says
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Before you paste a log or a config, replace keys, passwords, tokens, the names of
+        people and of your organization, and your hosts with example values such as `example.com`.
+
+        For a security problem, don't use this form. Select **Report a vulnerability** on the tab **Security**.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: >-
+        What `git describe --tags --always` prints in the folder `Lockkeep`. If you use the published console
+        image, the tag of that image.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it runs
+      options:
+        - Docker Compose (install.sh)
+        - Kubernetes
+        - The local stack in dev/
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you did, one step per line, so that somebody else can do the same.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        The lines around the problem, without keys and names. With Docker, `docker compose logs --tail 200
+        console gateway` prints them. On Kubernetes, use `kubectl -n lockkeep logs`.
+      render: text

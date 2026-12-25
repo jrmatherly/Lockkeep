@@ -7,6 +7,8 @@ The **gateway** is the Claude apps gateway, a server program from Anthropic. It 
 people's computers and the company that runs the models for you. **Lockkeep** is the web console that sets the
 gateway up and changes its settings later.
 
+This guide uses Docker on one computer. For a cluster, see [Install on Kubernetes](kubernetes.md).
+
 ## Before you start
 
 You need these things:
@@ -409,6 +411,15 @@ the keys themselves,** because it holds them.
 
 `umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
+Then check that the backup is complete. This must show no error, and list a file for each key that you pasted:
+
+```bash
+docker compose exec -T postgres pg_restore -f - < ../lockkeep-backup/database.dump > /dev/null &&
+  tar -tf ../lockkeep-backup/secrets.tar
+```
+
+The next backup replaces this one. To keep it, rename the folder `lockkeep-backup`.
+
 Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, until you
 delete them on the page [Keys](configuration-pages.md#keys).
 
@@ -425,13 +436,47 @@ docker compose run --rm --no-deps -T --user 10001:1000 console tar -C /secrets -
 
 If you lost the database and have no backup, see [Recovery](../gateway/README.md#recovery).
 
+## Update to a new version
+
+An update keeps `.env`, your keys and your data. `./install.sh` never changes a `.env` that exists. The database, the
+folder with the keys and the gateway's last config are in Docker volumes, and only `docker compose down -v` deletes
+those.
+
+1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older console may not work
+   with the database afterwards. If an update failed, keep the backup from before it, and don't make a new one. Also
+   write down the version that you have now, which `git rev-parse HEAD` prints.
+2. Read what changed, in the folder `Lockkeep`. The second command lists the commits that you don't have yet:
+
+   ```bash
+   git fetch
+   git log --oneline HEAD..origin/main
+   ```
+
+3. Get the new code, and build and start it:
+
+   ```bash
+   git pull
+   ./install.sh
+   ```
+
+The console doesn't answer for a few seconds while Docker replaces its container. The same goes for the gateway, if
+the update changes it. When the new console starts, it makes each change to its tables that the database doesn't have
+yet, before it answers. If such a change fails, the console doesn't become ready, and its log names the change.
+
+**To go back to an older version, you need the backup from step 1.** You lose every change since that backup, also the
+recorded spend. First [check the backup](#back-it-up) again. Then delete the install with `docker compose down -v`,
+and get the older code with `git checkout` and the version that you wrote down. Then bring the backup back, as [Back
+it up](#back-it-up) describes. Before the next update, run `git switch main`, because `git pull` needs a branch.
+
+On Kubernetes, follow [Update it](kubernetes.md#update-it) in the other guide.
+
 ## Stop, update or remove it
 
 | To do this | Run this in the folder `Lockkeep` |
 |---|---|
 | Stop it | `docker compose stop` |
 | Start it again | `./install.sh` |
-| Update it | `git pull`, then `./install.sh` |
+| Update it | See [Update to a new version](#update-to-a-new-version) |
 | **Delete it with all its data and keys** | `docker compose down -v` |
 
 After a restart of the computer, it starts by itself together with Docker.
