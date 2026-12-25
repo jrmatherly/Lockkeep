@@ -31,7 +31,7 @@ need no address of your own.
 Get the code and run one command:
 
 ```bash
-git clone https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc1 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 ./install.sh
 ```
@@ -463,18 +463,13 @@ folder with the keys and the gateway's last config are in Docker volumes, which 
 
 1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older console may not work
    with the database afterwards. Then rename the folder to `lockkeep-backup-before-update`, so that a later backup
-   doesn't replace it. Also write down the version that you have now, which `git rev-parse HEAD` prints.
-2. Read what changed, in the folder `Lockkeep`. The second command lists the commits that you don't have yet:
+   doesn't replace it. Also write down the version that you have now, which `git describe --tags --always` prints.
+2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours.
+3. In the folder `Lockkeep`, get the new code, and build and start it. Write the newest version in place of `v0.2.0`:
 
    ```bash
-   git fetch
-   git log --oneline HEAD..origin/main
-   ```
-
-3. Get the new code, and build and start it:
-
-   ```bash
-   git pull
+   git fetch --tags
+   git checkout v0.2.0
    ./install.sh
    ```
 
@@ -489,8 +484,6 @@ recorded spend.
 2. Delete the install with `docker compose down -v`.
 3. Get the older code with `git checkout` and the version that you wrote down.
 4. Bring the backup back, as [Back it up](#back-it-up) describes.
-
-Before the next update, run `git switch main`, because `git pull` needs a branch.
 
 On Kubernetes, follow [Update it](kubernetes.md#update-it) in the other guide.
 

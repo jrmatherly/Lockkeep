@@ -1,8 +1,5 @@
 # Install on Kubernetes
 
-The console image `ghcr.io/jrmatherly/lockkeep` exists from the first release on. Before that, build it yourself:
-[step 1](#1-build-the-gateway-image) says how.
-
 You will run the console and two copies of the gateway from the manifests in [`kubernetes/`](../kubernetes/), and finish
 the setup in a browser. [Set up a new install](setup.md) explains each question of the setup. This guide says what is
 different on Kubernetes. To try Lockkeep on one computer, use that guide alone.
@@ -40,7 +37,7 @@ You need these things:
 So nobody can give you a finished image, and you build it from Anthropic's download:
 
 ```bash
-git clone https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc1 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 IMAGE=registry.example.com/gateway-supervisor:$(git rev-parse --short HEAD)
 docker build --platform linux/amd64 --label org.opencontainers.image.source= -t "$IMAGE" gateway
@@ -52,15 +49,6 @@ echo "$IMAGE"
 - If your nodes have ARM processors, write `linux/arm64`.
 - The empty label matters on `ghcr.io`. The label names this public repository otherwise, and GitHub can then
   let everybody who can read the repository pull your image. Check on GitHub that the package is private.
-
-**Before the first release,** build the console image from the same folder, and push it to your registry too:
-
-```bash
-IMAGE=registry.example.com/lockkeep:$(git rev-parse --short HEAD)
-docker build --platform linux/amd64 -t "$IMAGE" .
-docker push "$IMAGE"
-echo "$IMAGE"
-```
 
 ## 2. Write your settings
 
@@ -119,13 +107,6 @@ patches:
 - `PUBLIC_URL` is the address of the console, exactly as people type it in the browser.
 - The same place takes [the console's other settings](../README.md#settings). For
   [the gateway's](../gateway/README.md#environment), add a second patch, for the Deployment `gateway`.
-- **If you built the console image yourself,** add it to `images`, with the tag that you built:
-
-  ```yaml
-    - name: ghcr.io/jrmatherly/lockkeep
-      newName: registry.example.com/lockkeep
-      newTag: "0123abc"
-  ```
 
 ## 3. Start it and open the setup
 
@@ -308,12 +289,22 @@ publish a version in that time, a [test of the sign-in](publish-runbook.md#chang
 ## Update it
 
 1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older one may not work with
-   it afterwards.
-2. Get the new code with `git pull`.
-3. Build and push the gateway image as in [step 1](#1-build-the-gateway-image). It gets a new tag. If you build the
-   console image yourself, build it again too.
-4. Write each new tag into `../lockkeep-config/kustomization.yaml`. If you use the published console image, its version
-   comes with the code.
+   it afterwards. The next backup replaces this one, so keep a copy of it. Also write down the version that you have now,
+   which `git describe --tags --always` prints.
+2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours. Then get the
+   new code. Write the newest version in place of `v0.2.0`:
+
+   ```bash
+   git fetch --tags
+   git checkout v0.2.0
+   ```
+
+3. Build and push the gateway image with the last four commands of [step 1](#1-build-the-gateway-image), from `IMAGE=`
+   on. It gets a new tag.
+4. Write the new tag into `../lockkeep-config/kustomization.yaml`. The version of the published console image comes with
+   the code. If you built the console image yourself, the file has an entry for `ghcr.io/jrmatherly/lockkeep`. Delete the
+   entry to use the published image. To keep your own, build it again with `docker build --platform linux/amd64 -t <image> .`,
+   push it, and write its new tag into the entry.
 5. Start the new version:
 
    ```bash
@@ -323,6 +314,9 @@ publish a version in that time, a [test of the sign-in](publish-runbook.md#chang
    ```
 
 The console is away for some seconds. The gateway keeps one pod running, as in [Change a key](#change-a-key).
+
+**To go back to an older version, you need the backup from step 1.** You lose every change since that backup, also the
+recorded spend. Run `git checkout` with the version that you wrote down, and then [bring the backup back](#back-it-up).
 
 ## Back it up
 
@@ -390,7 +384,7 @@ The value can stay on the console. Only a new value opens the setup again.
 
 | Status | Reason |
 |---|---|
-| `ImagePullBackOff` | The cluster can't pull the image. For the gateway, check `newName` and `newTag`, and the login of step 3. For the console, the published image exists from the first release on |
+| `ImagePullBackOff` | The cluster can't pull the image. For the gateway, check `newName` and `newTag`, and the login of step 3. For the console, check that the cluster can reach `ghcr.io` |
 | `CreateContainerConfigError` | A Secret or a name in it is missing. `kubectl -n lockkeep get events --field-selector type=Warning` names it |
 | `CrashLoopBackOff` | The container stops. `kubectl -n lockkeep logs -l app=console --tail=100` says why, or `app=gateway` for the gateway. A `SETUP_TOKEN` needs at least 16 characters |
 | `Running`, `0/1`, for the console | The console can't open its database. Its log says why |
