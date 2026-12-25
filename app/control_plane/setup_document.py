@@ -151,6 +151,7 @@ _READERS = {
     "admin_email": _matches(r"[^@\s]+@[^@\s]+", "must be an email address"),
     "scopes": _scopes,
     "userinfo_fallback": _checkbox,
+    "leave_out": _checkbox,
     "admin_groups": _lines,
     "allowed_groups": _lines,
     "name": _provider_name,
@@ -217,7 +218,8 @@ def _sign_in(form: dict[str, str]) -> dict:
     issuer = preset.get("issuer")
     if issuer and not form.get("issuer", "").strip():
         form = {**form, "issuer": issuer}
-    values = _fields(form, {"preset": True, "issuer": True, "client_id": True, **preset["asks"]})
+    values = _fields(form, {"preset": True, "issuer": True, "client_id": True, **preset["asks"],
+                            "leave_out": False})
     if issuer and values["issuer"] != issuer:
         raise StepError(f"issuer must be {issuer} for this provider")
     return values
@@ -589,13 +591,18 @@ def _same_server(answers: dict, base: dict | None) -> bool:
     return old is not None and _origin_of(old) == _origin_of(new)
 
 
+def _leaves_out(answers: dict) -> bool:
+    return bool(_get(_get(answers, "sign_in"), "leave_out"))
+
+
 def kept_secrets(answers: dict, base: dict | None) -> set[str]:
     """The secrets that a repair leaves as the active version has them. Another server never gets
     them."""
     if not _same_server(answers, base):
         return set()
     oidc = _oidc_of(base)
-    has = {"oidc_client_secret": "client_secret" in oidc or "client_assertion" in oidc,
+    has = {"oidc_client_secret": "client_secret" in oidc or (
+               "client_assertion" in oidc and not _leaves_out(answers)),
            "google_service_account": bool(
                _get(oidc.get("google_groups"), "service_account_json_path"))}
     return {name for name, is_there in has.items() if is_there and not _saved(name, answers)}
@@ -603,10 +610,13 @@ def kept_secrets(answers: dict, base: dict | None) -> set[str]:
 
 def unasked(answers: dict, base: dict) -> tuple[list[str], list[str]]:
     """The settings under `oidc` of the active version that no form asks for: the ones that a
-    repair keeps, and the ones that it drops, because they belong to another server."""
+    repair keeps, and the ones that it drops, because they belong to another server or because the
+    person leaves them out."""
     preset = _get(answers_of(base)["sign_in"], "preset")
     rest = set(_oidc_of(base)) - _set_by(preset) - {"allowed_groups"}
     kept = rest if _same_server(answers, base) else rest & {"allowed_email_domains"}
+    if _leaves_out(answers):
+        kept = set()
     return sorted(kept), sorted(rest - kept)
 
 

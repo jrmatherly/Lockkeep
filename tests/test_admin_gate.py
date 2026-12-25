@@ -101,9 +101,38 @@ def test_what_would_lock_the_admin_out(admins, allowed, groups, reason):
     said = auth.lockout_problem(doc, groups)
     assert (reason in said) if reason else said is None
     if reason and reason != WRITE_OUT:
-        assert "list the old and the new group together" in said
+        assert "list the old and the new one together" in said
         assert "sign in through the new settings" in said and "remove the old one" in said
         assert "Admins" not in said and "staff" not in said
+
+
+@pytest.mark.parametrize("domains, email, refused", [
+    (["example.com"], "me@example.com", False),
+    (["other.example", "EXAMPLE.com"], "me@Example.COM", False),
+    ([" @example.com "], "me@example.com", False),
+    (["example.com"], '"a@b"@example.com', False),
+    (["other.example"], "me@example.com", True),
+    (["example.com"], "me@mail.example.com", True),            # not a subdomain either
+    (["mail.example.com"], "me@example.com", True),
+    (["*.example.com", ".example.com", "*"], "me@mail.example.com", True),
+    (["me@example.com"], "me@example.com", True),
+    # The console can't tell in these cases, so it leaves the decision to the gateway.
+    (["other.example"], None, False),
+    (["other.example"], "me", False),
+    (["other.example"], ["me@example.com"], False),
+    (["other.example", "${DOMAIN}"], "me@example.com", False),
+    ([], "me@example.com", False),
+    ("other.example", "me@example.com", False),
+])
+def test_an_email_domain_that_would_lock_the_admin_out(domains, email, refused):
+    """The gateway 2.1.355 was measured with each kind of domain."""
+    doc = document(["admins"])
+    doc["gateway"]["oidc"] = {"allowed_email_domains": domains, "allowed_groups": ["admins"]}
+    said = auth.lockout_problem(doc, ["admins"], email)
+    assert (said is not None) == refused
+    if refused:
+        assert "oidc.allowed_email_domains" in said and "example" not in said
+        assert "list the old and the new one together" in said
 
 
 def test_without_a_database_the_gateway_decides(monkeypatch):

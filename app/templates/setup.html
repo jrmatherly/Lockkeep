@@ -129,6 +129,12 @@
         <div class="form-field__hint" id="userinfo_fallback_hint">For a provider that leaves the email address or the groups out of the ID token.</div>
       </div>
       {% endif %}
+      {% if repair and (unasked or dropped) %}
+      <div class="form-field">
+        <label for="leave_out"><input type="checkbox" id="leave_out" name="leave_out" aria-describedby="leave_out_hint"{% if values.leave_out %} checked{% endif %}> {{ labels.leave_out }}</label>
+        <div class="form-field__hint" id="leave_out_hint">The active version also has these settings for the sign-in: <span class="mono">{{ (unasked + dropped)|sort|join(", ") }}</span>. Tick the box if a mistake in one of them may be the reason that nobody can sign in. The new version then has none of them. Some of them can limit who may sign in, such as <span class="mono">allowed_email_domains</span>, and without such a limit more people can sign in.</div>
+      </div>
+      {% endif %}
       {{ no_key_note() }}
       {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret.") }}
       {% if preset == "google" %}{{ key("service_account_json", note="Paste the whole key file of the service account.") }}{% endif %}

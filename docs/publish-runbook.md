@@ -16,13 +16,14 @@ new version first. The others take it only if that replica becomes ready.
    themselves don't restart, so don't look for that.
 5. **Test the sign-in** if the console asks for it. See [Change the sign-in](#change-the-sign-in).
 
-**The console refuses a version that would lock you out.** It compares your groups with the version's own lists,
-for **Publish** and for **Roll back to this**:
+**The console refuses a version that would lock you out.** It compares your groups and your email address with the
+version's own lists, for **Publish** and for **Roll back to this**:
 
 | Setting | The rule |
 |---|---|
 | `admin.admin_groups` | It has one of your groups, and no `${NAME}` reference. Only the gateway knows the value of a reference, so write the group names out |
 | `oidc.allowed_groups` | If the list is there, it has one of your groups. Otherwise the gateway refuses your next sign-in |
+| `oidc.allowed_email_domains` | If the list is there, it has the domain of your email address. A subdomain is another domain. The console can't check this if your sign-in has no email address, or if the list has a `${NAME}` reference |
 
 | State | Meaning |
 |---|---|
@@ -40,12 +41,13 @@ another `setup_complete`.
 
 ## Change the sign-in
 
-After a publish that changes the `oidc` section, every configuration page says that nobody has signed in with the
-new settings yet. Your session still works, and it is your way back, so don't sign out.
+After a publish that changes the `oidc` section or `listen.public_url`, every configuration page says that nobody has
+signed in with the new settings yet. Your session still works, and it is your way back, so don't sign out.
 
 1. Wait until **Gateway pods** shows the new version for every replica. Before that, a sign-in proves nothing.
 2. Select **Test sign-in**, and sign in. If it works, the message goes away. If it gives you none of the admin groups,
-   or the gateway refuses you, you stay signed in as before, and the page says what happened.
+   or the gateway refuses you, you stay signed in as before, and the page says what happened. If the page says that
+   the sign-in doesn't count yet, do what it says and test again.
 3. If the test fails, select **Roll back to version N**. That is the last version whose sign-in worked. It
    [brings the whole old document back](#roll-back).
 
@@ -57,9 +59,10 @@ message until an admin has signed in once.
 1. Register the gateway with the new provider, and change the `oidc` section as [Set up your identity
    provider](console.md#set-up-your-identity-provider) describes.
 2. In `admin.admin_groups`, list the old admin group and the new one together. If `oidc.allowed_groups` is there, add
-   the new groups to it too, and keep the old ones.
+   the new groups to it too, and keep the old ones. If `oidc.allowed_email_domains` is there and your email address
+   changes, list both domains.
 3. Publish the version, and test the sign-in as above. You now sign in through the new provider.
-4. Remove the old groups from both lists, and publish again.
+4. Remove the old groups and the old domain from the lists, and publish again.
 
 If every admin is locked out anyway, [open the setup again](setup.md#get-back-in).
 
@@ -79,7 +82,10 @@ Being ready means that the gateway started. Check these yourself after a publish
 - **`access_control`**: a wrong range locks people out, and the replica is still ready. Sign in from a
   computer on your users' network.
 - **`oidc`**: a wrong client ID or a wrong secret still starts. [Test the sign-in](#change-the-sign-in) before you
-  sign out of the console. The console can't check `allowed_email_domains` for you.
+  sign out of the console. The console compares `allowed_email_domains` and `allowed_groups` only with your own
+  sign-in, so check them for everybody else.
+- **`listen.public_url`**: the sign-in provider sends people back to this address, so it must know the new one. Test
+  the sign-in here too.
 - **`admin_groups`**: check the list before you publish. It counts as soon as the version is active, also for
   open sessions. The console makes sure that one of your own groups is in it, but not that the other admins are.
 - **`upstreams`**: send a request to a model. The gateway doesn't call the provider when it starts.

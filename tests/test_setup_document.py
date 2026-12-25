@@ -657,6 +657,34 @@ def test_another_server_starts_clean_apart_from_who_may_sign_in():
         "${file:/secrets/oidc_client_secret.0123abcd}")
 
 
+@pytest.mark.parametrize("issuer", [None, "https://new.example.com"])
+def test_the_settings_that_no_form_shows_can_be_left_out(issuer):
+    document = active(**EXTRA, scopes=["openid"])
+    answers = change(document, leave_out="on", **({"issuer": issuer} if issuer else {}))
+    assert unasked(answers, document) == ([], sorted(EXTRA))
+    new = build_document(answers, document)
+    old = {k: v for k, v in document["gateway"]["oidc"].items() if k not in EXTRA}
+    assert new["gateway"]["oidc"] == {**old, **({"issuer": issuer} if issuer else {})}
+    assert {**new, "gateway": 0} == {**document, "gateway": 0}
+    # The published version matches the answers, so the sign-in can follow.
+    assert build_document(answers, new) == new and unasked(answers, new) == ([], [])
+    # Without the choice, the next save keeps them again.
+    fields = {**OTHER, **{k: v for k, v in answers["sign_in"].items() if k != "leave_out"},
+              "issuer": document["gateway"]["oidc"]["issuer"], "scopes": "openid"}
+    assert build_document(check_step("sign_in", fields, answers), document) == document
+
+
+def test_leaving_the_settings_out_drops_a_client_certificate_too():
+    document = active(token_endpoint_auth_method="private_key_jwt", client_assertion={
+        "private_key_pem": "${KEY_PEM}", "certificate_pem": "${CERT_PEM}"})
+    del document["gateway"]["oidc"]["client_secret"]
+    answers = change(document, leave_out="on")
+    assert missing_secrets(answers, document) == ["oidc_client_secret"]
+    assert first_unfinished(answers, True, document) == "sign_in"
+    oidc = build_document(answers, document)["gateway"]["oidc"]
+    assert set(oidc) == {"issuer", "client_id", "client_secret"}
+
+
 def test_a_new_key_for_the_same_server_replaces_only_the_old_one():
     document = active("google", GOOGLE_PEOPLE, client_secret="${MY_OWN_NAME}")
     old = document["gateway"]["oidc"]

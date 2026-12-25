@@ -197,6 +197,8 @@ async def report_candidate(request: Request, version_id: int, report: Report):
         version_id,
         {"failure": failure},
     )
+    if report.ok:       # it runs the version already, and its next poll can be half a minute away
+        await store.record_pod(report.pod, v["rendered_sha"], v["id"])
     return {"id": v["id"], "state": v["state"]}
 
 

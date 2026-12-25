@@ -196,33 +196,33 @@ def _admin_session(request: Request) -> dict | None:
     return dict(request.session) if app.state.store and require_admin(request) else None
 
 
-async def _settled_version() -> int | None:
-    """The version that a sign-in from now on goes through, when every replica runs it."""
+async def _settled_version() -> dict | None:
+    """The version that a sign-in goes through now, when every replica runs it."""
     try:
-        version = await app.state.store.settled_version() if app.state.store else None
+        return await app.state.store.settled_version() if app.state.store else None
     except psycopg.Error as e:
-        log_error(e, " before a sign-in")
+        log_error(e, " during a sign-in")
         return None
-    return version and version["id"]
 
 
-async def _prove_sign_in(admin: SignedInAdmin, version_id: int | None) -> None:
-    """Remember that the sign-in of this version lets an admin in, unless that is known. Raises a
-    GatewayError when the gateway doesn't take the person as an admin."""
+async def _prove_sign_in(admin: SignedInAdmin, version: dict | None) -> str | None:
+    """Remember that the sign-in of this version lets an admin in, unless that is known. Gives the
+    reason when nobody can tell. Raises a GatewayError when the gateway doesn't take the person as
+    an admin."""
+    if version is None:
+        return ("the console couldn't confirm that every replica ran the active version from the "
+                "start of the sign-in to its end. Wait until Gateway pods shows that version for "
+                "every replica, then test again.")
     store = app.state.store
-    if store is None or version_id is None:
-        return
     try:
-        active, setup = await store.get_active(), await store.get_setup()
-        if active is None or active["id"] != version_id:
-            return
-        digest = sign_in_digest(active["document"])
-        if digest == setup["proven_sign_in"]:
-            return
-        await GatewayClient(bearer_token=admin.token).list_spend_limits(limit=1)
-        await store.set_proven_sign_in(digest)
+        digest = sign_in_digest(version["document"])
+        if digest != (await store.get_setup())["proven_sign_in"]:
+            await GatewayClient(bearer_token=admin.token).list_spend_limits(limit=1)
+            await store.set_proven_sign_in(digest)
     except psycopg.Error as e:
         log_error(e, " after a sign-in")
+        return "the console's database gave no answer. Test again later."
+    return None
 
 
 @app.post("/signin/start")
@@ -241,7 +241,7 @@ async def signin_start(request: Request):
                    "minutes, then try again.")
         return templates.TemplateResponse(request, "signin.html", {
             "error": f"Could not start sign-in: {why}", "in_setup": in_setup, "is_test": is_test})
-    _pending_devices[device.device_code] = {"device": device, "version": version}
+    _pending_devices[device.device_code] = {"device": device, "version": version and version["id"]}
     return templates.TemplateResponse(request, "device_code.html", {
         "device": device, "admin": None, "in_setup": in_setup, "is_test": is_test})
 
@@ -269,10 +269,14 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    pending = _pending_devices.pop(device_code, None) or {}
+    started = (_pending_devices.pop(device_code, None) or {}).get("version")
+    # Another version may have reached a replica meanwhile, and that one may have issued the token.
+    version = await _settled_version() if started else None
+    if version and version["id"] != started:
+        version = None
     before = _admin_session(request)
     try:
-        admin = store_gateway_token(request, result["access_token"])
+        admin = store_gateway_token(request, result["access_token"], version and version["id"])
     except ValueError:
         return JSONResponse({"status": "error",
                              "message": "The gateway's answer holds no valid token"})
@@ -284,17 +288,19 @@ async def signin_poll(request: Request):
         return JSONResponse({"status": "complete", "redirect": "/setup/proof"})
     problem, is_refused = None, not admin.is_admin
     if is_refused:
-        problem = "The sign-in works, but none of the admin groups is in it."
+        problem = "The sign-in finished, but none of the admin groups is in it."
     else:
         try:
-            await _prove_sign_in(admin, pending.get("version"))
+            if why := await _prove_sign_in(admin, version):
+                problem = f"The sign-in finished, but it doesn't count yet, because {why}"
         except GatewayError as e:
             log.warning("a new sign-in isn't proven, because the gateway didn't take it as an "
                         "admin: %s", e.message)
             is_refused = e.status_code in (401, 403)
-            problem = ("The sign-in works, but the gateway "
-                       f"{'refused it as an admin' if is_refused else 'gave no answer after it'}: "
-                       f"{e.message}")
+            problem = ("The sign-in finished, but " + (
+                "the gateway refused it as an admin" if is_refused else
+                "it doesn't count yet, because the gateway gave no answer after it")
+                + f": {e.message}")
     if before is not None:
         if is_refused:                           # the old session can still roll back
             request.session.clear()

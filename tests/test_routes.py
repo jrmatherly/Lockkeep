@@ -1431,7 +1431,9 @@ LOCKOUTS = [
     ("[authors]", "[typed-group]", "admin.admin_groups has none of your groups"),
     ("[authors]", "[authors, '${ADMINS}']", "write the group names out"),
     (ALLOW, f"{ALLOW}\n  allowed_groups: [typed-group]",
-     "oidc.allowed_groups has none of your groups")]
+     "oidc.allowed_groups has none of your groups"),
+    (ALLOW, f"{ALLOW}\n  allowed_email_domains: [typed-group.example]",
+     "oidc.allowed_email_domains doesn't have the domain")]
 
 
 @requires_db
@@ -1583,6 +1585,19 @@ def test_a_roll_back_ends_the_warning_too(signs_in):
 
 
 @requires_db
+def test_another_address_of_the_gateway_needs_a_test_too(signs_in):
+    """The provider sends people back to this address."""
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        _publish(c, "https://gateway.example.com", "https://other.example.com")
+        page = c.get("/config").text
+        assert UNTESTED in page and "Roll back to version 1" in page
+        _publish(c)
+        assert UNTESTED not in c.get("/config").text
+
+
+@requires_db
 def test_an_install_that_has_proven_nothing_gets_no_warning(signs_in):
     with signed_in() as c:
         _publish(c)
@@ -1605,7 +1620,8 @@ def test_without_a_version_to_go_back_to_the_warning_offers_only_the_test(signs_
 
 @requires_db
 @pytest.mark.parametrize("change", ["publish", "publish and roll back", "a replica is behind",
-                                    "no replica", "a replica tries another version"])
+                                    "no replica", "a replica tries another version",
+                                    "a try begins", "a replica falls back"])
 def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(signs_in, change):
     import psycopg
     from tests.conftest import TEST_DB
@@ -1618,17 +1634,24 @@ def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(s
             with psycopg.connect(TEST_DB, autocommit=True) as conn:
                 conn.execute("UPDATE control_plane.pod_status "
                              "SET seen_at = now() - interval '11 minutes'")
-        elif change == "a replica tries another version":
+        if change != "a replica tries another version":
+            _start(c)
+        if change in ("a replica tries another version", "a try begins"):
             c.post("/config/import", data={"yaml": MINIMAL.read_text(), "note": ""})
             c.post("/config/versions/2/publish")
             c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
-        _start(c)
+        elif change == "a replica falls back":
+            _polls(c, "q", "older")
+        if change == "a replica tries another version":
+            _start(c)
         if change.startswith("publish"):
             _publish(c, *NEW_CLIENT, pods=("p", "q"))
         if change == "publish and roll back":
             c.post("/config/versions/1/rollback")
             _run_version(c, 3, "p", "q")
-        assert _finish(c).startswith("/config")
+        there = _finish(c)
+        assert there.startswith("/config?error=") and "doesn't count yet" in there
+        assert "every replica" in there and "works" not in there
         assert _proven() == "old" and signs_in.asked == 0 and _who(c) == "again"
         page = c.get("/config").text
         assert UNTESTED in page
@@ -1690,8 +1713,8 @@ def test_without_a_session_to_keep_a_sign_in_goes_on_as_always(signs_in, why):
 
 
 @requires_db
-@pytest.mark.parametrize("broken", ["settled_version", "get_setup", "get_active",
-                                    "set_proven_sign_in", "the gateway"])
+@pytest.mark.parametrize("broken", ["settled_version", "get_setup", "set_proven_sign_in",
+                                    "the gateway"])
 def test_no_error_of_the_proof_stops_a_sign_in(signs_in, monkeypatch, caplog, broken):
     import psycopg
 
@@ -1707,13 +1730,15 @@ def test_no_error_of_the_proof_stops_a_sign_in(signs_in, monkeypatch, caplog, br
                 m.setattr(c.app.state.store, broken, down)
             _start(c)
             assert _finish(c) == "/spend/dashboard"
+            _start(c)                                             # with a session, it says so
+            there = _finish(c)
+            assert there.startswith("/config?error=") and "doesn't count yet" in there
+            assert "works" not in there
+            assert ("gave no answer" in there) == (broken != "settled_version")
         assert _who(c) == "again" and _proven() is None
         assert ("connection lost" in caplog.text) == (broken != "the gateway")
         if broken == "the gateway":
             assert "not <allowed>" in caplog.text
-            _start(c)                                             # with a session, it says so
-            there = _finish(c)
-            assert there.startswith("/config?error=") and "gave no answer" in there
 
 
 @requires_db

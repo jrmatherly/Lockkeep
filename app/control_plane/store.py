@@ -209,10 +209,12 @@ class Store:
             return await cur.fetchall()
 
     async def superseded_sign_ins(self) -> list[dict]:
-        """The earlier versions with their `oidc` section, the last one that ran first."""
+        """The earlier versions with the sections that `sign_in_digest` reads, the last one that
+        ran first."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT id, document #> '{gateway,oidc}' AS oidc "
+                "SELECT id, document #> '{gateway,oidc}' AS oidc, "
+                "document #> '{gateway,listen}' AS listen "
                 "FROM control_plane.config_versions WHERE state = 'superseded' "
                 "ORDER BY published_at DESC NULLS LAST, id DESC"
             )

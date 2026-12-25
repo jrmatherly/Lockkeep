@@ -25,8 +25,9 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.auth import (
-    SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups, decode_jwt_payload_unverified,
-    get_signed_in_admin, may_ask_for_key, may_paste_key, same_origin, use_admin_groups_of)
+    SESSION_KEY_SIGN_IN_VERSION, SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups,
+    decode_jwt_payload_unverified, get_signed_in_admin, may_ask_for_key, may_paste_key,
+    same_origin, use_admin_groups_of)
 from app.config import settings
 from app.control_plane.internal_api import NOT_STORED
 from app.control_plane.model import ConfigError, _at, render_checked, sha256_of
@@ -66,6 +67,7 @@ LABELS = {
     "issuer": "The provider's address (issuer)", "client_id": "Client ID", "scopes": "Scopes",
     "groups_claim": "Groups claim", "admin_email": "A Google Workspace administrator",
     "userinfo_fallback": "Also ask the userinfo endpoint",
+    "leave_out": "Leave out what this page doesn't ask for",
     "admin_groups": "Who may change settings", "allowed_groups": "Who may use Claude",
     "name": "Name", "base_url": "Address", "region": "Region", "resource": "Resource name",
     "project_id": "Google Cloud project ID", "id": "Model ID", "label": "Label",
@@ -437,10 +439,11 @@ def plain_failure(failure: str) -> str | None:
 
 
 def sign_in_digest(document: dict) -> str:
-    """Stands for the sign-in settings that a person has proven. They hold no secret, only a
-    reference to one. A stored version may have no such section."""
-    oidc = json.dumps(_at(document, "gateway", "oidc"), sort_keys=True)
-    return hashlib.sha256(oidc.encode()).hexdigest()
+    """Stands for the sign-in settings that a person has proven. The provider sends people back to
+    `public_url`, so it is one of them. They hold no secret, only a reference to one. A stored
+    version may have no such section."""
+    proven = [_at(document, "gateway", "oidc"), _at(document, "gateway", "listen", "public_url")]
+    return hashlib.sha256(json.dumps(proven, sort_keys=True).encode()).hexdigest()
 
 
 def _is_ours(request: Request, version: dict) -> bool:
@@ -471,12 +474,19 @@ def _is_changed(request: Request, answers: dict, version: dict) -> bool:
     return json.loads(json.dumps(document)) != version["document"]
 
 
+async def _is_settled(request: Request) -> bool:
+    """Whether a sign-in shows that the active version works. In a repair, a replica that still has
+    the old settings could take it. The first setup has no older version."""
+    return not _is_repair(request) or bool(await request.app.state.store.settled_version())
+
+
 async def _finish_page(request: Request, error: str | None = None, **more) -> HTMLResponse:
     store, answers = request.app.state.store, await _answers(request)
     if version := await _published(request):
         more = {
             "version": version, "progress": await _progress(store, version),
             "is_changed": _is_changed(request, answers, version),
+            "is_settled": await _is_settled(request),
             "is_silent": datetime.now(UTC) - version["state_at"] > SILENT_AFTER,
             "meaning": plain_failure(version["failure"] or ""),
             "is_stored": version["failure"] != NOT_STORED, **more}
@@ -538,10 +548,12 @@ async def status(request: Request):
 def _is_older(request: Request, admin: SignedInAdmin, version: dict) -> bool:
     """Whether the person signed in before this version ran, or before the repair began. Such a
     sign-in says nothing about the settings: a wrong client secret stops the next one, and the
-    token still works."""
+    token still works. In a repair, every replica must have run it during the sign-in."""
     issued = decode_jwt_payload_unverified(admin.token).get("iat")
     since = [version["published_at"].timestamp()] if version["published_at"] else []
     if _is_repair(request):
+        if request.session.get(SESSION_KEY_SIGN_IN_VERSION) != version["id"]:
+            return True
         since.append(request.app.state.setup_opened_at)
     return isinstance(issued, (int, float)) and any(issued < int(start) for start in since)
 
@@ -594,11 +606,16 @@ async def proof(request: Request):
         if version["id"] != active["id"] or _is_changed(request, answers, active):
             return await _finish_page(request, "The gateway doesn't have your last change yet. "
                                                "Start the gateway again first, then sign in.")
+        if not await _is_settled(request):
+            return await _finish_page(request, "Not every replica runs this version yet, so a "
+                                               "sign-in proves nothing now. Wait until each one "
+                                               "does, then sign in again.")
         if not (admin := get_signed_in_admin(request)):
             return await _finish_page(request, "You aren't signed in, or your sign-in has ended. "
                                                "Sign in at the end of this page.")
         if _is_older(request, admin, active):
-            when = " or before the setup was opened again" if _is_repair(request) else ""
+            when = (" on every replica, or before the setup was opened again"
+                    if _is_repair(request) else "")
             return await _finish_page(request, "You signed in before the gateway started with "
                                                f"these answers{when}. Sign in again at the end "
                                                "of this page. If this repeats right after a new "

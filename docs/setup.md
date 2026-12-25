@@ -267,7 +267,8 @@ Whoever controls the console can change what runs on people's computers, so let 
 4. Select **Publish** next to the new version, and wait until it is `active`.
 5. Add the line with `PUBLIC_URL` to `.env` and run `./install.sh`, as above.
 6. Open `https://lockkeep.example.com` and sign in. Everybody has to sign in once more, because the gateway's
-   address is a part of each sign-in.
+   address is a part of each sign-in. Until an admin has done it, the configuration pages say that nobody has signed
+   in with the new version yet.
 
 ## Get back in
 
@@ -288,19 +289,56 @@ repair it. You need nothing but access to the computer that runs Lockkeep.
    wrong, correct it, and select **Start the gateway with these answers**. If the mistake was at your provider and
    you corrected it there, leave this step out.
 4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
-   accepts you as an admin, the pages close again.
+   accepts you as an admin, the pages close again. With several gateway replicas, the button appears when each of them
+   runs the version. A replica that is gone still counts for 10 minutes.
 
 **Everything else stays as it is:** your model providers, keys, policies, spend limits and old versions. People who
 are signed in keep working, except that the gateway restarts once when you change something.
 
 - An address on the same server keeps the client secret, unless you paste a new one. A provider on another server
   needs its own. The page then also names the settings of the old provider that the new version leaves out.
-- The pages don't ask for `allowed_email_domains`. The list stays as it is, also with another provider.
+- **Leave out what this page doesn't ask for** on **Sign-in** is for a mistake in another setting of the sign-in, such
+  as `allowed_email_domains`, `groups_jsonpath` or `discovery_url`. The page lists their names. If you tick the box,
+  the new version has none of them, and you can add the right ones on **Gateway config** later. Without
+  `allowed_email_domains`, more people can sign in. If you don't tick it, they stay. With a provider on another
+  server, only `allowed_email_domains` stays.
+- The pages take no `${NAME}` reference. If the client ID or a group is one, type its value.
+- **An old group can stop the move to another provider.** While **Who may use Claude** has a list, each group in a
+  policy or in a grant on **MCP catalog** must be in it, or the console refuses the version. Add the old group to that
+  list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
+  your provider can then use Claude. After the repair, replace the old group in the policy or the grant, and then
+  correct the list.
 - The used value can stay in `.env`. Only a new value opens the setup again. Until somebody has finished the repair,
   each start opens it.
 
 Without `install.sh`, set `SETUP_REOPEN` on the console and restart it. The code is the value of `SETUP_TOKEN`, or
 the console writes a new one to its log.
+
+**What this can't correct:** a wrong address of the gateway (`listen.public_url`) and a wrong range in
+`access_control`. Both can stop the sign-in that ends the repair.
+
+- If an admin is still signed in to the console, select **Roll back to this** on the version before the mistake. The
+  configuration pages work without the gateway.
+- If nobody is, make that version active again in the database. List the versions first:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -c \
+    "SELECT id, state, published_at, note FROM control_plane.config_versions ORDER BY id DESC LIMIT 20"
+  ```
+
+  Choose one that is `superseded`, because such a version has run before. Write its number in place of `3`:
+
+  ```bash
+  docker compose exec -T postgres psql -U postgres -d claude_gateway -v old=3 -v ON_ERROR_STOP=1 -1 <<'SQL'
+  UPDATE control_plane.config_versions SET state = 'superseded', state_at = now() WHERE state = 'active'
+    AND EXISTS (SELECT 1 FROM control_plane.config_versions WHERE id = :old AND state = 'superseded');
+  UPDATE control_plane.config_versions SET state = 'active', state_at = now()
+    WHERE id = :old AND state = 'superseded';
+  SQL
+  ```
+
+  It prints `UPDATE 1` twice. `UPDATE 0` means that the number was wrong and nothing changed. The gateway takes the
+  version on its next poll, and you can sign in. The console doesn't list this change.
 
 ## Back it up
 

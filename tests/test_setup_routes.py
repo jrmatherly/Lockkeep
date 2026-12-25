@@ -1,6 +1,5 @@
 """The setup pages: who gets in, what is saved, and where a pasted key may appear."""
 import asyncio
-import hashlib
 import html
 import json
 import logging
@@ -27,7 +26,7 @@ from app.control_plane.secret_files import SecretFiles
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
                                               build_document, missing_secrets)
 from app.control_plane.store import Store
-from app.gateway_client import GatewayClient, GatewayError
+from app.gateway_client import DeviceAuthorization, GatewayClient, GatewayError
 from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
 from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
                                        SIGN_INS)
@@ -1053,12 +1052,26 @@ def canary(c: TestClient, failure: str | None = None) -> int:
     return version
 
 
-def sign_in(c: TestClient, *groups: str, issued: float = 60, **claims) -> str:
-    """Finish a sign-in at the gateway, `issued` seconds from now. Gives the page that follows."""
+def start_sign_in(c: TestClient) -> None:
+    async def start(self):
+        url = "https://gateway.example.com/device"
+        return DeviceAuthorization("device", "ABCD", url, url, 600, 5)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(GatewayClient, "start_device_authorization", start)
+        assert c.post("/signin/start").status_code == 200
+
+
+def sign_in(c: TestClient, *groups: str, **claims) -> str:
+    """Sign in at the gateway. Gives the page that follows."""
+    start_sign_in(c)
+    return finish_sign_in(c, *groups, **claims)
+
+
+def finish_sign_in(c: TestClient, *groups: str, issued: float = 60, **claims) -> str:
+    """The gateway issues the token `issued` seconds from now."""
     async def token(self, device_code):
         return {"access_token": gateway_token({
             "sub": "person-1", "groups": list(groups), "iat": time.time() + issued, **claims})}
-    main._pending_devices["device"] = {}
     with pytest.MonkeyPatch.context() as m:
         m.setattr(GatewayClient, "poll_token", token)
         r = c.post("/signin/poll", json={"device_code": "device"}).json()
@@ -1384,13 +1397,17 @@ def gateway_token_of(c: TestClient) -> str:
     return session_of(c)[auth.SESSION_KEY_TOKEN]
 
 
-def test_the_digest_covers_the_whole_sign_in_section_and_nothing_else():
+def test_the_digest_covers_what_decides_a_sign_in_and_nothing_else():
     oidc = {"issuer": "https://id.example.com", "client_id": "é"}
-    digest = setup_routes.sign_in_digest({"gateway": {"oidc": oidc}})
-    assert digest == hashlib.sha256(json.dumps(oidc, sort_keys=True).encode()).hexdigest()
-    turned = {"gateway": {"oidc": dict(reversed(oidc.items())), "admin": 1}, "site": 1}
-    assert setup_routes.sign_in_digest(turned) == digest
-    assert setup_routes.sign_in_digest({"gateway": {"oidc": {**oidc, "scopes": []}}}) != digest
+    listen = {"public_url": "https://gateway.example.com", "port": 8080}
+    digest = setup_routes.sign_in_digest({"gateway": {"oidc": oidc, "listen": listen}})
+    assert re.fullmatch("[0-9a-f]{64}", digest)
+    for same in ({"oidc": dict(reversed(oidc.items())), "listen": listen, "admin": 1},
+                 {"oidc": oidc, "listen": {**listen, "port": 1, "trusted_proxies": ["x"]}}):
+        assert setup_routes.sign_in_digest({"gateway": same, "site": 1}) == digest
+    for other in ({"oidc": {**oidc, "scopes": []}, "listen": listen}, {"oidc": oidc},
+                  {"oidc": oidc, "listen": {"public_url": "https://other.example.com"}}):
+        assert setup_routes.sign_in_digest({"gateway": other}) != digest
 
 
 @requires_db
@@ -1861,6 +1878,88 @@ def test_a_sign_in_from_before_the_repaired_version_proves_nothing(finished, gat
         sign_in(c, "right", issued=-60)
         assert "before" in refused(c.get("/setup/proof")) and gateway.bearers == []
         sign_in(c, "right")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+def replica_q(c: TestClient, version: int) -> None:
+    """A second replica says that it runs this version."""
+    sha = dict(rows("id, rendered_sha", "config_versions"))[version]
+    c.get("/internal/config/active", params={"pod": "q", "current_sha": sha}, headers=SUPERVISOR)
+
+
+@requires_db
+@pytest.mark.parametrize("behind", ["all along", "at the start", "at the end", "at the proof"])
+def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
+        finished, gateway, monkeypatch, behind):
+    """The sign-in may have gone through the replica that still has the old settings."""
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        replica_q(c, 1)
+        save(c, "sign_in", client_id="wrong-client")
+        publish(c)
+        assert canary(c) == 2
+        page = c.get("/setup/finish").text
+        assert "Not every replica runs this version yet" in page
+        assert 'action="/signin/start"' not in page and 'href="/setup/finish">Check' in page
+        if behind in ("at the end", "at the proof"):
+            replica_q(c, 2)
+        start_sign_in(c)
+        replica_q(c, 2 if behind in ("at the start", "at the proof") else 1)
+        finish_sign_in(c, "admins")
+        if behind != "all along":
+            replica_q(c, 1 if behind == "at the proof" else 2)
+        said = refused(c.get("/setup/proof"))
+        assert ("Not every replica runs this version yet" in said) == (
+            behind in ("all along", "at the proof"))
+        assert ("You signed in before" in said) == (behind in ("at the start", "at the end"))
+        assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
+        replica_q(c, 2)
+        assert 'action="/signin/start"' in c.get("/setup/finish").text
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_the_first_setup_does_not_wait_for_every_replica(gateway):
+    with client() as c:
+        answer_all(c)
+        publish(c)
+        canary(c)
+        c.get("/internal/config/active", params={"pod": "q"}, headers=SUPERVISOR)
+        assert 'action="/signin/start"' in c.get("/setup/finish").text
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
+def test_a_mistake_in_a_setting_that_no_page_shows_can_be_repaired(finished, monkeypatch):
+    before = newest()
+    change_active("{gateway,oidc,allowed_email_domains}", ["private.example"])
+    change_active("{gateway,oidc,email_claim}", "private-claim")
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/sign_in").text
+        box = re.search(r'<input type="checkbox"[^>]*name="leave_out"[^>]*>', page)[0]
+        assert "checked" not in box and "more people can sign in" in page
+        assert "allowed_email_domains, email_claim" in page
+        assert "private.example" not in page and "private-claim" not in page
+        assert "Other settings that stay" in c.get("/setup/finish").text
+        assert location(save(c, "sign_in", leave_out="on")) == "/setup/people"
+        assert answers()["sign_in"]["leave_out"] is True
+        assert " checked" in re.search(r'<input[^>]*name="leave_out"[^>]*>',
+                                       c.get("/setup/sign_in").text)[0]
+        page = c.get("/setup/finish").text
+        assert "Other settings that stay" not in page
+        assert "allowed_email_domains, email_claim" in page and "more people can sign in" in page
+        assert "another provider" not in page and "private" not in page
+        publish(c)
+        canary(c)
+        assert newest() == before
+        assert 'name="leave_out"' not in c.get("/setup/sign_in").text
+        assert "allowed_email_domains" not in c.get("/setup/finish").text
+        sign_in(c, "admins")
         assert location(c.get("/setup/proof")) == "/spend/dashboard"
 
 

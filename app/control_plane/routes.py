@@ -83,7 +83,7 @@ from app.gateway_client import GatewayClient, GatewayError
 
 
 async def _find_untested_sign_in(request: Request) -> None:
-    """Whether nobody has signed in with the active version's `oidc` yet. base.html then warns on
+    """Whether nobody has signed in with the active version's settings yet. base.html then warns on
     each page, because the next person may be locked out."""
     store = getattr(request.app.state, "store", None)
     if request.method != "GET" or store is None or not require_admin(request):
@@ -94,7 +94,7 @@ async def _find_untested_sign_in(request: Request) -> None:
         if active is None or sign_in_digest(active["document"]) == proven:
             return
         good = (v["id"] for v in await store.superseded_sign_ins()
-                if sign_in_digest({"gateway": {"oidc": v["oidc"]}}) == proven)
+                if sign_in_digest({"gateway": v}) == proven)
         request.state.untested_sign_in = {
             "version": active["id"], "back_to": next(good, None),
             "is_settled": bool(await store.settled_version())}
@@ -435,7 +435,7 @@ async def config_version(request: Request, version_id: int):
 def _check_candidate(version: dict, admin) -> None:
     """Refuse a version that must not reach the gateway from this person."""
     check_rendered(version["rendered"])          # save AND publish
-    if problem := lockout_problem(version["document"], admin.groups):
+    if problem := lockout_problem(version["document"], admin.groups, admin.email):
         raise ConfigError(problem)
 
 

@@ -74,7 +74,7 @@
 {% if unasked %}{{ item("Other settings that stay", unasked|join("\n")) }}{% endif %}
 {% endcall %}
 {% if dropped %}
-<div class="alert alert--warning"><strong>Some settings don't fit another provider.</strong> The new version leaves out what the active one has for the old provider: <span class="mono">{{ dropped|join(", ") }}</span>. If the new provider needs them, add them on <strong>Gateway config</strong> after the repair.</div>
+<div class="alert alert--warning">{% if forms.sign_in.leave_out %}<strong>The new version leaves some settings out,</strong> as you chose on Sign-in:{% else %}<strong>Some settings don't fit another provider.</strong> The new version leaves out what the active one has for the old provider:{% endif %} <span class="mono">{{ dropped|join(", ") }}</span>. {% if "allowed_email_domains" in dropped %}Without <span class="mono">allowed_email_domains</span>, more people can sign in. {% endif %}If you need one of them, add it on <strong>Gateway config</strong> after the repair.</div>
 {% endif %}
 
 {% call card("people") %}
@@ -131,6 +131,8 @@
     <p id="failure-name">What the gateway said:</p>
     <pre class="mono setup-template setup-failure" tabindex="0" role="region" aria-labelledby="failure-name" data-scroll-end>{{ version.failure }}</pre>
     {% endif %}
+    {% elif is_changed is false and not is_settled %}
+    <p><strong>Not every replica runs this version yet,</strong> or none has asked for its config lately, so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
     {% elif is_changed is false %}
     {% if repair %}
     <p><strong>The gateway runs with these settings.</strong> If one of them is wrong, change it first. If they are right, or if you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>

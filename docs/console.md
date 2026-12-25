@@ -53,7 +53,8 @@ To change the provider later:
    reference to a variable of the gateway, because the setup's page for pasting it is closed.
 4. If the new provider names the admins' group in another way, add the new name to `admin.admin_groups` and keep the
    old one for now. Do the same in `oidc.allowed_groups` if you have it. The console refuses a version without any
-   of your groups.
+   of your groups. If your email address changes too, list both domains in `oidc.allowed_email_domains`, if you have
+   that list.
 5. Import the file on **Gateway config** and publish it. Then select **Test sign-in** at the top of the page, before
    you sign out of the console. When it works, remove the old names. [Change the
    sign-in](publish-runbook.md#change-the-sign-in) has the details.

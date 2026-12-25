@@ -49,7 +49,7 @@ def session_cookie(claims: dict) -> str:
 
 
 def admin_claims() -> dict:
-    return {"sub": "admin-sub-1", "email": "admin@example.test",
+    return {"sub": "admin-sub-1", "email": "admin@example.com",
             "groups": [ADMIN_GROUP, *FIXTURE_GROUPS]}
 
 
