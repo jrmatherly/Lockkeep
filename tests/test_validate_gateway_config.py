@@ -370,7 +370,8 @@ REFUSALS = [
     (24, first_policy(grant(["authors"])),
      "managed.policies[0]: match.groups has a group that is not in oidc.allowed_groups"),
     # Claude Code settings
-    *[(25, helper_under(name), f"managed.policies[0]: {name} must not set apiKeyHelper")
+    *[(25, helper_under(name), f"managed.policies[0]: {name} must not set apiKeyHelper. "
+       "Claude Code can refuse to start with it")
       for name in ("cli", "code", "settings")],
     (25, put("managed", "policies", -1, "code", {}),
      "managed.policies[0]: use only one of code, cli and settings"),
@@ -499,6 +500,47 @@ REFUSALS += [(22, change, f"secrets: {path} must not contain ${{file:") for path
     ("oidc.client_assertion.certificate_pem", certificate(certificate_pem=f"{FILE} x")),
 ]]
 
+JWT, DATABASE, TOKEN = "${GATEWAY_JWT_SECRET}", "${GATEWAY_POSTGRES_URL}", "${CONTROL_PLANE_TOKEN}"
+OWN = "holds one of the gateway's own secrets"
+SUPERVISOR = "holds ${CONTROL_PLANE_TOKEN}"
+# Where the gateway would send its own secret to another server, or use it for something else.
+OWN_SECRETS = [
+    *[(path, words, put(*keys, value.replace("REF", ref)))
+      for ref, words in ((JWT, OWN), (DATABASE, OWN), (TOKEN, SUPERVISOR))
+      for path, keys, value in (
+          ("upstreams[0].base_url", ("upstreams", 0, "base_url"), "https://a.example.com/REF"),
+          ("upstreams[0].auth.api_key", ("upstreams", 0, "auth", "api_key"), "REF"),
+          ("oidc.issuer", ("oidc", "issuer"), "https://idp.example.com/REF"),
+          ("oidc.client_secret", ("oidc", "client_secret"), "REF"),
+          ("telemetry.forward_to[0].url", (*FORWARD, "url"), "https://t.example.com/REF"),
+          ("admin.write_keys[0].key", ("admin", "write_keys", 0, "key"), "REF"))],
+    *[(f"{path}.headers.{name}", words, put(*keys, "headers", header))
+      for ref, words in ((JWT, OWN), (TOKEN, SUPERVISOR))
+      for path, keys in (("upstreams[0]", ("upstreams", 0)), ("telemetry.forward_to[0]", FORWARD))
+      for name, header in (("Authorization", {"Authorization": f"Bearer {ref}"}),
+                           ("(hidden)", {"x-a": f"x {ref}"}), ("(hidden)", {ref: "x"}))],
+    # Each key of a rotation, and a name that only this document uses.
+    *[("upstreams[0].auth.api_key", OWN, several(
+        put("session", "jwt_secret", ["${SIGNING_NEW}", "${SIGNING_OLD}"]),
+        put("upstreams", 0, "auth", "api_key", used)))
+      for used in ("${SIGNING_NEW}", "${SIGNING_OLD}")],
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", REF))),
+    # The variable is still set on the gateway when session takes another one.
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("session", "jwt_secret", DATABASE), put("upstreams", 0, "auth", "api_key", JWT))),
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", DATABASE))),
+    ("session.jwt_secret", SUPERVISOR, put("session", "jwt_secret", TOKEN)),
+    ("session.jwt_secret[1]", SUPERVISOR, put("session", "jwt_secret", [JWT, TOKEN])),
+    ("store.postgres_url", SUPERVISOR, put("store", "postgres_url", TOKEN)),
+    # The database server gets the user name and writes it to its log.
+    ("store.username", OWN, put("store", "username", JWT)),
+    ("upstreams[0].auth.api_key", OWN, several(
+        put("store", "password", REF), put("upstreams", 0, "auth", "api_key", REF))),
+]
+REFUSALS += [(22, change, f"secrets: {path} {words}") for path, words, change in OWN_SECRETS]
+
 # The same URL rule guards the public address, the sign-in provider and every upstream.
 URL_KEYS = [(3, "listen: public_url", ("listen", "public_url")),
             (4, "oidc: issuer", ("oidc", "issuer")),
@@ -525,6 +567,31 @@ def test_each_refusal_names_its_own_rule(rule, change, words):
     assert any(words in f for f in failures), (words, failures)
     # A refusal from the backstop is a validator bug, not the rule firing.
     assert not any(f.startswith("internal:") for f in failures), failures
+
+
+def test_a_secret_of_the_gateway_in_text_for_users_gets_one_refusal():
+    for ref in (JWT, TOKEN):
+        [failure] = v.validate_text(changed(FULL, put("admin", "blocked_message", ref)))
+        assert "Users or devices receive this text" in failure
+
+
+def test_a_variable_that_session_or_store_uses_for_no_secret_may_stand_elsewhere():
+    assert v.validate_text(changed(
+        FULL, put("store", "username", REF),
+        put("upstreams", 0, "base_url", f"https://{REF}.example.com"))) == []
+
+
+def test_the_refusal_of_an_own_secret_does_not_name_a_typed_variable():
+    [failure] = v.validate_text(changed(
+        FULL, put("store", "postgres_url", REF), put("upstreams", 0, "auth", "api_key", REF)))
+    assert "SOME_SECRET" not in failure and "variable of its own" in failure
+
+
+@pytest.mark.parametrize("section", ["session", "store"])
+@pytest.mark.parametrize("bad", [None, JWT, 5, [JWT, [None, {"${X}": 1}]], {JWT: JWT}, {5: JWT}])
+def test_a_malformed_section_with_an_own_secret_is_no_crash(section, bad):
+    failures = v.validate_text(changed(FULL, put(section, bad)))
+    assert failures and not any(f.startswith("internal:") for f in failures), failures
 
 
 WARNINGS = [
@@ -589,6 +656,97 @@ def test_a_less_strict_choice_warns_and_is_accepted(rule, change, words):
     text = changed(FULL, change)
     assert v.validate_text(text) == []
     assert any(words in w for w in v.warn_text(text)), v.warn_text(text)
+
+
+RUNS_PROGRAMS = "holds settings that can run programs on people's computers: "
+TYPED = "typed-by-somebody"
+HOOK = {"PostToolUse": [{"hooks": [{"type": "command", "command": TYPED}]}]}
+COMMAND = {"type": "command", "command": TYPED}
+
+
+FULL_ENV = yaml.safe_load(FULL)["managed"]["policies"][-1]["cli"]["env"]
+
+
+def inline_plugins(*entries):
+    return {TYPED: {"source": {"source": "settings", "name": TYPED, "plugins": list(entries)}}}
+
+
+def programs(text):
+    return [w for w in v.warn_text(text) if RUNS_PROGRAMS in w]
+
+
+@pytest.mark.parametrize("block", v.SETTINGS_KEYS)
+@pytest.mark.parametrize("settings,named", [
+    ({"hooks": HOOK}, "hooks"),
+    ({"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": TYPED}]}]}}, "hooks"),
+    ({"statusLine": COMMAND}, "statusLine"),
+    ({"fileSuggestion": COMMAND}, "fileSuggestion"),
+    *[({key: TYPED}, key) for key in (
+        "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "customHeadersHelper",
+        "otelHeadersHelper", "proxyAuthHelper", "processWrapper")],
+    ({"sandbox": {"bwrapPath": TYPED}}, "sandbox.bwrapPath"),
+    ({"sandbox": {"socatPath": TYPED}}, "sandbox.socatPath"),
+    ({"sandbox": {"ripgrep": {"command": TYPED}}}, "sandbox.ripgrep"),
+    *[({key: markets}, f"headersHelper in {key}")
+      for key in ("extraKnownMarketplaces", "additionalMarketplaces")
+      for markets in (
+          {TYPED: {"source": {"source": "url", "url": "https://plugins.example.com/m.json",
+                              "headersHelper": TYPED}}},
+          inline_plugins({"name": "a"}, {"name": "b", "headersHelper": TYPED}))],
+    *[({"env": {**FULL_ENV, name: TYPED}}, f"env.{name}") for name in (
+        "CLAUDE_CODE_PROCESS_WRAPPER", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX",
+        "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_ENV_FILE")],
+    ({"extraKnownMarketplaces": inline_plugins(
+        {"name": "a", "source": {"source": "command", "command": TYPED}})},
+     "command source in extraKnownMarketplaces"),
+    ({"statusLine": COMMAND, "hooks": HOOK, "sandbox": {"socatPath": TYPED}},
+     "hooks, statusLine, sandbox.socatPath"),
+])
+def test_settings_that_run_programs_get_one_warning_that_names_them(block, settings, named):
+    text = changed(FULL, respell(block), *[
+        put("managed", "policies", -1, block, key, value) for key, value in settings.items()])
+    assert v.validate_text(text) == []
+    [warning] = v.warn_text(text)
+    assert warning.startswith(f"managed.policies[0]: {block} {RUNS_PROGRAMS}{named}. ")
+    assert "without asking" in warning and TYPED not in warning
+
+
+@pytest.mark.parametrize("key", v.MARKETPLACE_KEYS)
+def test_each_marketplace_is_checked_for_programs(key):
+    runs = inline_plugins({"name": "a", "source": {"source": "command", "command": TYPED}})
+    harmless = {"z": {"source": {"source": "github", "repo": "a/b"}}}
+    [warning] = programs(changed(FULL, put(*CLI, key, {**runs, **harmless})))
+    assert f"command source in {key}" in warning
+
+
+@pytest.mark.parametrize("settings", [
+    *[{key: empty} for key in v.PROGRAM_SETTINGS if "." not in key
+      for empty in (None, "", " ", [], {}, False)],
+    {"hooks": {"PostToolUse": []}}, {"hooks": {"PostToolUse": [{"hooks": []}]}},
+    {"sandbox": {"enabled": True, "bwrapPath": "", "socatPath": None, "ripgrep": {}}},
+    {"extraKnownMarketplaces": inline_plugins({"name": "a", "headersHelper": ""})},
+    # A name that somebody chose, and a key that Claude Code ignores when a server sends it.
+    {"extraKnownMarketplaces": {"headersHelper": {"source": {"source": "github", "repo": "a/b"}}}},
+    {"sshHostCommands": [{"id": "a", "name": "a", "command": "a"}]},
+    {"extraKnownMarketplaces": inline_plugins(
+        {"name": "a", "source": {"source": "github", "repo": "a/b"}}, {"name": "b", "source": 5})},
+])
+def test_settings_that_run_no_program_get_no_warning(settings):
+    text = changed(FULL, *[put(*CLI, key, value) for key, value in settings.items()])
+    assert v.validate_text(text) == [] and programs(text) == []
+
+
+@pytest.mark.parametrize("bad", [5, True, "x", ["x", 5, None], [[{}]], {"a": 5}, {5: ["x"]},
+                                 {"source": 5}, {"a": {"source": "x"}},
+                                 {"a": {"source": {"plugins": "x"}}},
+                                 {"a": {"source": {"plugins": 5}}},
+                                 {"a": {"source": {"plugins": [5, None, ["x"]]}}},
+                                 {"a": {"source": {"headersHelper": [{"b": 5}]}}}])
+@pytest.mark.parametrize("key", [*v.PROGRAM_SETTINGS, "sandbox", *v.MARKETPLACE_KEYS])
+def test_malformed_settings_that_run_programs_are_no_crash(key, bad):
+    section, _, name = key.partition(".")
+    text = changed(FULL, put(*CLI, section, {name: bad} if name else bad))
+    assert not any("internal:" in r for r in v.validate_text(text))
 
 
 def test_the_full_config_is_accepted_without_a_warning():

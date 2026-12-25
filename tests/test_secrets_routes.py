@@ -379,13 +379,14 @@ def test_a_replacement_needs_the_version_that_its_page_showed(folder, version):
 
 
 @requires_db
-@pytest.mark.parametrize("origin", [None, "https://other.example.com"])
-def test_a_form_of_another_site_changes_nothing(folder, origin):
+@pytest.mark.parametrize("origin", [None, "http://console.example.com"])
+def test_a_form_that_is_not_from_public_url_changes_nothing(folder, origin):
+    """The check of all forms lets both through: a program, and a page at the address in Host."""
     file = write(folder, API)
     with client() as c:
         draft(c, config(file))
     stray = write(folder, API, NEW)
-    with client(origin=origin) as c:
+    with client(origin or LOCAL, origin) as c:
         for there in (go(c, f"{PAGE}/{API}/replace?version=1", key=NEW),
                       go(c, f"{PAGE}/delete", file=stray)):
             assert "didn't come from the console's own address" in there

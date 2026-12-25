@@ -323,7 +323,10 @@ Without `install.sh`, set `SETUP_REOPEN` on the console and restart it. The code
 the console writes a new one to its log.
 
 **What this can't correct:** a wrong address of the gateway (`listen.public_url`) and a wrong range in
-`access_control`. Both can stop the sign-in that ends the repair.
+`access_control`. Both can stop the sign-in that ends the repair. It also can't correct another setting that the console
+refuses, such as one that holds one of [the gateway's own secrets](configuration-pages.md#gateway-config). The last page
+names that setting. If an older version has the same mistake, the ways below don't help with it. An admin who is still
+signed in can then import a corrected config on **Gateway config**.
 
 - If an admin is still signed in to the console, select **Roll back to this** on the version before the mistake. The
   configuration pages work without the gateway.

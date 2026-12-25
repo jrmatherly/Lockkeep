@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from app.auth import set_admin_groups
@@ -222,6 +223,21 @@ def test_rollback_refuses_a_source_that_fails_the_validator_and_creates_no_draft
     assert [v["id"] for v in _store_run(lambda s: s.list_versions())] == [vid]
     # Refused BEFORE the draft is created, so there is nothing to audit either.
     assert _store_run(lambda s: s.list_audit()) == []
+
+
+@requires_db
+@pytest.mark.parametrize("action", ["publish", "rollback"])
+def test_a_stored_version_that_sends_an_own_secret_is_refused_with_the_reason(truncate_db, action):
+    """It was saved before the rule existed."""
+    document = yaml.safe_load(FIXTURE.read_text())
+    document["upstreams"][0]["auth"] = {"api_key": "${GATEWAY_JWT_SECRET}"}
+    vid = _store_run(lambda s: s.create_version(
+        {"gateway": document}, yaml.safe_dump(document), "sha", "oidc:tester", "old"))["id"]
+    with signed_in() as c:
+        page = html.unescape(c.post(f"/config/versions/{vid}/{action}").text)
+    assert "upstreams[0].auth.api_key holds one of the gateway's own secrets" in page
+    assert "GATEWAY_JWT_SECRET" not in page
+    assert [v["state"] for v in _store_run(lambda s: s.list_versions())] == ["draft"]
 
 
 @requires_db
@@ -1487,15 +1503,12 @@ def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
     assert model_gateway.sent == []
 
 
-@pytest.mark.parametrize("origin", [None, "null", "https://other.example.com"])
+@pytest.mark.parametrize("origin", ["null", "https://other.example.com"])
 def test_a_form_of_another_site_sends_nothing(model_gateway, origin):
     model_gateway.models = AssertionError("the console asked the gateway")
     with signed_in() as c:
-        r = c.post("/models/test", data={"model": SERVED},
-                   headers={"Origin": origin} if origin else {})
-    assert r.status_code == 403 and "PUBLIC_URL" in _alert(r.text, "error")
-    assert '<a href="/models">Reload the page</a>' in r.text and SERVED not in r.text
-    assert model_gateway.sent == []
+        r = c.post("/models/test", data={"model": SERVED}, headers={"Origin": origin})
+    assert r.status_code == 403 and model_gateway.sent == []
 
 
 def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):

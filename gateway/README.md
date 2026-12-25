@@ -10,7 +10,7 @@ one never becomes ready.
 | Variable | Required | Meaning |
 |---|---|---|
 | `CONTROL_PLANE_URL` | yes | The console's address inside the cluster, such as `http://lockkeep.example:8080` |
-| `CONTROL_PLANE_TOKEN` | yes | The token for the supervisor routes under `/internal/config/`. Use the same value as in the console. The export routes refuse it |
+| `CONTROL_PLANE_TOKEN` | yes | The token for the supervisor routes under `/internal/config/`. Use the same value as in the console. The export routes refuse it. The supervisor starts the gateway without this variable, so `gateway.yaml` can't use it |
 | `POD_NAME` | recommended | The name that the console shows for this replica. In Kubernetes, set it from `metadata.name` |
 | `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and no last-good file works. See [Start-up](#start-up) |
 | `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
@@ -125,6 +125,10 @@ install had a config before:
       **Managed policy** and **MCP catalog**.
    5. Start `scripts/export-job.sh` with a new repository. It refuses the old one, because the version numbers
       start again at 1.
+
+The log line `undefined env var in config: CONTROL_PLANE_TOKEN` means that the config uses the supervisor's own
+token. The supervisor keeps that variable from the gateway, even if it is set on the pod. In the config, use another
+variable for that setting. If nobody can sign in, see [What this can't correct](../docs/setup.md#get-back-in).
 
 ## Limits
 

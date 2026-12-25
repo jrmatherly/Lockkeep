@@ -94,6 +94,19 @@ A session lasts as long as the gateway's token, which `session.ttl_hours` in `ga
 identity provider removes someone from an admin group, an open session keeps its access until then. Keep the
 console on a private network.
 
+## Forms from another site
+
+The console refuses a form that comes from another site, also from another host of your own domain. Otherwise, such a
+page could publish a config with your session. The browser says where a form comes from. If you get the page **The
+console refused this form** for a form of your own, look for the reason here:
+
+- An old browser, or one that opened the console over plain HTTP, says only the address of the page. The console then
+  compares that with the address in the request and with `PUBLIC_URL`. If a proxy changes the `Host` header,
+  `PUBLIC_URL` must be the address that you open.
+- **Keys** and the setup always need the right `PUBLIC_URL`, or `localhost` on the computer that runs the console.
+
+A program that sends no `Origin` and no `Sec-Fetch-Site` header isn't refused for this reason.
+
 ## The pages
 
 | Page | What it shows |

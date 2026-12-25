@@ -77,6 +77,15 @@ imported, not the settings on Fleet lane.
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
 literal secret, and a reference in text that reaches users or devices.
 
+**The gateway's own secrets stay in the gateway.** A variable that `session.jwt_secret`, `store.postgres_url` or
+`store.password` uses can't stand anywhere else, and neither can `${GATEWAY_JWT_SECRET}` or `${GATEWAY_POSTGRES_URL}`.
+Otherwise, a provider's address or header could send them to another server. The console refuses
+`${CONTROL_PLANE_TOKEN}` everywhere, because it belongs to the supervisor. Give each setting a variable of its own.
+
+The console doesn't know what a variable holds. If you use other names for these secrets, they are protected only in a
+version that uses them there. So use the two names above, don't put one secret into two variables, and remove a
+variable from the gateway when your config no longer needs it.
+
 Some fields can also take their whole value from a file:
 
 - `oidc.client_secret`, and `api_key`, `aws_access_key_id` and `aws_secret_access_key` under an upstream's
@@ -298,6 +307,13 @@ The console refuses a save that is unsafe or can't work, and says why. Nothing i
 A warning is different. The version is saved and you can publish it, but a setting is less strict than the
 recommended one, or worth a second look. The version's page lists its warnings, and **Publish** and **Roll
 back to this** show how many there are.
+
+One warning names the Claude Code settings that can run programs on people's computers, such as `hooks`,
+`statusLine`, `otelHeadersHelper` and the variable `CLAUDE_CODE_SHELL_PREFIX`. Claude Code asks each person first in
+an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and Claude Desktop's Code
+tab,
+[usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs).
+Publish such a version only if you trust each of those programs.
 
 The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries
 the version.
