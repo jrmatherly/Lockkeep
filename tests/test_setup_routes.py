@@ -1881,6 +1881,27 @@ def test_a_way_in_that_was_repaired_at_the_provider_needs_only_a_new_sign_in(
 
 
 @requires_db
+def test_a_failed_version_of_a_person_does_not_hold_a_repair_up(finished, monkeypatch):
+    async def fails():
+        s = await Store.open(TEST_DB)
+        v = await s.get_active()
+        await s.create_version(v["document"], v["rendered"], "sha", "oidc:other", "")
+        await s.submit_candidate(2)
+        await s.claim_candidate("p")
+        await s.report_candidate(2, "p", False, "claude gateway: of a person")
+        await s.record_pod("p", v["rendered_sha"], v["id"])       # it went back
+        await s.close()
+    asyncio.run(fails())
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/finish").text
+        assert "of a person" not in page and 'action="/signin/start"' in page
+        sign_in(c, "admins")
+        assert location(c.get("/setup/proof")) == "/spend/dashboard"
+
+
+@requires_db
 def test_the_sign_in_of_a_repair_does_not_promise_the_old_session(finished, monkeypatch):
     """It replaces the session, also the one of an admin."""
     reopen(monkeypatch)

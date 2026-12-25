@@ -1886,7 +1886,8 @@ def test_without_a_version_to_go_back_to_the_warning_offers_only_the_test(signs_
 @requires_db
 @pytest.mark.parametrize("change", ["publish", "publish and roll back", "a replica is behind",
                                     "no replica", "a replica tries another version",
-                                    "a try begins", "a replica falls back"])
+                                    "a try begins", "a replica falls back",
+                                    "a replica runs its own file"])
 def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(signs_in, change):
     import psycopg
     from tests.conftest import TEST_DB
@@ -1895,6 +1896,8 @@ def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(s
         _publish(c, pods=("p", "q"))
         if change == "a replica is behind":
             _polls(c, "q", "older")
+        elif change == "a replica runs its own file":             # last-good or fallback
+            _polls(c, "q", "")
         elif change == "no replica":
             with psycopg.connect(TEST_DB, autocommit=True) as conn:
                 conn.execute("UPDATE control_plane.pod_status "
@@ -1996,6 +1999,30 @@ def test_a_failed_test_keeps_the_session_that_can_roll_back(signs_in, why, said)
         assert before.split(".")[0] == c.cookies["session"].split(".")[0]
         page = c.get(there).text
         assert UNTESTED in page and "Roll back to version 1" in page and "<allowed>" not in page
+
+
+@requires_db
+def test_a_sign_in_whose_token_is_too_large_keeps_the_session_too(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        _prove(c)
+        _publish(c, *NEW_CLIENT)
+        signs_in.claims = {**admin_claims(), "sub": "refused", "x": "x" * 4096}
+        _start(c)
+        r = c.post("/signin/poll", json={"device_code": "device"}).json()
+        assert r["status"] == "error" and "too large" in r["message"]
+        assert _who(c) == "again" and "Roll back to version 1" in c.get("/config").text
+
+
+@requires_db
+def test_a_person_who_is_no_admin_signs_in_again_and_tests_nothing(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        c.cookies.clear()
+        signs_in.claims["groups"] = ["others"]
+        for _ in range(2):
+            assert "You stay signed in" not in _start(c)
+            assert _finish(c) == "/not-authorized"
 
 
 @requires_db
