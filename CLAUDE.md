@@ -30,6 +30,7 @@ messages, test data and pull requests.
 | `app/control_plane/setup_checks.py` | The checks of the first setup and of a repair that need the network |
 | `app/control_plane/validate_gateway_config.py` | The check of the rendered text. It also runs alone, so it imports nothing from `app` |
 | `gateway/supervisor.py` | Runs the gateway and tries new versions. Standard library only |
+| `.github/workflows/release.yml` | Publishes the console image and a release from a tag `v<version>`, after the checks. Never publish the gateway image: it holds Anthropic's program |
 | `install.sh`, `compose.yaml` | A new install with one command. `docs/setup.md` is its guide |
 
 The `fleet` section of the document also has settings for the Office service, which isn't published yet.

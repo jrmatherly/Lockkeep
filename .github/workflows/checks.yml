@@ -2,7 +2,13 @@ name: Checks
 
 on:
   push:
+    branches: ["**"]
+    tags-ignore: ["v*"] # release.yml runs the checks for these
   pull_request:
+  workflow_call:
+    secrets:
+      PRIVATE_LEAK_RULES:
+        required: false
 
 permissions:
   contents: read
@@ -26,10 +32,10 @@ jobs:
         env:
           PRIVATE_LEAK_RULES: ${{ secrets.PRIVATE_LEAK_RULES }}
           PRIVATE_LEAK_RULES_FILE: ${{ runner.temp }}/private-leaks.txt
-          # A fork doesn't have the secret, so its main runs the public rules alone.
+          # A fork doesn't have the secret, so its main and tags run the public rules alone.
           REQUIRED: >-
-            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main'
-            && !github.event.repository.fork }}
+            ${{ github.event_name == 'push' && !github.event.repository.fork
+            && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
         run: |
           private=()
           if [ -n "$PRIVATE_LEAK_RULES" ]; then
@@ -95,3 +101,19 @@ jobs:
       - run: uvx flake8@7.5.0 app gateway tests scripts
       - run: uv sync --locked --all-groups
       - run: uv run --locked pytest -q
+
+  image:
+    name: Console image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t console .
+      - name: Start Python in it and look for the licences
+        run: |
+          docker run --rm --read-only --tmpfs /tmp \
+            -e GATEWAY_BASE_URL=https://example.com -e SESSION_SECRET_KEY=example console \
+            sh -ec 'python -c "import app.main"
+              for path in LICENSE NOTICE licenses/*.txt; do test -s "/app/$path"; done'
