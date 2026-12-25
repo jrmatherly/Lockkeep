@@ -26,7 +26,7 @@ esac
 CDPATH='' cd -- "$(dirname -- "$0")"
 # Compose prefers a variable of the shell to the same one in .env.
 # shellcheck disable=SC2086 # one word for each name
-unset $names PUBLIC_URL SETUP_REOPEN
+unset $names PUBLIC_URL SETUP_REOPEN CONTROL_PLANE_EXPORT_TOKEN
 
 if [ "$*" = "" ]; then
 	docker compose version >/dev/null 2>&1 ||

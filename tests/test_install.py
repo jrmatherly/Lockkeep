@@ -12,6 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["SESSION_SECRET_KEY", "CONTROL_PLANE_TOKEN", "GATEWAY_JWT_SECRET", "POSTGRES_PASSWORD",
          "SETUP_TOKEN"]
+OPTIONAL = ["PUBLIC_URL", "SETUP_REOPEN", "CONTROL_PLANE_EXPORT_TOKEN"]
 # FAIL is the call that fails. OLD_VOLUME is what `docker volume ls` prints.
 DOCKER = """#!/bin/sh
 echo "$*" >> "$CALLS"
@@ -92,7 +93,7 @@ def test_it_starts_the_stack_and_says_where_to_go(install):
 
 
 def test_no_variable_of_the_shell_replaces_one_from_the_file(install, tmp_path):
-    r = install(**dict.fromkeys([*NAMES, "PUBLIC_URL", "SETUP_REOPEN"], "from-the-shell-0000"))
+    r = install(**dict.fromkeys([*NAMES, *OPTIONAL], "from-the-shell-0000"))
     assert r.returncode == 0, r.stderr
     seen = (tmp_path / "calls.env").read_text()
     assert "OLD_VOLUME=" in seen and "from-the-shell-0000" not in seen
@@ -162,9 +163,11 @@ def test_compose_file_is_closed_to_the_network_and_needs_every_secret():
     ports = {name: s["ports"] for name, s in services.items() if "ports" in s}
     assert ports == {"console": ["127.0.0.1:8090:8080"], "gateway": ["127.0.0.1:8091:8080"]}
     references = re.findall(r"\$\{(\w+)(.*?)\}", text)
-    assert {name for name, _ in references} == {*NAMES, "PUBLIC_URL", "SETUP_REOPEN"}
+    assert {name for name, _ in references} == {*NAMES, *OPTIONAL}
     assert all(rest.startswith(":?") for name, rest in references if name in NAMES)
     assert services["console"]["environment"]["SETUP_REOPEN"] == "${SETUP_REOPEN:-}"
+    assert services["console"]["environment"]["CONTROL_PLANE_EXPORT_TOKEN"] == (
+        "${CONTROL_PLANE_EXPORT_TOKEN:-}")
     assert "CLAUDE_GATEWAY_ALLOW" not in text
 
 
