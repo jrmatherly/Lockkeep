@@ -48,6 +48,13 @@ DESKTOP_MODES = ("manual", *DEFAULT_MODES[1:])
 # Each can lock every user out of Claude Code.
 FORBIDDEN_KEYS = frozenset({"forceLoginMethod", "forceLoginOrgUUID", "forceLoginGatewayUrl",
                             "policyHelper"})
+# Claude Code settings that run a program on the device. Not sshHostCommands: a device ignores that
+# key when a server sends it.
+PROGRAM_SETTINGS = (
+    "hooks", "statusLine", "fileSuggestion", "awsAuthRefresh", "awsCredentialExport",
+    "gcpAuthRefresh", "customHeadersHelper", "otelHeadersHelper", "proxyAuthHelper",
+    "processWrapper", "sandbox.bwrapPath", "sandbox.socatPath", "sandbox.ripgrep")
+MARKETPLACE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")     # two names for one key
 # Prompts, tokens and telemetry go to these, so never in the clear.
 ADDRESSES = ("ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT")
 # Every matching device gets an MCP entry as it is written. A stdio entry, a helper or a command
@@ -713,6 +720,36 @@ def _desktop_mcp(desktop, here: str, refuse) -> None:
                    "every device; use oauth")
 
 
+def _is_set(value) -> bool:
+    """Whether a setting holds anything. Empty lists in a mapping of hooks set nothing."""
+    if isinstance(value, dict):
+        return any(map(_is_set, value.values()))
+    if isinstance(value, (list, tuple, set)):
+        return any(map(_is_set, value))
+    return _is_text(value) if isinstance(value, str) else bool(value)
+
+
+def _get(node, *path):
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node
+
+
+def _program_settings(settings: dict) -> list[str]:
+    """The names of the settings that run a program on the device, never a name that was typed."""
+    found = [name for name in PROGRAM_SETTINGS if _is_set(_get(settings, *name.split(".")))]
+    for key in MARKETPLACE_KEYS:
+        markets = settings.get(key)
+        for market in markets.values() if isinstance(markets, dict) else ():
+            source = _get(market, "source")
+            plugins = _get(source, "plugins")
+            entries = [source, *(plugins if isinstance(plugins, list) else ())]
+            if any(_is_set(_get(entry, "headersHelper")) for entry in entries):
+                found.append(f"headersHelper in {key}")
+                break
+    return found
+
+
 def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
     present = [k for k in SETTINGS_KEYS if k in base]
     if len(present) > 1:
@@ -722,12 +759,20 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
             refuse(f"{here} {key} must be a mapping")
             continue
         if "apiKeyHelper" in base[key]:
-            refuse(f"{here} {key} must not set apiKeyHelper, which runs a command on every device")
+            refuse(f"{here} {key} must not set apiKeyHelper. Claude Code can refuse to start with "
+                   "it where the gateway sign-in is required, and elsewhere it can use the "
+                   "helper's key when nobody is signed in to the gateway")
         for forbidden in sorted(FORBIDDEN_KEYS & set(base[key])):
             refuse(f"{here} {key} must not set {forbidden}, which can lock every user out of "
                    "Claude Code")
     name, settings = _base_settings(d)
     here = f"{here} {name}"
+
+    if programs := _program_settings(settings):
+        warn(f"{here} holds settings that can run programs on people's computers: "
+             f"{', '.join(programs)}. Claude Code asks each person first in an interactive "
+             "session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and "
+             "Claude Desktop's Code tab, usually apply them without asking")
 
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):

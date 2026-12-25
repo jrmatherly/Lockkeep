@@ -305,6 +305,12 @@ A warning is different. The version is saved and you can publish it, but a setti
 recommended one, or worth a second look. The version's page lists its warnings, and **Publish** and **Roll
 back to this** show how many there are.
 
+One warning names the Claude Code settings that can run programs on people's computers, such as `hooks`,
+`statusLine` and `otelHeadersHelper`. Claude Code asks each person first in an interactive session. Sessions that
+can't ask, such as `claude -p`, the VS Code chat panel and Claude Desktop's Code tab,
+[usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#when-you-cant-answer-the-approval-dialog).
+Publish such a version only if you trust each of those programs.
+
 The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries
 the version.
 

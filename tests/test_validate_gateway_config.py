@@ -370,7 +370,8 @@ REFUSALS = [
     (24, first_policy(grant(["authors"])),
      "managed.policies[0]: match.groups has a group that is not in oidc.allowed_groups"),
     # Claude Code settings
-    *[(25, helper_under(name), f"managed.policies[0]: {name} must not set apiKeyHelper")
+    *[(25, helper_under(name), f"managed.policies[0]: {name} must not set apiKeyHelper. "
+       "Claude Code can refuse to start with it")
       for name in ("cli", "code", "settings")],
     (25, put("managed", "policies", -1, "code", {}),
      "managed.policies[0]: use only one of code, cli and settings"),
@@ -643,6 +644,78 @@ def test_a_less_strict_choice_warns_and_is_accepted(rule, change, words):
     text = changed(FULL, change)
     assert v.validate_text(text) == []
     assert any(words in w for w in v.warn_text(text)), v.warn_text(text)
+
+
+RUNS_PROGRAMS = "holds settings that can run programs on people's computers: "
+TYPED = "typed-by-somebody"
+HOOK = {"PostToolUse": [{"hooks": [{"type": "command", "command": TYPED}]}]}
+COMMAND = {"type": "command", "command": TYPED}
+
+
+def inline_plugins(*entries):
+    return {TYPED: {"source": {"source": "settings", "name": TYPED, "plugins": list(entries)}}}
+
+
+def programs(text):
+    return [w for w in v.warn_text(text) if RUNS_PROGRAMS in w]
+
+
+@pytest.mark.parametrize("block", v.SETTINGS_KEYS)
+@pytest.mark.parametrize("settings,named", [
+    ({"hooks": HOOK}, "hooks"),
+    ({"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": TYPED}]}]}}, "hooks"),
+    ({"statusLine": COMMAND}, "statusLine"),
+    ({"fileSuggestion": COMMAND}, "fileSuggestion"),
+    *[({key: TYPED}, key) for key in (
+        "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "customHeadersHelper",
+        "otelHeadersHelper", "proxyAuthHelper", "processWrapper")],
+    ({"sandbox": {"bwrapPath": TYPED}}, "sandbox.bwrapPath"),
+    ({"sandbox": {"socatPath": TYPED}}, "sandbox.socatPath"),
+    ({"sandbox": {"ripgrep": {"command": TYPED}}}, "sandbox.ripgrep"),
+    *[({key: markets}, f"headersHelper in {key}")
+      for key in ("extraKnownMarketplaces", "additionalMarketplaces")
+      for markets in (
+          {TYPED: {"source": {"source": "url", "url": "https://plugins.example.com/m.json",
+                              "headersHelper": TYPED}}},
+          inline_plugins({"name": "a"}, {"name": "b", "headersHelper": TYPED}))],
+    ({"statusLine": COMMAND, "hooks": HOOK, "sandbox": {"socatPath": TYPED}},
+     "hooks, statusLine, sandbox.socatPath"),
+])
+def test_settings_that_run_programs_get_one_warning_that_names_them(block, settings, named):
+    text = changed(FULL, respell(block), *[
+        put("managed", "policies", -1, block, key, value) for key, value in settings.items()])
+    assert v.validate_text(text) == []
+    assert v.warn_text(text) == [
+        f"managed.policies[0]: {block} {RUNS_PROGRAMS}{named}. Claude Code asks each person first "
+        "in an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code "
+        "chat panel and Claude Desktop's Code tab, usually apply them without asking"]
+
+
+@pytest.mark.parametrize("settings", [
+    *[{key: empty} for key in v.PROGRAM_SETTINGS if "." not in key
+      for empty in (None, "", " ", [], {}, False)],
+    {"hooks": {"PostToolUse": []}}, {"hooks": {"PostToolUse": [{"hooks": []}]}},
+    {"sandbox": {"enabled": True, "bwrapPath": "", "socatPath": None, "ripgrep": {}}},
+    {"extraKnownMarketplaces": inline_plugins({"name": "a", "headersHelper": ""})},
+    # A name that somebody chose, and a key that Claude Code ignores when a server sends it.
+    {"extraKnownMarketplaces": {"headersHelper": {"source": {"source": "github", "repo": "a/b"}}}},
+    {"sshHostCommands": [{"id": "a", "name": "a", "command": "a"}]},
+])
+def test_settings_that_run_no_program_get_no_warning(settings):
+    text = changed(FULL, *[put(*CLI, key, value) for key, value in settings.items()])
+    assert v.validate_text(text) == [] and programs(text) == []
+
+
+@pytest.mark.parametrize("bad", [5, True, "x", ["x", 5, None], [[{}]], {"a": 5}, {5: ["x"]},
+                                 {"source": 5}, {"a": {"source": "x"}},
+                                 {"a": {"source": {"plugins": "x"}}},
+                                 {"a": {"source": {"plugins": [5, None, ["x"]]}}},
+                                 {"a": {"source": {"headersHelper": [{"b": 5}]}}}])
+@pytest.mark.parametrize("key", [*v.PROGRAM_SETTINGS, "sandbox", *v.MARKETPLACE_KEYS])
+def test_malformed_settings_that_run_programs_are_no_crash(key, bad):
+    section, _, name = key.partition(".")
+    text = changed(FULL, put(*CLI, section, {name: bad} if name else bad))
+    assert not any("internal:" in r for r in v.validate_text(text))
 
 
 def test_the_full_config_is_accepted_without_a_warning():
