@@ -378,8 +378,8 @@ but it can't start again. Its log then says `ENOENT: no such file or directory, 
   new one at the provider. Write the name from the list in place of `provider_anthropic_key.0123abcd`:
 
   ```bash
-  docker compose exec -T console sh -c 'umask 227; cat > /secrets/provider_anthropic_key.0123abcd' < key.txt
-  rm key.txt
+  docker compose exec -T console sh -c 'umask 227; cat > /secrets/provider_anthropic_key.0123abcd' < key.txt &&
+    rm key.txt
   ```
 
   Then run `docker compose restart gateway`, and sign in.
