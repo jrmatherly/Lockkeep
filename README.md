@@ -14,7 +14,8 @@ it to set spend caps and to change what the gateway serves to Claude Code and Cl
   to the previous config, and the other replicas never see the new one.
 - **Checks.** The console refuses settings that are unsafe or can't work. It shows a warning for a setting
   that is less strict than the recommended one or no longer works, and leaves the choice to you.
-- **Spend.** It shows what each person has spent, and sets caps for a user, a group or the organization.
+- **Spend.** It shows what each person has spent, and sets caps for one user, each member of a group, or
+  everybody.
 - **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
@@ -39,8 +40,8 @@ Microsoft 365. That service isn't published yet.
 
 ## Try it
 
-To install it with your own sign-in and model provider, you need Docker and one command. It prints an address and
-a code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each step.
+To install it with your own sign-in and model provider, you need Docker and one command. It prints two
+addresses and a setup code, and the rest happens in the browser. [Set up a new install](docs/setup.md) explains each step.
 
 ```bash
 ./install.sh

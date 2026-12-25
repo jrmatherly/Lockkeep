@@ -67,9 +67,9 @@ An import replaces the whole `gateway` section. The new draft keeps every other 
 the active version, or of the newest version when none is active. The message after the import names that
 version and the sections.
 
-If that version has a `policy` section, paste the YAML without its `managed` block. The console refuses an import
-that has it, because it builds the block from the other sections. Every version that the setup makes has a
-`policy` section.
+If that version has a `policy` section, as every version that the setup makes, paste the YAML without its `managed`
+block. The console builds that block from the other sections, and refuses an import that has it. Only when no version
+is active, it takes the block, which then replaces the `policy` and `mcp` sections.
 
 A version with `fleet` and no `policy` gets a warning. The gateway then serves the `managed` block that you
 imported, not the settings on Fleet lane.
@@ -230,8 +230,8 @@ Claude Code's default models are a separate setting, under **Model pins** on Man
 
 ## Managed policy
 
-A new document has no `policy` section. **Start with recommended settings** adds one to a draft, and you can
-change every value. If the document has a hand-written `managed` block, the button replaces it, so copy what
+An imported `gateway.yaml` has no `policy` section. **Start with recommended settings** adds one to a draft, and you
+can change every value. If the document has a hand-written `managed` block, the button replaces it, so copy what
 you want to keep first.
 
 The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.
@@ -248,7 +248,8 @@ A version's page has a link that downloads the settings as files.
 
 ## MCP catalog
 
-First save the catalog, then save the grants on the draft that this made. The page keeps you on it.
+The version needs a `policy` section, which **Start with recommended settings** on Managed policy adds. First save
+the catalog, then save the grants on the draft that this made. The page keeps you on it.
 
 - **The first matching grant wins.** The gateway never combines two grants, so order them from the most
   specific group to the most general.
@@ -260,6 +261,9 @@ First save the catalog, then save the grants on the draft that this made. The pa
 **Effective for a user** shows which grant wins for a list of groups.
 
 ## Fleet lane
+
+If the version has no `fleet` section, the page shows only an import form. Enter `{}` in both boxes to start with an
+empty section. When it is published, the gateway also accepts Claude Desktop.
 
 This page has one section that goes to two places. The badge beside each policy key says which:
 
@@ -297,8 +301,9 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 ## Served config
 
 This page changes nothing. It shows the active version beside what the gateway serves **you**, and names the
-page that sets each key in the active version. It doesn't compare the values. If the gateway answers `/user/bootstrap` with 404, no Desktop settings match your
-groups.
+page that sets each key in the active version. It doesn't compare the values. If the
+gateway answers `/user/bootstrap` with 404, the policy that matches you has no `desktop` block, so Claude Desktop can't
+use the gateway. That is normal for a version without a `fleet` section.
 
 ## Refusals and warnings
 
