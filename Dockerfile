@@ -42,6 +42,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # app writes nothing under /app anyway, so a read-only root filesystem works.
 RUN useradd --uid 10001 --create-home --shell /bin/false appuser
 COPY --from=builder --chown=10001:10001 /app/.venv /app/.venv
+COPY LICENSE NOTICE ./
+COPY licenses/ ./licenses/
 COPY --chown=10001:10001 app/ ./app/
 # For SECRETS_DIR. The gateway runs as group 1000, and the setgid bit gives that group to each new
 # file. A new named volume takes the owner and the mode from here.
