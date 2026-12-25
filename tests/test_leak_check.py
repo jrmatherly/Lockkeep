@@ -305,3 +305,153 @@ def test_log_ignores_replace_refs(repo):
     git(repo, "commit", "-qm", "clean", "--allow-empty", "--amend")
     git(repo, "replace", "bad", "HEAD")
     assert check(repo, "--log") == 1
+
+
+@pytest.mark.parametrize("ref", [
+    ("tag", "for-contoso"),
+    ("branch", "for-contoso"),
+    ("branch", "stash-contoso"),
+    ("branch", f"fix-{REAL}"),
+    ("update-ref", "refs/remotes/origin/for-contoso", "HEAD"),      # how CI has most branches
+    ("tag", "-a", "v1", "-m", "for Contoso"),
+    ("tag", "-a", "v1", "-m", "clean\n\nfirst\n\nfor Contoso"),
+    ("tag", "-a", "v1", "-m", f"https://gw.{CORP}"),
+    ("tag", "-a", "v1", "-m", "-----BEGIN NOTE-----\n\nfor Contoso"),
+    ("tag", "-a", "v1", "-m", "-----BEGIN PGP MESSAGE-----\nfor Contoso"),
+    ("tag", "-a", "v1", "-m", "-----BEGIN SSH SIGNATURE-----\nx\n"
+     "-----END SSH SIGNATURE-----\nfor Contoso"),
+    ("tag", "-a", "v1", "-m", "-----BEGIN PGP SIGNATURE-----\nComment: for Contoso\n\nx\n"
+     "-----END PGP SIGNATURE-----"),
+])
+def test_log_scans_refs_and_tags(repo, ref):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "v0", "-m", "clean\n\nfirst\n\nsecond")
+    assert check(repo, "--log") == 0
+    git(repo, *ref)
+    assert check(repo, "--log") == 1
+
+
+def test_log_scans_the_first_name_of_a_renamed_tag(repo):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "contoso", "-m", "clean")
+    git(repo, "update-ref", "refs/tags/v1", "refs/tags/contoso")
+    git(repo, "tag", "-d", "contoso")
+    assert check(repo, "--log") == 1
+
+
+def test_a_finding_in_a_ref_name_does_not_show_the_name(repo):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "update-ref", "refs/stash", "HEAD")
+    git(repo, "tag", "for-contoso")
+    result = run(repo, sys.executable, str(SCRIPT), "--log",
+                 "--private", str(repo.parent / "rules.txt"))
+    # The number is the line in the output of `git for-each-ref`, which also lists the stash.
+    assert (result.returncode, result.stdout) == (1, "ref 3:1: private rule 1\n")
+
+
+def test_log_skips_the_stash(repo):
+    (repo.parent / "stash.txt").write_text("stash\n")
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "update-ref", "refs/stash", "HEAD")
+    assert check(repo, "--log", rules="stash.txt") == 0
+
+
+def test_log_checks_a_tagger_like_an_author(repo):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "v1", "-m", "clean", author="Contoso Dev", email=f"dev@{CORP}")
+    assert check(repo, "--log") == 0
+    git(repo, "tag", "-a", "v2", "-m", "clean", email="dev@contoso.example")
+    assert check(repo, "--log") == 1
+    git(repo, "tag", "-d", "v2")
+    git(repo, "tag", "-a", "v3", "-m", "clean", author=f"dev@{CORP}")
+    assert check(repo, "--log") == 1
+
+
+@pytest.mark.parametrize("trailer,code", [
+    (f"Co-authored-by: Contoso Dev <{GMAIL}>", 0),
+    ("Co-authored-by: Dev <dev@contoso.example>", 1),
+    (f"Co-authored-by: {GMAIL} <dev@example.com>", 1),
+])
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_log_checks_a_co_author_in_a_tag_like_an_author(repo, gap, trailer, code):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "v1", "-m", f"clean{gap}{trailer}")
+    assert check(repo, "--log") == code
+
+
+def log_output(repo):
+    return run(repo, sys.executable, str(SCRIPT), "--log",
+               "--private", str(repo.parent / "rules.txt")).stdout
+
+
+def test_a_finding_in_a_commit_is_not_repeated_for_its_refs(repo):
+    git(repo, "commit", "-qm", "for Contoso", "--allow-empty")
+    git(repo, "tag", "v1")
+    assert re.fullmatch(r"[0-9a-f]{12} commit:1: private rule 1\n", log_output(repo))
+
+
+@pytest.mark.parametrize("tag", [
+    ("-a", "v1", "-m", "clean", "inner"),
+    ("-a", "v1", "-m", "clean", "HEAD:a.md"),
+    ("-a", "v1", "-m", "clean", "HEAD^{tree}"),
+    ("v1", "HEAD:a.md"),
+    ("v1", "HEAD^{tree}"),
+])
+def test_log_refuses_a_tag_that_does_not_lead_straight_to_a_commit(repo, tag):
+    # log() reads only commits, so whatever else a tag leads to would go out unread.
+    (repo / "a.md").write_text("clean")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "start")
+    git(repo, "tag", "-a", "inner", "-m", "clean")
+    assert check(repo, "--log") == 0
+    git(repo, "tag", *tag)
+    assert log_output(repo) == "ref 3: doesn't lead straight to a commit\n"
+
+
+def test_a_finding_about_a_tagger_does_not_show_the_ref(repo):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "for-contoso", "-m", "clean", email="dev@contoso.example")
+    assert "ref 2 address:1: private rule 1\n" in log_output(repo)
+    assert "contoso" not in log_output(repo)
+
+
+@pytest.mark.parametrize("message,email", [
+    ("for Contoso", "dev@example.com"),
+    ("clean", "dev@contoso.example"),
+])
+def test_log_scans_a_commit_that_only_a_remote_branch_has(repo, message, email):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "checkout", "-qb", "side")
+    git(repo, "commit", "-qm", message, "--allow-empty", email=email)
+    git(repo, "update-ref", "refs/remotes/origin/side", "HEAD")
+    git(repo, "checkout", "-q", "-")
+    git(repo, "branch", "-D", "side")
+    assert check(repo, "--log") == 1
+
+
+@pytest.mark.parametrize("message", [b"clean\0for Contoso", "for Contoso".encode("utf-16")])
+def test_log_scans_a_tag_s_message_with_a_nul(repo, message):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    (repo.parent / "message").write_bytes(message)
+    git(repo, "tag", "-a", "v1", "-F", str(repo.parent / "message"))
+    assert check(repo, "--log") == 1
+
+
+@pytest.mark.parametrize("name,message", [(b"v1", b"na\xefve"), (b"na\xefve", b"clean")])
+def test_a_byte_elsewhere_in_a_tag_does_not_hide_its_name(repo, name, message):
+    (repo.parent / "accent.txt").write_text("caf\u00e9\n")
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    commit = run(repo, "git", "rev-parse", "HEAD").stdout.encode()
+    (repo.parent / "tag").write_bytes(
+        b"object " + commit + b"type commit\ntag " + name
+        + b"\ntagger Dev <dev@example.com> 0 +0000\n\n" + message + b"\n")
+    made = run(repo, "git", "hash-object", "-t", "tag", "-w", str(repo.parent / "tag"))
+    git(repo, "update-ref", "refs/tags/caf\u00e9", made.stdout.strip())
+    assert check(repo, "--log", rules="accent.txt") == 1
+
+
+def test_log_does_not_scan_the_signature_of_a_tag(repo):
+    git(repo, "commit", "-qm", "start", "--allow-empty")
+    git(repo, "tag", "-a", "v1", "-m", "clean\n\n-----BEGIN PGP SIGNATURE-----\n\ncontoso\n"
+        "-----END PGP SIGNATURE-----")
+    assert check(repo, "--log") == 0
