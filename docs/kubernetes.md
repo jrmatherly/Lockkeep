@@ -289,8 +289,8 @@ publish a version in that time, a [test of the sign-in](publish-runbook.md#chang
 ## Update it
 
 1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older one may not work with
-   it afterwards. The next backup replaces this one, so keep a copy of it. Also write down the version that you have now,
-   which `git describe --tags --always` prints.
+   it afterwards. The next backup replaces this one, so keep a copy of it. Copy the folder `lockkeep-config` too, because
+   step 4 changes it. Also write down the version that you have now, which `git describe --tags --always` prints.
 2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours. Then get the
    new code. Write the newest version in place of `v0.2.0`:
 

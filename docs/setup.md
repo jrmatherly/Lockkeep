@@ -480,7 +480,8 @@ yet, before it answers. If such a change fails, the console doesn't become ready
 **To go back to an older version, you need the backup from step 1.** You lose every change since that backup, also the
 recorded spend.
 
-1. Rename the folder back to `lockkeep-backup`, and [check the backup](#back-it-up) again.
+1. If there is a newer folder `lockkeep-backup`, give it another name first. Then rename
+   `lockkeep-backup-before-update` to `lockkeep-backup`, and [check the backup](#back-it-up) again.
 2. Delete the install with `docker compose down -v`.
 3. Get the older code with `git checkout` and the version that you wrote down.
 4. Bring the backup back, as [Back it up](#back-it-up) describes.
