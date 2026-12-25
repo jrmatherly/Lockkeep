@@ -268,6 +268,24 @@ def same_origin(request: Request) -> bool:
     return origin == _origin(settings.public_url)
 
 
+def from_another_site(request: Request) -> bool:
+    """Whether a browser says that this form isn't from a page of the console. `Sec-Fetch-Site`
+    comes first, because it doesn't depend on PUBLIC_URL: a wrong one must not keep an admin from
+    publishing. Old browsers don't send it, and none does over plain HTTP, except to this
+    computer. A request with neither header is from a program, not from somebody's browser."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    if site := request.headers.get("sec-fetch-site"):
+        return site not in ("same-origin", "none")
+    if "origin" not in request.headers:
+        return False
+    origin = _origin(request.headers["origin"])
+    # The scheme of `Origin` for both, because a proxy that ends HTTPS hides the real one.
+    return origin is None or not (
+        origin == _origin(f"{origin[0]}://{request.headers.get('host', '')}")
+        or same_origin(request))
+
+
 def may_paste_key(request: Request) -> bool:
     """Whether the console takes a key from this form. Never one that crossed a network in plain
     HTTP."""

@@ -1503,15 +1503,12 @@ def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
     assert model_gateway.sent == []
 
 
-@pytest.mark.parametrize("origin", [None, "null", "https://other.example.com"])
+@pytest.mark.parametrize("origin", ["null", "https://other.example.com"])
 def test_a_form_of_another_site_sends_nothing(model_gateway, origin):
     model_gateway.models = AssertionError("the console asked the gateway")
     with signed_in() as c:
-        r = c.post("/models/test", data={"model": SERVED},
-                   headers={"Origin": origin} if origin else {})
-    assert r.status_code == 403 and "PUBLIC_URL" in _alert(r.text, "error")
-    assert '<a href="/models">Reload the page</a>' in r.text and SERVED not in r.text
-    assert model_gateway.sent == []
+        r = c.post("/models/test", data={"model": SERVED}, headers={"Origin": origin})
+    assert r.status_code == 403 and model_gateway.sent == []
 
 
 def test_a_model_that_the_gateway_does_not_list_gets_no_message(model_gateway):

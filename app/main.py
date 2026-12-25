@@ -30,10 +30,10 @@ from app.auth import (
     TokenTooLarge,
     admin_groups,
     clear_session,
+    from_another_site,
     get_signed_in_admin,
     install_session_middleware,
     require_admin,
-    same_origin,
     set_admin_groups,
     store_gateway_token,
     use_admin_groups_of,
@@ -156,6 +156,17 @@ async def setup_comes_first(request: Request, call_next):
             and app.state.store is None):
         return setup_error_page(request, NO_DATABASE, 503)       # nobody knows whether it is open
     return await call_next(request)
+
+
+@app.middleware("http")
+async def own_forms_only(request: Request, call_next):
+    path = request.scope["path"]                 # the text that the router matches
+    if path.startswith("/internal/") or not from_another_site(request):   # those need a token
+        return await call_next(request)
+    if path == "/signin/poll":                   # a script asks, and shows the message
+        return JSONResponse({"status": "error", "message": WRONG_ORIGIN}, status_code=403)
+    return templates.TemplateResponse(request, "form_refused.html", {"reason": WRONG_ORIGIN},
+                                      status_code=403)
 
 
 # In-memory holding area for in-flight device authorizations, keyed by device_code.
@@ -631,10 +642,6 @@ async def models_test(request: Request, model: str = Form("")):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
-    if not same_origin(request):                 # the message would cost this person's own spend
-        page = render(request, "models.html", active_nav="models", catalog=[], error=WRONG_ORIGIN)
-        page.status_code = 403
-        return page
 
     client = GatewayClient(bearer_token=admin.token)
     catalog, error, success = [], None, None
