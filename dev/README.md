@@ -77,7 +77,7 @@ It prints a line for each step, and exits with 0 only if every step passes.
 
 ## Open the setup again
 
-A new value of `SETUP_REOPEN` opens the finished setup to repair the sign-in. The code is `dev-setup-code-0000` again:
+A new value of `SETUP_REOPEN` opens the finished setup to repair the sign-in or to go back to an earlier version. The code is `dev-setup-code-0000` again:
 
 ```bash
 SETUP_REOPEN=$(date +%F) docker compose -f dev/docker-compose.yml up -d console

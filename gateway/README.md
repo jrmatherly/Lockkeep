@@ -128,7 +128,7 @@ install had a config before:
 
 The log line `undefined env var in config: CONTROL_PLANE_TOKEN` means that the config uses the supervisor's own
 token. The supervisor keeps that variable from the gateway, even if it is set on the pod. In the config, use another
-variable for that setting. If nobody can sign in, see [What this can't correct](../docs/setup.md#get-back-in).
+variable for that setting. If nobody can sign in, see [Go back to an earlier version](../docs/setup.md#go-back-to-an-earlier-version).
 
 ## Limits
 

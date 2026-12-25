@@ -21,12 +21,12 @@ from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.policy.sections import check_complete
 from app.control_plane.routes import (
     NOT_CONFIGURED, _actor, _base_version, _db_banner, _find_untested_sign_in, _page, _page_base,
-    _redirect, _redirect_to, _store, _untested_sign_in)
+    _redirect, _redirect_to, _store)
 from app.control_plane.secret_files import SecretFiles, files_used, name_of, with_key_file
 from app.control_plane.setup_document import StepError
 from app.control_plane.setup_routes import (
     KEY_NAMES, NO_FOLDER, PLAIN_HTTP, WRONG_ORIGIN, check_key, drop_unused_key, key_files,
-    write_key)
+    last_proven, write_key)
 from app.control_plane.store import Store, error_text, log_error
 from app.control_plane.validate_gateway_config import _SECRET_KEY, ENV_REF, _refs
 
@@ -92,7 +92,7 @@ async def _uses(store: Store) -> tuple[dict[str, str], dict[str, str]]:
     versions = await store.key_file_uses()
     before = max((v for v in versions if v["state"] == "superseded"), default=None,
                  key=lambda v: (v["published_at"] is not None, v["published_at"], v["id"]))
-    _, back_to = await _untested_sign_in(store)
+    proven = await last_proven(store)            # a repair offers this one first
     named: dict[str, list[str]] = {}
     needed = {}
     for v in versions:
@@ -101,7 +101,7 @@ async def _uses(store: Store) -> tuple[dict[str, str], dict[str, str]]:
                }.get(v["state"])
         if v is before:
             why = f"version {v['id']} uses it, the last one that ran before the active version"
-        elif v["id"] == back_to:
+        elif v["id"] == proven:
             why = f"version {v['id']} uses it, the last one whose sign-in worked"
         for file in v["files"]:
             named.setdefault(file, []).append(f"v{v['id']} ({v['state']})")

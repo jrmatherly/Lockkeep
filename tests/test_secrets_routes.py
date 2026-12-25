@@ -544,6 +544,22 @@ def test_the_version_that_the_banner_offers_keeps_its_file(folder):
 
 
 @requires_db
+def test_the_version_that_a_repair_offers_first_keeps_its_file(folder):
+    """Also while the active version has a proven sign-in, so that no banner offers another."""
+    good, other, active = (write(folder, API, age=9 - i) for i in range(3))
+    with client() as c:
+        publish(c, config(good))
+        proven = _digest(1)
+        publish(c, config(other, oidc={"client_id": "other"}))
+        publish(c, config(active))
+        _store_run(lambda s: s.set_proven_sign_in(proven))
+        assert UNTESTED not in text_of(c)
+        there = go(c, f"{PAGE}/delete", file=good)
+        assert "error=" in there and "version 1" in there and "sign-in worked" in there
+    assert names(folder) == {good, other, active}
+
+
+@requires_db
 def test_the_page_says_first_which_versions_lose_the_file(folder):
     old, new = write(folder, API, age=2), write(folder, API, NEW)
     with client() as c:
@@ -713,6 +729,7 @@ def test_the_list_reads_the_active_version_once(folder, monkeypatch):
         publish(c, config(write(folder, API)))
         for _ in range(3):
             draft(c, config())
-        monkeypatch.setattr("app.control_plane.routes.files_used", counted)
+        for module in ("routes", "setup_routes"):
+            monkeypatch.setattr(f"app.control_plane.{module}.files_used", counted)
         text_of(c, "/config?versions=all")
     assert len(read) == 5                                    # each of the 4, and the active one

@@ -60,7 +60,7 @@ def setup_error_page(request: Request, reason: str, status: int):
     # The page links there, and a link sends a GET, which not every address of a form has.
     path = request.scope["path"]
     if request.method != "GET":
-        path = "/setup/finish" if path == "/setup/publish" else "/setup"
+        path = "/setup/finish" if path in ("/setup/publish", "/setup/back") else "/setup"
     return request.app.state.templates.TemplateResponse(
         request, "setup_error.html", {"reason": reason, "path": path}, status_code=status,
         headers={"Cache-Control": "no-store"})
