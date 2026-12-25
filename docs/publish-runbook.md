@@ -14,8 +14,8 @@ new version first. The others take it only if that replica becomes ready.
    Check those programs before you publish.
 3. **Select Publish.** Each replica restarts its gateway once, unless `gateway.yaml` stays the same.
    Requests that are open on a replica at that moment can be cut.
-4. **Check the result** in the **Gateway pods** table. Every replica should show the new version. The pods
-   themselves don't restart, so don't look for that.
+4. **Check the result** in the **Gateway pods** table. Every replica should show the new version and `active`,
+   except one that is `stale`. The pods themselves don't restart, so don't look for that.
 5. **Test the sign-in** if the console asks for it. See [Change the sign-in](#change-the-sign-in).
 
 **The console refuses a version that would lock you out.** It compares your groups and your email address with the
@@ -50,7 +50,9 @@ the note `setup reopened`, and one that went back to version N has `setup reopen
 After a publish that changes the `oidc` section or `listen.public_url`, every configuration page says that nobody has
 signed in with the new settings yet. Your session still works, and it is your way back, so don't sign out.
 
-1. Wait until **Gateway pods** shows the new version for every replica. Before that, a sign-in proves nothing.
+1. Wait until **Gateway pods** shows every replica as `active`. Before that, a sign-in proves nothing. A replica that
+   got another version since its last poll is `behind`, also when it shows the active one, because it may run either.
+   A `stale` one is probably gone and doesn't count.
 2. Select **Test sign-in**, and sign in. If it works, the message goes away. If it gives you none of the admin groups,
    or the gateway refuses you, you stay signed in as before, and the page says what happened. If the page says that
    the sign-in doesn't count yet, do what it says and test again.

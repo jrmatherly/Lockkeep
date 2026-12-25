@@ -247,22 +247,26 @@ class Store:
             )
             return await cur.fetchall()
 
-    # ---- pod status (what each replica says on its active poll, or the candidate it took) ----
+    # ---- pod status (what each replica runs, and whether it may run something else) ----
 
     async def record_pod(
-        self, pod: str, current_sha: str | None, current_id: int | None
+        self, pod: str, current_sha: str | None, current_id: int | None, may_differ: bool = False
     ) -> None:
+        """What the replica runs. `may_differ` when it gets another config with the answer: it may
+        run that one from then on, and only its next poll says so."""
         async with self._pool.connection() as conn:
-            await self._record_pod(conn, pod, current_sha, current_id)
+            await self._record_pod(conn, pod, current_sha, current_id, may_differ)
 
     @staticmethod
-    async def _record_pod(conn, pod: str, current_sha: str | None, current_id: int | None) -> None:
+    async def _record_pod(conn, pod: str, current_sha: str | None, current_id: int | None,
+                          may_differ: bool) -> None:
         await conn.execute(
-            "INSERT INTO control_plane.pod_status (pod, current_sha, current_id, seen_at) "
-            "VALUES (%s, %s, %s, now()) ON CONFLICT (pod) DO UPDATE SET "
+            "INSERT INTO control_plane.pod_status "
+            "(pod, current_sha, current_id, may_differ, seen_at) "
+            "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (pod) DO UPDATE SET "
             "current_sha = EXCLUDED.current_sha, current_id = EXCLUDED.current_id, "
-            "seen_at = now()",
-            (pod, current_sha, current_id),
+            "may_differ = EXCLUDED.may_differ, seen_at = now()",
+            (pod, current_sha, current_id, may_differ),
         )
         # Write path only -- a read never mutates -- so when nothing polls, rows
         # survive and list_pods' `stale` is what keeps the page truthful.
@@ -281,18 +285,15 @@ class Store:
             return await cur.fetchall()
 
     async def settled_version(self) -> dict | None:
-        """The active version, when every replica that isn't stale runs it and none tries a
-        candidate. One that took a candidate may run it until its next poll of the active version,
-        also after a cancel, and its row says so (`claim_candidate`)."""
+        """The active version, when every replica that isn't stale runs it and none can run another
+        config. See `may_differ` in `record_pod` and `claim_candidate`."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
-                "WITH live AS (SELECT current_sha FROM control_plane.pod_status "
+                "WITH live AS (SELECT current_sha, may_differ FROM control_plane.pod_status "
                 f"WHERE seen_at >= now() - interval '{STALE_POD}') "
                 "SELECT * FROM control_plane.config_versions active WHERE state = 'active' "
                 "AND EXISTS (SELECT 1 FROM live) AND NOT EXISTS (SELECT 1 FROM live "
-                "WHERE current_sha IS DISTINCT FROM active.rendered_sha) "
-                "AND NOT EXISTS (SELECT 1 FROM control_plane.config_versions "
-                "WHERE state = 'candidate' AND canary_pod IS NOT NULL)"
+                "WHERE may_differ OR current_sha IS DISTINCT FROM active.rendered_sha)"
             )
             return await cur.fetchone()
 
@@ -349,8 +350,8 @@ class Store:
         lost claim.
 
         The pod's `pod_status` row names the candidate in the same transaction, each time the pod
-        gets it. From then on the pod may run it, and only its next active poll says otherwise: a
-        cancel, a failure or a steal doesn't tell when the pod goes back."""
+        gets it. From then on the pod may run it or not, until its good report or its next active
+        poll: a cancel, a failure or a steal doesn't tell when the pod goes back."""
         async with self._pool.connection() as conn:
             async with conn.transaction():
                 cur = await conn.execute(
@@ -372,7 +373,8 @@ class Store:
                          Jsonb({"previous_pod": row["previous_pod"]})),
                     )
                 if row is not None:
-                    await self._record_pod(conn, pod, row["rendered_sha"], row["id"])
+                    await self._record_pod(conn, pod, row["rendered_sha"], row["id"],
+                                           may_differ=True)
                 return row
 
     async def report_candidate(
@@ -401,6 +403,8 @@ class Store:
                         "state_at = now(), published_at = now() WHERE id = %s RETURNING *",
                         (version_id,),
                     )
+                    await self._record_pod(conn, pod, row["rendered_sha"], version_id,
+                                           may_differ=False)
                 else:
                     cur = await conn.execute(
                         "UPDATE control_plane.config_versions SET state = 'failed', "

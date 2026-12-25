@@ -233,8 +233,8 @@ async def _sign_in_problem(
     not_yet = "The sign-in finished, but it doesn't count yet, because "
     if version is None:
         return (f"{not_yet}the console couldn't confirm that every replica ran the active version "
-                "from the start of the sign-in to its end. Wait until Gateway pods shows that "
-                "version for every replica, then test again."), False
+                "from the start of the sign-in to its end. Wait until Gateway pods shows every "
+                "replica as active, except a stale one, then test again."), False
     store = app.state.store
     try:
         digest = sign_in_digest(version["document"])

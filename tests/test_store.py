@@ -40,7 +40,7 @@ def test_migrations_are_idempotent(truncate_db):
         names = [r[0] for r in conn.execute(
             "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
     assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql",
-                     "004_setup.sql"]
+                     "004_setup.sql", "005_pod_may_differ.sql"]
 
 
 def test_a_dead_connection_fails_soon(truncate_db):
@@ -285,7 +285,8 @@ def test_migrate_as_owner_role_without_database_create(truncate_db):
             names = [r[0] for r in conn.execute(
                 "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
         assert names == ["001_init.sql", "002_document_json.sql",
-                         "003_published_at_pod_status.sql", "004_setup.sql"]
+                         "003_published_at_pod_status.sql", "004_setup.sql",
+                         "005_pod_may_differ.sql"]
     finally:
         with psycopg.connect(TEST_DB, autocommit=True) as conn:
             conn.execute(f"REASSIGN OWNED BY {role} TO CURRENT_USER")
@@ -306,7 +307,7 @@ def test_migrate_creates_the_schema_when_absent(truncate_db):
         names = [r[0] for r in conn.execute(
             "SELECT name FROM control_plane.schema_migrations ORDER BY name")]
     assert names == ["001_init.sql", "002_document_json.sql", "003_published_at_pod_status.sql",
-                     "004_setup.sql"]
+                     "004_setup.sql", "005_pod_may_differ.sql"]
 
 
 def test_list_published_is_publish_ordered_not_id_ordered(truncate_db):
@@ -524,3 +525,31 @@ def test_owner_repoll_refreshes_the_claim_so_it_is_not_stealable(truncate_db):
         await s.close()
 
     run(go())
+
+
+def test_after_the_update_each_replica_must_say_again_what_it_runs(truncate_db):
+    """What an older console handed out isn't known."""
+    async def settled(s):
+        return ((await s.settled_version()) or {}).get("id")
+
+    async def go():
+        s = await _open()
+        vid = await _new(s, "sha-1")
+        await s.submit_candidate(vid)
+        await s.claim_candidate("p")
+        during = await settled(s)
+        await s.report_candidate(vid, "p", True, None)
+        before = await settled(s)
+        await s.close()
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("ALTER TABLE control_plane.pod_status DROP COLUMN may_differ")
+            conn.execute("DELETE FROM control_plane.schema_migrations "
+                         "WHERE name = '005_pod_may_differ.sql'")
+        s = await _open()
+        after = await settled(s)
+        await s.record_pod("p", "sha-1", vid, may_differ=False)
+        said = await settled(s)
+        await s.close()
+        return during, before, after, said, vid
+    during, before, after, said, vid = run(go())
+    assert (during, before, after, said) == (None, vid, None, vid)
