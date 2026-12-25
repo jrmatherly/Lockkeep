@@ -10,7 +10,7 @@ spend pages, and the console checks the same list in the active version for all 
 as soon as its version is active.
 
 Write each group exactly as your identity provider puts it in the token, in the same case. That is a name for
-most providers, and an object ID for Microsoft Entra ID. Write the group itself, because the console ignores
+most providers. For Microsoft Entra ID, it is an object ID, or the value of an App Role. Write the group itself, because the console ignores
 an entry with a `${NAME}` reference. So you can't publish a version with such an entry. If one is active without
 another group, nobody can use the console.
 
@@ -65,9 +65,9 @@ App Roles and lightweight access tokens. For these, choose **Another provider** 
 | Okta, org authorization server | `[openid, profile, email, offline_access, groups]` | Allow your groups in the app's groups claim filter. See Okta's [Customize tokens with a groups claim](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/) | `userinfo_fallback: true` and `scope_on_refresh: true`. Okta returns an ID token on a refresh only if asked again | Documentation |
 | Okta, custom authorization server | The default | Have the server return `email` and `groups` in the ID token. The same page of Okta describes it | `scope_on_refresh: true`, for the same reason | Documentation |
 | Google Workspace | `[openid, profile, email]` | Set `google_groups`, with `service_account_json_path` and `admin_email`. A group is then its email address. The service account needs [domain-wide delegation](https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation) | `issuer` is `https://accounts.google.com`. Set `extra_auth_params: { access_type: offline, prompt: consent }`, because Google ignores `offline_access` | Documentation |
-| Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Each person needs **Email verified**, which is off for a new user. Set `userinfo_fallback: true` if the client uses lightweight access tokens. See [Keycloak](providers.md#keycloak) | Tested, with realm roles |
+| Keycloak | The default | Use roles. Turn on **Add to ID token** in the mapper for realm roles or for client roles. Set `groups_claim` to `/realm_access/roles` or to `/resource_access/<client-id>/roles` | `issuer` is the Keycloak address followed by `/realms/<realm>`. Set `userinfo_fallback: true` if the client uses lightweight access tokens. See [Keycloak](providers.md#keycloak) | Tested, with realm roles |
 | Dex | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Dex lists the groups under `groups` | Nothing | Tested |
-| Pocket ID | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Pocket ID lists the group names under `groups` | `issuer` is Pocket ID's `APP_URL`. A person can untick `groups` during sign-in, and is then no admin. Each person's email must be marked as verified. See [Pocket ID](providers.md#pocket-id) | Tested |
+| Pocket ID | `[openid, profile, email, offline_access, groups]` | Nothing in `oidc`. Pocket ID lists the group names under `groups` | `issuer` is Pocket ID's `APP_URL`. A person can untick `groups` during sign-in, and is then no admin. See [Pocket ID](providers.md#pocket-id) | Tested, with an imported config |
 
 **Tested** means that a sign-in through the console passed with this provider.
 [The provider guide](providers.md) gives the date and the versions for Microsoft Entra ID, Keycloak and Pocket ID,
@@ -83,12 +83,12 @@ in with it. **Documentation** means that the row repeats what these pages say, a
 - Pocket ID's [Scopes and claims](https://pocket-id.org/docs/guides/scopes-and-claims) and
   [OIDC endpoints](https://pocket-id.org/docs/reference/oidc).
 
-The gateway refuses a person whose email the provider marks as not verified, and no setting changes that. Without
-an email in the token, the gateway accepts the person, unless `allowed_email_domains` is set. The console then
-shows the person's ID in place of the address.
+The gateway refuses a person whose email the provider marks as not verified, and no setting changes that. A new person
+in Keycloak or Pocket ID starts that way. Without an email in the token, the gateway accepts the person, unless
+`allowed_email_domains` is set. The console then shows the person's ID in place of the address.
 
-Never write a group or a role that everybody has under `admin.admin_groups`. In Keycloak, those are
-`default-roles-<realm>`, `offline_access` and `uma_authorization`.
+Never write a group or a role that everybody has under `admin.admin_groups`. [Keycloak](providers.md#keycloak) has
+three such roles.
 
 Any other provider works if it serves `/.well-known/openid-configuration`, supports the authorization-code
 flow, and returns `email` and your groups in the ID token. If it returns them only from its userinfo

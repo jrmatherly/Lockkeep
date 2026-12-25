@@ -19,10 +19,10 @@ The provider gives you the values for the setup:
 | **Client ID** | The ID of the application that you add at the provider. It isn't secret |
 | **Client secret** | The secret of that application. The setup stores it in a file, and no page shows it again |
 | **Groups claim** | The place in the token where the provider lists a person's groups or roles. Only **Keycloak** and **Another provider** ask for it |
-| **Scopes** | Only **Another provider** asks for it. Leave it blank for the providers in this guide |
-| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked for the providers in this guide |
+| **Scopes** | Only **Another provider** asks for it. Leave it blank for App Roles of Entra ID. In a repair, Pocket ID also appears as **Another provider**: keep the scopes that are there, because they have `groups` |
+| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens |
 | **Who may change settings**, in step 5 | The admin group, written exactly as the provider sends it |
-| **Who may use Claude**, in step 5 | Optional. Blank means everybody who can sign in at the provider |
+| **Who may use Claude**, in step 5 | Optional. Leave it blank until your first sign-in works. Blank means everybody who can sign in at the provider |
 
 In a repair, the page can also show the box **Leave out what this page doesn't ask for**.
 [Get back in](setup.md#get-back-in) describes it.
@@ -38,7 +38,10 @@ Two places show what went wrong:
   [Step 8 of the setup](setup.md#8-start-the-gateway-and-sign-in) has the command for Docker, and
   [Install on Kubernetes](kubernetes.md) has the one for a cluster.
 
-The tables of mistakes below name the text to look for.
+If you filled in **Who may use Claude** and none of your groups is in it, the gateway refuses the sign-in, and the
+last page of the setup doesn't list your groups. The log then has `user is not a member of an allowed group`.
+
+The tables of mistakes below name the other texts to look for.
 
 ## Microsoft Entra ID
 
@@ -141,7 +144,7 @@ pages.
 | "Sign-in could not be completed." The log has `AADSTS7000222` | The secret has expired. [Create a new one](#create-the-client-secret) |
 | The last setup page says that your provider sends the ID of a group, not its name | Enter the **Object Id** of the group on **People**, or use App Roles |
 | The last setup page shows "Groups in your sign-in: None" | Way 1: add the groups claim, and check that you are a member of the group. Way 2: check that the role is assigned to you and that **Groups claim** is `roles`. If you are in more than 200 groups, use way 2 |
-| The console shows a long ID in place of your email address | Your account probably has no email address at Microsoft. The tested account had none, and its token had no `email`. Microsoft's [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#payload-claims) describes the claim |
+| The console shows a long ID in place of your email address | Your account probably has no email address at Microsoft. The tested account had none, and its token had no `email`. If it has one, add `email` as an optional claim under **Token configuration**, which wasn't tried. Microsoft's [ID token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference#payload-claims) describes the claim |
 | Microsoft's own page shows an error before you come back | Compare the redirect address of the app registration with the one in the setup. The platform must be **Web** |
 
 ## Keycloak
@@ -244,7 +247,8 @@ names of the buttons come from Pocket ID's own documentation, as it was on 2026-
 6. Open **Administration**, then **Groups**, and select **Add group**. Enter a **Friendly name**. Pocket ID fills in
    the **Name**. Select **Add group**, and add yourself on the tab **Members**.
 7. Open each person who will sign in under **Users**, and tick **Email address is verified**. A new address starts
-   unverified, unless **Treat new addresses as verified** is on under **Administration**, **Configuration**, **Email**.
+   unverified, unless **Treat new addresses as verified** is on under **Administration**, **Configuration**, **Email**
+   (see [Proxy services](https://pocket-id.org/docs/guides/proxy-services)).
    **The gateway refuses a person whose email isn't marked as verified.**
 8. Open the client again. A new client lets nobody sign in. On the tab **Access**, under **Who can sign in**, keep
    **Selected groups**, tick each group whose members may sign in, and select **Save**.
