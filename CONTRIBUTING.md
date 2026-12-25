@@ -26,13 +26,16 @@ of their own. After a change to the setup, run `dev/check_setup.py` against that
 
 ## Install the commit checks
 
-Before your first commit, install the checks that look for secrets and private names. They need
+Before your first commit, install the checks that look for secrets, and for real hosts and IDs. They need
 [pre-commit](https://pre-commit.com/) and [gitleaks](https://github.com/gitleaks/gitleaks).
 
 ```bash
 pre-commit install -t pre-commit -t commit-msg
-export LEAK_CHECK_PUBLIC_ONLY=1     # you don't have the extra rules
+export LEAK_CHECK_PUBLIC_ONLY=1
 ```
+
+The second line tells the check that you don't have the project's extra rules. Run it again in each new
+terminal, or add it to your shell's profile. Without it, a commit stops with `no private rules found`.
 
 If a check refuses a host, use `example.com` instead. You can commit from any address. An address in the commit
 message, such as in a `Signed-off-by` line, must be a GitHub `noreply` address. The `Co-authored-by` lines that

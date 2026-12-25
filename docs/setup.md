@@ -411,14 +411,16 @@ the keys themselves,** because it holds them.
 
 `umask 077` lets only you read the new files. The parentheses keep it away from the rest of your terminal session.
 
-Then check that the backup is complete. This must show no error, and list a file for each key that you pasted:
+Then check that the backup is complete. This must list a file for each key that you pasted, and show
+no error. If it prints nothing at all, a part is missing:
 
 ```bash
-docker compose exec -T postgres pg_restore -f - < ../lockkeep-backup/database.dump > /dev/null &&
+test -s ../lockkeep-backup/env &&
+  docker compose exec -T postgres pg_restore -f - < ../lockkeep-backup/database.dump > /dev/null &&
   tar -tf ../lockkeep-backup/secrets.tar
 ```
 
-The next backup replaces this one. To keep it, rename the folder `lockkeep-backup`.
+The next backup replaces this one, even if it fails. To keep this one, rename the folder `lockkeep-backup`.
 
 Keys that you replaced or no longer use stay as files in the folder with the keys, and so in each backup, until you
 delete them on the page [Keys](configuration-pages.md#keys).
@@ -429,22 +431,24 @@ To bring it back into a new, empty install, start with the old `.env`:
 cp ../lockkeep-backup/env .env
 ./install.sh
 docker compose stop console gateway
-docker compose exec -T postgres pg_restore -U postgres -d claude_gateway --clean --if-exists < ../lockkeep-backup/database.dump
+docker compose exec -T postgres pg_restore -U postgres -d claude_gateway --clean --if-exists --single-transaction < ../lockkeep-backup/database.dump
 docker compose run --rm --no-deps -T --user 10001:1000 console tar -C /secrets -xf - < ../lockkeep-backup/secrets.tar
 ./install.sh
 ```
+
+If `pg_restore` shows an error, it changed nothing, and the install is still empty. Don't go on with the setup. The
+backup is still in its folder.
 
 If you lost the database and have no backup, see [Recovery](../gateway/README.md#recovery).
 
 ## Update to a new version
 
 An update keeps `.env`, your keys and your data. `./install.sh` never changes a `.env` that exists. The database, the
-folder with the keys and the gateway's last config are in Docker volumes, and only `docker compose down -v` deletes
-those.
+folder with the keys and the gateway's last config are in Docker volumes, which an update doesn't delete.
 
 1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older console may not work
-   with the database afterwards. If an update failed, keep the backup from before it, and don't make a new one. Also
-   write down the version that you have now, which `git rev-parse HEAD` prints.
+   with the database afterwards. Then rename the folder to `lockkeep-backup-before-update`, so that a later backup
+   doesn't replace it. Also write down the version that you have now, which `git rev-parse HEAD` prints.
 2. Read what changed, in the folder `Lockkeep`. The second command lists the commits that you don't have yet:
 
    ```bash
@@ -464,9 +468,14 @@ the update changes it. When the new console starts, it makes each change to its 
 yet, before it answers. If such a change fails, the console doesn't become ready, and its log names the change.
 
 **To go back to an older version, you need the backup from step 1.** You lose every change since that backup, also the
-recorded spend. First [check the backup](#back-it-up) again. Then delete the install with `docker compose down -v`,
-and get the older code with `git checkout` and the version that you wrote down. Then bring the backup back, as [Back
-it up](#back-it-up) describes. Before the next update, run `git switch main`, because `git pull` needs a branch.
+recorded spend.
+
+1. Rename the folder back to `lockkeep-backup`, and [check the backup](#back-it-up) again.
+2. Delete the install with `docker compose down -v`.
+3. Get the older code with `git checkout` and the version that you wrote down.
+4. Bring the backup back, as [Back it up](#back-it-up) describes.
+
+Before the next update, run `git switch main`, because `git pull` needs a branch.
 
 On Kubernetes, follow [Update it](kubernetes.md#update-it) in the other guide.
 
