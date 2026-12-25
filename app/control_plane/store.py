@@ -234,25 +234,29 @@ class Store:
             )
             return await cur.fetchall()
 
-    # ---- pod status (written by supervisors on their active poll) ----
+    # ---- pod status (what each replica says on its active poll, or the candidate it took) ----
 
     async def record_pod(
         self, pod: str, current_sha: str | None, current_id: int | None
     ) -> None:
         async with self._pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO control_plane.pod_status (pod, current_sha, current_id, seen_at) "
-                "VALUES (%s, %s, %s, now()) ON CONFLICT (pod) DO UPDATE SET "
-                "current_sha = EXCLUDED.current_sha, current_id = EXCLUDED.current_id, "
-                "seen_at = now()",
-                (pod, current_sha, current_id),
-            )
-            # Write path only -- a read never mutates -- so when nothing polls, rows
-            # survive and list_pods' `stale` is what keeps the page truthful.
-            await conn.execute(
-                "DELETE FROM control_plane.pod_status "
-                f"WHERE seen_at < now() - interval '{PRUNE_POD}'"
-            )
+            await self._record_pod(conn, pod, current_sha, current_id)
+
+    @staticmethod
+    async def _record_pod(conn, pod: str, current_sha: str | None, current_id: int | None) -> None:
+        await conn.execute(
+            "INSERT INTO control_plane.pod_status (pod, current_sha, current_id, seen_at) "
+            "VALUES (%s, %s, %s, now()) ON CONFLICT (pod) DO UPDATE SET "
+            "current_sha = EXCLUDED.current_sha, current_id = EXCLUDED.current_id, "
+            "seen_at = now()",
+            (pod, current_sha, current_id),
+        )
+        # Write path only -- a read never mutates -- so when nothing polls, rows
+        # survive and list_pods' `stale` is what keeps the page truthful.
+        await conn.execute(
+            "DELETE FROM control_plane.pod_status "
+            f"WHERE seen_at < now() - interval '{PRUNE_POD}'"
+        )
 
     async def list_pods(self) -> list[dict]:
         async with self._pool.connection() as conn:
@@ -264,8 +268,9 @@ class Store:
             return await cur.fetchall()
 
     async def settled_version(self) -> dict | None:
-        """The active version, when every replica that isn't stale runs it. One that tries another
-        version doesn't, although its last poll says so."""
+        """The active version, when every replica that isn't stale runs it and none tries a
+        candidate. One that took a candidate may run it until its next poll of the active version,
+        also after a cancel, and its row says so (`claim_candidate`)."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "WITH live AS (SELECT current_sha FROM control_plane.pod_status "
@@ -328,7 +333,11 @@ class Store:
         pre-update canary_pod in the one statement. Two CONCURRENT polls from the
         SAME pod can both read a NULL snapshot and both audit -- supervisors poll
         sequentially, so that needs an anomalous sender; a duplicate row, never a
-        lost claim."""
+        lost claim.
+
+        The pod's `pod_status` row names the candidate in the same transaction, each time the pod
+        gets it. From then on the pod may run it, and only its next active poll says otherwise: a
+        cancel, a failure or a steal doesn't tell when the pod goes back."""
         async with self._pool.connection() as conn:
             async with conn.transaction():
                 cur = await conn.execute(
@@ -349,6 +358,8 @@ class Store:
                         (f"supervisor:{pod}", "canary_claim", row["id"],
                          Jsonb({"previous_pod": row["previous_pod"]})),
                     )
+                if row is not None:
+                    await self._record_pod(conn, pod, row["rendered_sha"], row["id"])
                 return row
 
     async def report_candidate(

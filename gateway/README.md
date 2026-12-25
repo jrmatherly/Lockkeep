@@ -65,7 +65,8 @@ A change to `site`, `fleet.mcp` or `fleet.inference` doesn't change `gateway.yam
 restarts. A change to a `fleet.policy` key that the gateway serves does.
 
 The supervisor remembers its verdict on a candidate until the console accepts the report. A lost report
-is sent again, and the candidate isn't tried again.
+is sent again, and the candidate isn't tried again. But if the gateway went back to another version meanwhile, `ok`
+doesn't count any more. The next time that the console offers the candidate, the supervisor tries it again.
 
 ### Restarts and probes
 

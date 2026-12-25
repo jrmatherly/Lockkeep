@@ -369,6 +369,27 @@ def test_superseded_is_not_directly_publishable(truncate_db):
     run(go())
 
 
+def test_a_claim_says_what_the_replica_may_run_from_then_on(truncate_db):
+    async def go():
+        s = await _open()
+
+        async def rows():
+            return [(r["pod"], r["current_sha"], r["current_id"]) for r in await s.list_pods()]
+        vid = await _new(s, "sha-new")
+        await s.submit_candidate(vid)
+        await s.claim_candidate("pod-a")
+        first = await rows()
+        await s.record_pod("pod-a", "sha-old", None)
+        assert await s.claim_candidate("pod-b") is None      # it gets nothing, so it runs nothing
+        await s.claim_candidate("pod-a")                     # offered again
+        again = await rows()
+        await s.close()
+        return first, again, [("pod-a", "sha-new", vid)]
+
+    first, again, expected = run(go())
+    assert first == again == expected
+
+
 def test_pod_status_windows(truncate_db):
     """Three facts in one table: a read never prunes and flags rows past STALE_POD on
     the DB's clock; a canarying pod (dark up to ~8 min at the supervisor's ceiling) is

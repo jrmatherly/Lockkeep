@@ -1901,6 +1901,43 @@ def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(s
 
 
 @requires_db
+@pytest.mark.parametrize("ending", ["cancelled", "failed", "stolen"])
+def test_a_replica_that_may_run_a_withdrawn_version_proves_nothing(signs_in, ending):
+    """Until its next poll of the active version, it can still answer with the other sign-in."""
+    import psycopg
+    from tests.conftest import TEST_DB
+    replicas = ("p", "q") if ending == "stolen" else ("p",)
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        _publish(c, pods=replicas)
+        active = _store_run(lambda s: s.get_active())["rendered_sha"]
+        c.post("/config/import", data={"yaml": MINIMAL.read_text().replace(*NEW_CLIENT),
+                                       "note": ""})
+        c.post("/config/versions/2/publish")
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        if ending == "stolen":
+            with psycopg.connect(TEST_DB, autocommit=True) as conn:
+                conn.execute("UPDATE control_plane.config_versions SET state_at = now() - "
+                             "interval '6 minutes' WHERE state = 'candidate'")
+            c.get("/internal/config/candidate", params={"pod": "q"}, headers=AUTH)
+        if ending == "cancelled":
+            c.post("/config/versions/2/cancel")
+        else:
+            c.post("/internal/config/2/report", headers=AUTH,
+                   json={"pod": replicas[-1], "ok": False, "failure": "x"})
+            if ending == "stolen":
+                _polls(c, "q", active)
+        page = c.get("/config").text
+        assert "Not every replica runs version 1 yet" in page
+        assert re.search(r'"mono">p</td>.*?versions/2">v2</a>.*?>behind<', page, re.S)
+        _start(c)
+        assert "doesn't count yet" in _finish(c) and _proven() == "old"
+        _polls(c, "p", active)                                    # it went back
+        _start(c)
+        assert "success=" in _finish(c) and _proven() == _digest(1)
+
+
+@requires_db
 def test_a_replica_that_stopped_polling_does_not_hold_the_proof_up(signs_in):
     import psycopg
     from tests.conftest import TEST_DB

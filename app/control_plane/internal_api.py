@@ -8,8 +8,9 @@ Not a gateway credential and never an admin surface: nothing here mutates config
 its only writes are the canary claim (GET /config/candidate stamps
 canary_pod/state_at, reclaiming stale claims; a FRESH claim or steal also writes a
 supervisor:<pod> canary_claim audit row), the canary report, and the
-`pod_status` upsert on the active poll (telemetry keyed by pod -- replaced
-every poll, not audited); none touch config content. The routes share the
+`pod_status` upsert (telemetry keyed by pod, not audited): the active poll
+stores what the pod says it runs, and the claim stores the candidate that the pod
+gets; none touch config content. The routes share the
 console's port, so whoever reaches the console reaches them -- the
 token is the boundary. With no token configured every call is 401
 (the bearer check runs before the store lookup); the 404 below is defence in
@@ -207,8 +208,6 @@ async def report_candidate(request: Request, version_id: int, report: Report):
         version_id,
         {"failure": failure},
     )
-    if report.ok:       # it runs the version already, and its next poll can be half a minute away
-        await store.record_pod(report.pod, v["rendered_sha"], v["id"])
     return {"id": v["id"], "state": v["state"]}
 
 
