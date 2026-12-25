@@ -2092,9 +2092,11 @@ def test_a_pasted_client_secret_replaces_a_certificate_and_the_page_says_so(
     with client() as c:
         unlock(c)
         assert "replaces the certificate" not in c.get("/setup/finish").text
+        assert "paste here replaces the certificate" in c.get("/setup/sign_in").text
         assert location(save(c, "sign_in", paste_client_secret=KEY)) == "/setup/people"
         page = c.get("/setup/finish").text
         assert "replaces the certificate" in page and "another provider" not in page
+        assert "If you need one of them" not in page     # one alone would be refused
         assert "client_assertion, token_endpoint_auth_method" in page
         publish(c)
         assert canary(c) == 2

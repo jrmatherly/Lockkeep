@@ -136,7 +136,7 @@
       </div>
       {% endif %}
       {{ no_key_note() }}
-      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret.") }}
+      {{ key("client_secret", note="It belongs to the application above. Paste the new one when you change the client ID, or move to another tenant or realm. An address on another server drops the saved secret." ~ (" The gateway signs in with a certificate now. A secret that you paste here replaces the certificate." if repair and "client_assertion" in unasked + dropped else "")) }}
       {% if preset == "google" %}{{ key("service_account_json", note="Paste the whole key file of the service account.") }}{% endif %}
       <button type="submit" class="btn btn--primary">Save and continue</button>
     </form>
