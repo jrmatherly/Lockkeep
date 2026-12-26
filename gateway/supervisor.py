@@ -113,6 +113,7 @@ class Supervisor:
         self.jitter_seconds = jitter_seconds
         self.log = log
         self.child = None
+        self._signalled = None      # the last child that got SIGTERM
         self.current_text: str | None = None
         self.current_sha: str | None = None
         self.current_id: int | None = None
@@ -394,7 +395,11 @@ class Supervisor:
 
     def _terminate(self) -> None:
         if self.child is not None and self.child.poll() is None:
-            self.child.terminate()
+            # SIGTERM can reach this process while it waits below, for a change of the config. A
+            # second signal would make the gateway cut its open requests.
+            if self._signalled is not self.child:
+                self.child.terminate()
+                self._signalled = self.child
             try:
                 self.child.wait(timeout=self.stop_seconds)
             except subprocess.TimeoutExpired:
@@ -503,15 +508,16 @@ def main() -> None:
     if stop_seconds < 1:
         raise SystemExit(f"supervisor: STOP_TIMEOUT_SECONDS={stop_seconds} must be at least 1")
     # A canary whose candidate HANGS not-ready (and whose restore hangs too) costs up
-    # to 2 x ready timeout + 2 x stop timeout + ~1 s tail drain; a boot-exit costs
-    # seconds (child-exit short-circuit). Past the store's 5-minute STALE_CLAIM another
-    # pod would steal the claim mid-canary and this pod's report would be refused --
-    # refuse to start instead. 145 keeps the worst case under 300 s with margin.
-    if ready_timeout + stop_seconds > 145:
+    # to 2 x ready timeout + 2 x stop timeout + ~2 s tail drain, and the ready probe can
+    # pass each deadline by 5 s; a boot-exit costs seconds (child-exit short-circuit).
+    # Past the store's 5-minute STALE_CLAIM another pod would steal the claim mid-canary
+    # and this pod's report would be refused -- refuse to start instead. 140 keeps the
+    # worst case under 300 s.
+    if ready_timeout + stop_seconds > 140:
         raise SystemExit(
             f"supervisor: READY_TIMEOUT_SECONDS={ready_timeout} and "
             f"STOP_TIMEOUT_SECONDS={stop_seconds} are too large for the 5-minute "
-            "stale-claim window; keep their sum <= 145"
+            "stale-claim window; keep their sum <= 140"
         )
     fetch, post = _http(base, token)
     # A config can send any variable of the gateway to a server that it names.

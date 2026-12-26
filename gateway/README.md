@@ -15,7 +15,7 @@ one never becomes ready.
 | `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and no last-good file works. See [Start-up](#start-up) |
 | `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
 | `POLL_SECONDS` | no | Default 30. The time between two polls of the console |
-| `READY_TIMEOUT_SECONDS` | no | Default 60. The time that a config has to become ready. Together with `STOP_TIMEOUT_SECONDS`, at most 145 |
+| `READY_TIMEOUT_SECONDS` | no | Default 60. The time that a config has to become ready. Together with `STOP_TIMEOUT_SECONDS`, at most 140 |
 | `STOP_TIMEOUT_SECONDS` | no | Default 30. The time that the gateway has to stop. See [Stopping](#stopping) |
 | `BOOT_RETRY_MAX_SECONDS` | no | Default 30. The longest wait between two attempts to get a first config |
 | `GATEWAY_PORT` | no | Default 8080. The port that the supervisor checks for readiness |
@@ -23,7 +23,7 @@ one never becomes ready.
 | `CLAUDE_BIN` | no | Default `/usr/local/bin/claude` |
 | Every `${NAME}` in your `gateway.yaml` | yes | The gateway fills these in. `grep -oE '\$\{\w+\}'` over the rendered config lists them |
 
-Keep `POLL_SECONDS` at 30 if you raise these two times toward 145 together. The console marks a replica
+Keep `POLL_SECONDS` at 30 if you raise these two times toward 140 together. The console marks a replica
 as `stale` after 10 minutes without a poll, and a config that hangs can use most of that time.
 
 ## Behavior
@@ -95,18 +95,19 @@ The supervisor passes SIGTERM to the gateway and kills it after `STOP_TIMEOUT_SE
 container stops, and on each change of the config. An idle gateway stops at once. The gateway lets open requests
 finish for up to 25 seconds, and cuts the rest.
 
-To give long answers more time, raise three values together:
+To give long answers more time, raise these values together:
 
 1. `CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS`, the gateway's own limit, such as `60000`.
-2. `STOP_TIMEOUT_SECONDS`, at least 5 seconds longer, such as `65`. The limit of 145 for the sum with
+2. `STOP_TIMEOUT_SECONDS`, at least 5 seconds longer, such as `65`. The limit of 140 for the sum with
    `READY_TIMEOUT_SECONDS` keeps a try of a version shorter than the 5 minutes after which another replica may
    take it.
 3. The time that the container gets, longer again: `terminationGracePeriodSeconds` on Kubernetes, which also has to
    cover the `preStop` command, or `stop_grace_period` in Docker Compose. Such as `75`.
+4. On Kubernetes, the liveness probe, which has to last for twice the sum of both timeouts. For these values, set its
+   `failureThreshold` to `27`.
 
 While a gateway stops, it takes no new requests. So more time also means that a change of the config takes longer to
-arrive. With one replica, nobody can start a request meanwhile. The liveness probe has to last for twice the sum of
-both timeouts.
+arrive. With one replica, nobody can start a request meanwhile.
 
 ### TLS
 

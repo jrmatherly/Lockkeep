@@ -240,7 +240,9 @@ gateway every day, put the two settings into `~/.claude/settings.json` instead. 
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
 
 **Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add
-`claude-opus-5-6` and `claude-sonnet-5-6`, and move each one above the older models of its kind.
+`claude-opus-5-6` and `claude-sonnet-5-6`. If your provider has its own IDs, as Bedrock and Foundry do, fill those in. If
+the list has older models, select **Make default** for Sonnet 5.6 and then for Opus 5.6, because newer models have to
+come first. The first row is also Claude Desktop's default. Then [publish](publish-runbook.md) the last draft.
 
 **Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 

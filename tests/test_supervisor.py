@@ -544,6 +544,30 @@ def test_the_gateway_may_finish_its_open_requests(tmp_path, settings, killed):
     assert child.terminated and (child.exit_code == -9) == killed
 
 
+def test_a_stop_during_a_change_of_the_config_signals_only_once(tmp_path):
+    """A second signal makes the gateway cut its open requests."""
+    class Busy(FakeChild):
+        signals = 0
+
+        def terminate(self):
+            self.signals += 1
+
+        def wait(self, timeout=None):
+            if self.exit_code is None:
+                self.exit_code = 0
+                s.child.poll = lambda: None     # still busy when SIGTERM reaches the pod
+                s.stop()
+            return self.exit_code
+
+    s = Harness(tmp_path).make()
+    old = s.child = Busy()
+    s.config_path.write_text("a: 1\n")
+    s._restart()
+    assert old.signals == 1
+    s.stop()
+    assert s.child is not old and s.child.terminated    # the next one gets its own signal
+
+
 def run_main(monkeypatch, **env) -> supervisor.Supervisor:
     started = []
     monkeypatch.setattr(supervisor.Supervisor, "run_forever", lambda s: started.append(s))
@@ -559,18 +583,18 @@ def run_main(monkeypatch, **env) -> supervisor.Supervisor:
 
 @pytest.mark.parametrize("env,seconds", [
     ({}, 30),
-    ({"STOP_TIMEOUT_SECONDS": "85"}, 85),
-    ({"READY_TIMEOUT_SECONDS": "130", "STOP_TIMEOUT_SECONDS": "15"}, 15)])
+    ({"STOP_TIMEOUT_SECONDS": "80"}, 80),
+    ({"READY_TIMEOUT_SECONDS": "125", "STOP_TIMEOUT_SECONDS": "15"}, 15)])
 def test_the_stop_time_is_a_setting(monkeypatch, env, seconds):
     assert run_main(monkeypatch, **env).stop_seconds == seconds
 
 
 @pytest.mark.parametrize("env", [
-    {"STOP_TIMEOUT_SECONDS": "86"}, {"READY_TIMEOUT_SECONDS": "116"},
-    {"READY_TIMEOUT_SECONDS": "131", "STOP_TIMEOUT_SECONDS": "15"}])
+    {"STOP_TIMEOUT_SECONDS": "81"}, {"READY_TIMEOUT_SECONDS": "111"},
+    {"READY_TIMEOUT_SECONDS": "126", "STOP_TIMEOUT_SECONDS": "15"}])
 def test_a_try_has_to_end_before_another_pod_may_take_it(monkeypatch, env):
     """Each of the two counts twice, and the console gives a try 300 seconds."""
-    with pytest.raises(SystemExit, match="READY_TIMEOUT_SECONDS.*STOP_TIMEOUT_SECONDS.*145"):
+    with pytest.raises(SystemExit, match="READY_TIMEOUT_SECONDS.*STOP_TIMEOUT_SECONDS.*140"):
         run_main(monkeypatch, **env)
 
 
