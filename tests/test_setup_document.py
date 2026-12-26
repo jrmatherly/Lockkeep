@@ -146,6 +146,14 @@ def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
         "claude-haiku-5-5")
 
 
+def test_a_haiku_model_that_the_admin_adds_is_the_one_that_is_pinned():
+    answers = check_step("providers", {
+        "action": "add_model", "id": "claude-haiku-4-5", "label": "Haiku 4.5",
+        "model_main": "my-haiku"}, answered(provider="foundry key"))
+    assert build_document(answers)["policy"]["gateway_env"] == {
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5"}
+
+
 def test_without_desktop_the_document_has_no_fleet():
     document = build_document(answered(extras={"telemetry_url": ""}))
     assert set(document) == {"gateway", "site", "policy", "mcp"}

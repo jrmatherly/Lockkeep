@@ -258,8 +258,8 @@
 <div class="container">
   <div class="container__header"><h2>Models</h2><span class="text-secondary">optional for most providers</span></div>
   <div class="container__body">
-    <p>The gateway already knows the usual Claude models. Add one here only if a provider uses another ID for it. That is so for Foundry deployments with their own names, and for Bedrock outside the US or in AWS GovCloud. Without it, nobody gets an answer from that provider.</p>
-    <p>Claude Code also needs a Haiku model, for small tasks in the background, and shows no error when they fail. With Anthropic's API, or only proxies for it, the setup chooses <span class="mono">claude-haiku-5-5</span>. With any other provider, Claude Code takes <span class="mono">claude-haiku-4-5</span>. If your provider doesn't have that model, or uses another ID for it, add a Haiku model here, and the setup chooses it. The model ID is then Claude's own, such as <span class="mono">claude-haiku-4-5</span>, and the provider's ID goes into the field below it.</p>
+    <p>The gateway already knows the usual Claude models. Add one here if a provider uses another ID for it. That is so for Foundry deployments with their own names, and for Bedrock outside the US or in AWS GovCloud. Without it, nobody gets an answer from that provider.</p>
+    <p>Claude Code also needs a Haiku model for small background tasks, and shows no error when they fail. If every provider is Anthropic's API or a proxy for it, the setup chooses <span class="mono">claude-haiku-5-5</span>. Otherwise Claude Code takes <span class="mono">claude-haiku-4-5</span>. If your provider doesn't have that model, or uses another ID for it, add a Haiku model here, and the setup chooses it. Enter Claude's own ID, such as <span class="mono">claude-haiku-4-5</span>, as the <strong>Model ID</strong>, and the provider's ID under <strong>Its ID at</strong> that provider. The same works for Fable, where the setup chooses <span class="mono">claude-fable-5-2</span>.</p>
     {% if models %}
     <ul class="setup-rows">
       {% for m in models %}

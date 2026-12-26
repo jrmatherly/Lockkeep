@@ -29,7 +29,7 @@ def _pins(gateway: dict) -> dict[str, str]:
         listed = [i for i in ids if i.startswith(f"claude-{family}-")]
         if listed or newest:
             pins[f"ANTHROPIC_DEFAULT_{family.upper()}_MODEL"] = listed[0] if listed else model
-    if fable := pins.get("ANTHROPIC_DEFAULT_FABLE_MODEL"):   # older clients need it for 1M
+    if fable := pins.get("ANTHROPIC_DEFAULT_FABLE_MODEL"):   # as the validator wants
         pins["ANTHROPIC_DEFAULT_FABLE_MODEL"] = f"{fable}[1m]"
     return pins
 

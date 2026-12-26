@@ -95,8 +95,9 @@ NEWEST = {HAIKU: "claude-haiku-5-5", FABLE: "claude-fable-5-2[1m]"}
     # A model in the list is one that a provider has.
     ({"upstreams": [BEDROCK], "models": [{"id": "claude-haiku-4-5"}, {"id": "claude-opus-5"}]},
      {HAIKU: "claude-haiku-4-5"}),
-    ({"upstreams": [ANTHROPIC], "models": [{"id": "claude-fable-5"}, {"id": "claude-fable-4"}]},
-     {**NEWEST, FABLE: "claude-fable-5[1m]"}),
+    ({"upstreams": [ANTHROPIC], "models": [{"id": "claude-fable-5-1"}, {"id": "claude-fable-5-2"},
+                                           {"id": "claude-fable-5"}]},
+     {**NEWEST, FABLE: "claude-fable-5-1[1m]"}),
     # The validator refuses the suffix on a Haiku pin, and takes such a row.
     ({"upstreams": [BEDROCK], "models": [{"id": "claude-haiku-5-5[1m]"},
                                          {"id": "claude-haiku-5-5"}]},
