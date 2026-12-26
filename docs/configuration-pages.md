@@ -342,6 +342,8 @@ the version.
 
 ## Before you save
 
+- **Your sign-in can end while you type.** A page with a large text box checks this before it sends the form. If the
+  sign-in has ended, your text stays on the page: sign in in another tab, and send it again.
 - **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
   on the newest draft when nothing is published. After a save it stays on the new draft.
 - **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A

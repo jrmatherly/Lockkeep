@@ -182,6 +182,34 @@
     askFirst(form, parts[1] || "Are you sure?", parts[2]);
   });
 
+  // A long text would be lost if the sign-in, here or in front of the console, had ended: the
+  // browser would open a sign-in page instead. So ask for this page first, and keep the text.
+  document.querySelectorAll('form[method="post"]').forEach(function (form) {
+    if (!form.querySelector("textarea")) return;
+    var note = null;
+    form.addEventListener("submit", function (ev) {
+      if (ev.defaultPrevented) return;            // the question comes first
+      ev.preventDefault();
+      fetch(location.pathname + location.search, { redirect: "manual", cache: "no-store" })
+        .then(function (r) {
+          return r.type === "opaqueredirect" || r.status === 401 || r.status === 403;
+        }, function () { return false; })         // no answer: the browser says so itself
+        .then(function (ended) {
+          if (note) note.remove();
+          if (!ended) return form.submit();       // no event, so nothing asks again
+          note = document.createElement("div");
+          note.className = "alert alert--error";
+          note.setAttribute("role", "alert");
+          var setup = location.pathname.startsWith("/setup/");      // a code opens it, no sign-in
+          note.innerHTML = 'Nothing was sent, because ' + (setup ? 'the setup is locked again' :
+            'your sign-in has ended') + '. Your text is still here. <a href="' +
+            (setup ? '/setup' : '/') + '" target="_blank" rel="noopener">' +
+            (setup ? 'Unlock it' : 'Sign in') + ' in a new tab</a>, then come back and send it again.';
+          form.appendChild(note);
+        });
+    });
+  });
+
   // A slow form that costs something: a second click would send it again.
   document.querySelectorAll("form[data-submit-once]").forEach(function (form) {
     var button = form.querySelector("button[type=submit]");
