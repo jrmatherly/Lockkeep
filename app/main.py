@@ -15,11 +15,13 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -46,7 +48,7 @@ from app.control_plane.routes import router as config_router
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.secrets_routes import router as secrets_router
 from app.control_plane.setup_routes import (
-    WRONG_ORIGIN, open_setup, setup_state, setup_unlocked, sign_in_digest)
+    WITHOUT_FORM, WRONG_ORIGIN, open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
 from app.control_plane.store import Store, log_error
 from app.gateway_client import GatewayClient, GatewayError
@@ -138,6 +140,25 @@ app.include_router(config_router)
 app.include_router(secrets_router)
 app.include_router(setup_router)
 
+# The pages whose forms are sent to an address below them, the longest first.
+FORM_PAGES = ("/config/policy", "/config/mcp", "/config/models", "/config/fleet", "/config/site",
+              "/config/secrets", "/config", "/spend/limits")
+
+
+@app.exception_handler(405)
+async def form_address_opened(request: Request, exc: HTTPException):
+    """A sign-in in front of the console repeats the address of a form as a GET."""
+    path = request.scope["path"]
+    if request.method == "GET" and path == "/signin/start":
+        return RedirectResponse("/signin", status_code=303)
+    page = next((p for p in FORM_PAGES if path.startswith(f"{p}/")), None)
+    if request.method != "GET" or page is None:
+        return await http_exception_handler(request, exc)
+    version = request.query_params.get("version", "")
+    kept = f"&version={version}" if re.fullmatch("[0-9]+", version) else ""
+    return RedirectResponse(f"{page}?error={quote(WITHOUT_FORM)}{kept}", status_code=303)
+
+
 # What works during a first run. The supervisor needs /internal, and the setup ends with a sign-in.
 FREE_PATHS = ("/signin/start", "/signin/poll", "/signout", "/healthz", "/readyz")
 FREE_FOLDERS = ("/setup/", "/static/", "/internal/")
@@ -224,6 +245,11 @@ async def _settled_version() -> dict | None:
         return None
 
 
+def _run(version: dict | None) -> tuple | None:
+    """What must be the same at both ends of a sign-in: the version, and the last try of any."""
+    return version and (version["id"], version["last_claim"])
+
+
 async def _sign_in_problem(
     admin: SignedInAdmin, version: dict | None
 ) -> tuple[str | None, bool]:
@@ -272,7 +298,7 @@ async def signin_start(request: Request):
                    "minutes, then try again.")
         return templates.TemplateResponse(request, "signin.html", {
             "error": f"Could not start sign-in: {why}", "in_setup": in_setup, "is_test": is_test})
-    _pending_devices[device.device_code] = {"device": device, "version": version and version["id"]}
+    _pending_devices[device.device_code] = {"device": device, "run": _run(version)}
     return templates.TemplateResponse(request, "device_code.html", {
         "device": device, "admin": None, "in_setup": in_setup, "is_test": is_test})
 
@@ -300,10 +326,10 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    started = (_pending_devices.pop(device_code, None) or {}).get("version")
+    started = (_pending_devices.pop(device_code, None) or {}).get("run")
     # Another version may have reached a replica meanwhile, and that one may have issued the token.
     version = await _settled_version() if started else None
-    if version and version["id"] != started:
+    if _run(version) != started:
         version = None
     before = _admin_session(request)
     try:

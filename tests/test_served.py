@@ -362,3 +362,17 @@ def test_get_managed_settings_surfaces_a_non_200():
     with pytest.raises(GatewayError) as e:
         _call(handler, "get_managed_settings")
     assert e.value.status_code == 403 and e.value.message == "nope"
+
+
+def test_a_base_setting_names_the_form_that_has_it():
+    from app.control_plane.model import served_key_sources
+    from app.control_plane.policy.keys import KNOWN_KEYS
+    from app.control_plane.policy.sections import SECTIONS
+    doc = served_doc()
+    doc["policy"]["base"] = dict.fromkeys(KNOWN_KEYS["base"], "x")
+    labels = served_key_sources(doc)["cli"]
+    typed = {"requiredMinimumVersion", "minimumVersion", "autoUpdatesChannel",
+             "companyAnnouncements"}
+    for key in KNOWN_KEYS["base"]:
+        section = SECTIONS["base" if key in typed else "base_raw"]
+        assert labels[key] == f"Managed policy - {section.title}", key

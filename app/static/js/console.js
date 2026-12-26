@@ -170,8 +170,10 @@
   // admin-supplied (user_id, GROUP_NAMES) and inline handlers entity-decode before the JS
   // parser runs, so a quote in a label would break -- or inject into -- the handler.
   document.querySelectorAll("form[data-confirm-scope]").forEach(function (form) {
+    var pool = form.dataset.confirmPool;
     askFirst(form, "Delete the " + form.dataset.confirmScope + " cap?", "The next cap that " +
-      "covers these people then applies, or none if there isn't one.");
+      "covers these people then applies, or none if there isn't one." +
+      (pool ? " The group's shared budget of " + pool + " is deleted too." : ""));
   });
 
   // The first question of the text is the title.

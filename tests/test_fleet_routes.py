@@ -73,7 +73,7 @@ def test_the_card_offers_every_permitted_key_and_marks_the_absent_ones_not_set(t
         # Asserted per key, not by counting: a count would pass if the badge landed on the
         # wrong rows.
         rows = {k: v_ for k, v_ in (
-            (k, f'<td class="mono">{k} <span class="badge">not set</span></td>' in page)
+            (k, f'data-label="Key">{k} <span class="badge">not set</span></td>' in page)
             for k in sorted(PERMITTED_POLICY_KEYS))}
         assert {k for k, badged in rows.items() if badged} == (
             PERMITTED_POLICY_KEYS - FIXTURE_KEYS
@@ -92,8 +92,8 @@ def test_saving_an_optional_key_adds_it_and_a_bad_value_is_refused(truncate_db):
                    follow_redirects=False)
         v2 = _new_version(r)
         page = c.get(f"/config/fleet?version={v2}").text
-        assert '<td class="mono">updateViaUpdatesHost</td>' in page
-        assert '<td class="mono">sshHostAllowlist <span class="badge">not set</span></td>' in page
+        assert '<td class="mono" data-label="Key">updateViaUpdatesHost</td>' in page
+        assert 'data-label="Key">sshHostAllowlist <span class="badge">not set</span></td>' in page
 
         # A bad value is a flash on the redirect, not a new version.
         r = c.post(f"/config/fleet/policy?version={v2}",
@@ -142,7 +142,7 @@ def test_fleet_policy_card_is_grouped_by_category_with_every_key_once(truncate_d
         assert card.index("Connection and models") < card.index("Surfaces, tools and sandbox")
         assert "General restrictions" in card
         for k in (k for k in PERMITTED_POLICY_KEYS if lane_reach(k) == "both"):
-            assert len(re.findall(rf'<td class="mono">{k}[ <]', card)) == 1, k
+            assert len(re.findall(rf'<td class="mono" data-label="Key">{k}[ <]', card)) == 1, k
         assert 'data-table-filter="[data-policy-table]"' in card
 
 
@@ -458,7 +458,7 @@ def test_a_key_that_prompts_every_user_says_so_on_the_page(truncate_db):
     with signed_in() as c:
         page = c.get(f"/config/fleet?version={_import(c)}").text
         for key in PERMITTED_POLICY_KEYS:
-            row = re.split(rf'<td class="mono">{key}[ <]', page)[1]
+            row = re.split(rf'<td class="mono" data-label="Key">{key}[ <]', page)[1]
             assert ("asks each user" in row.split("</tr>")[0]) == (key in USER_CONSENT_KEYS), key
 
 
@@ -473,7 +473,7 @@ def test_each_key_has_one_row_and_remove_only_where_it_works(truncate_db):
     removable = {POLICY_KEY_ALIASES.get(k, k) for k in json.loads(POLICY_TEXT)} | {
         "inferenceSessionLifetimeSec"}
     for key in PERMITTED_POLICY_KEYS:
-        parts = re.split(rf'<td class="mono">{key}[ <]', page)
+        parts = re.split(rf'<td class="mono" data-label="Key">{key}[ <]', page)
         assert len(parts) == 2, key
         row = parts[1].split("</tr>")[0]
         assert ("/config/fleet/policy/remove" in row) == (key in removable), key

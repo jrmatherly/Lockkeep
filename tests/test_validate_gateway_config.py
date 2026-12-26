@@ -1273,3 +1273,55 @@ def test_versions_and_header_schemes_take_only_ascii():
     assert v.validate_text(changed(FULL, put(*CLI, "minimumVersion", "٢.١.٣٢٣")))
     text = changed(FULL, put("upstreams", 0, "headers", {"Authorization": "To\u212aen ${X}"}))
     assert any("secrets: upstreams[0].headers" in f for f in v.validate_text(text))
+
+
+def pinned(model, *changes):
+    text = changed(FULL, put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL", model),
+                   put("auto_include_builtin_models", True), *changes)
+    assert v.validate_text(text) == []
+    return [w for w in v.warn_text(text) if "ANTHROPIC_DEFAULT_OPUS_MODEL names a model" in w]
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-opus-5-6[1m]", "claude-haiku-9",
+                                   "us.anthropic.claude-opus-5-5-v1:0",
+                                   "eu.anthropic.claude-sonnet-4-6",
+                                   "global.anthropic.claude-sonnet-4-6",
+                                   TYPED])
+def test_a_pin_that_the_gateway_does_not_know_warns(model):
+    [warning] = pinned(model)
+    assert "isn't in models" in warning and "Model catalog" in warning
+    assert model.removesuffix("[1m]") not in warning
+    row = {"id": model.removesuffix("[1m]"), "upstream_model": {"anthropic": "x"}}
+    listed = put("models", [*yaml.safe_load(FULL)["models"], row])
+    first = put("upstreams", 0, "name", "anthropic")
+    fits = changed(FULL, put(*CLI, "env", "ANTHROPIC_DEFAULT_OPUS_MODEL", model), listed, first)
+    assert not [w for w in v.warn_text(fits) if "names a model" in w]
+
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-5-5[1m]", "claude-haiku-5-5", "claude-fable-5-2[1m]", "claude-haiku-4-5",
+    "claude-haiku-4-5-20251001", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-5@20251101",
+    "us.anthropic.claude-opus-4-6-v1", "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "opus", "haiku"])                            # Claude Code turns an alias into a model itself
+def test_a_pin_to_a_built_in_model_does_not_warn(model):
+    assert pinned(model) == []
+
+
+def test_the_built_in_models_are_those_of_the_gateway_that_the_image_has():
+    """Measure them again when this fails: ask the new gateway for each model. It refuses one
+    that it doesn't know with "is not in the operator's model allowlist"."""
+    dockerfile = (ROOT / "gateway" / "Dockerfile").read_text()
+    assert f"ARG CLAUDE_VERSION={v.BUILTIN_MODELS_OF}\n" in dockerfile
+
+
+def plugin_warnings(**settings):
+    text = changed(FULL, *[put(*CLI, key, value) for key, value in settings.items()])
+    assert v.validate_text(text) == []
+    return [w for w in v.warn_text(text) if "enabledPlugins" in w]
+
+
+def test_a_plugin_that_is_turned_on_for_everyone_warns():
+    [warning] = plugin_warnings(enabledPlugins={f"{TYPED}@market": True, "off@market": False})
+    assert "hooks" in warning and "commit" in warning and TYPED not in warning
+    for harmless in ({}, {"off@market": False}, None):
+        assert plugin_warnings(enabledPlugins=harmless) == []

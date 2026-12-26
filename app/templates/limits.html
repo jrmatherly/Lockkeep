@@ -63,7 +63,7 @@
   <div class="container__header">
     <h2>Configured caps</h2>
   </div>
-  <div class="container__body" style="padding:0;">
+  <div class="container__body container__body--flush">
     {% if limits %}
     <table class="data-table">
       <thead>
@@ -84,6 +84,8 @@
         {% else %}
           {% set scope_label = limit.scope.user_id %}
         {% endif %}
+        {% set pool = limit.pooled_budget.amount if limit.pooled_budget is mapping else none %}
+        {% set pool = "$%.2f" | format(pool | int / 100) if pool is string and pool.isdecimal() else none %}
         <tr>
           <td>
             {% if limit.scope.type == 'organization' %}
@@ -105,6 +107,7 @@
             {% else %}
               ${{ '%.2f' | format(limit.amount | int / 100) }}
             {% endif %}
+            {% if pool %}<br><span class="text-secondary">shared budget {{ pool }}</span>{% endif %}
           </td>
           <td>
             <div class="flex-row" style="justify-content:flex-end;">
@@ -122,7 +125,7 @@
                  handlers entity-decode before JS parses -- a quote would
                  break the handler or worse. dataset reads are inert. #}
               <form method="post" action="/spend/limits/{{ limit.id }}/delete" style="display:inline;"
-                data-confirm-scope="{{ scope_label }}">
+                data-confirm-scope="{{ scope_label }}"{% if pool %} data-confirm-pool="{{ pool }}"{% endif %}>
                 <button class="btn btn--danger btn--small" type="submit">Delete</button>
               </form>
             </div>

@@ -155,6 +155,11 @@ has the reason.
 A cap is for one user, each member of a group, or everybody in the organization, and for a day, a week or a month.
 **A cap on a group isn't shared.** Each member can spend up to it. A cap takes effect on the next request.
 
+A group can also have one monthly budget for all its members, a
+[pooled budget](https://code.claude.com/docs/en/claude-apps-gateway-config#pooled-budget-order). You set it through the
+gateway's API. **Spend limits** shows it beside the group's monthly cap. It stays when you change that cap here, and
+**it is deleted with the cap**.
+
 For each period, the gateway uses the user's own cap if there is one, then the group's, then the
 organization's. For a user in several groups it takes the lowest group cap, or the highest if
 `admin.group_limit_mode` is `max`.

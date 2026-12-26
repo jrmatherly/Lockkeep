@@ -80,19 +80,19 @@
     {% set section_keys = groups | map(attribute=1) | sum(start=[]) %}
     <details class="raw-json" open>
       <summary>{{ title }} ({{ section_keys | select('in', policy_json) | list | length }} of {{ section_keys | length }} set)</summary>
-      <table class="data-table" data-policy-table>
+      <table class="data-table data-table--stack" data-policy-table>
         <thead><tr><th>Key</th><th>Lane</th><th>Value (JSON)</th><th></th></tr></thead>
         <tbody>
         {% for label, keys in groups %}
           <tr class="data-table__group"><th colspan="4" scope="colgroup">{{ label }}</th></tr>
           {% for key in keys %}
           <tr>
-            <td class="mono">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
-            <td>
+            <td class="mono" data-label="Key">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
+            <td data-label="Lane">
               <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop (Code and Cowork tabs)">Both lanes</span>
               {% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}
             </td>
-            <td>
+            <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
                 <input type="hidden" name="key" value="{{ key }}">
                 <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
@@ -100,12 +100,12 @@
               </form>
             </td>
             <td>
-              {% if key in policy_json %}
+              {%- if key in policy_json %}
               <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
                 <input type="hidden" name="key" value="{{ key }}">
                 <button type="submit" class="btn btn--danger btn--small">Remove</button>
               </form>
-              {% endif %}
+              {% endif -%}
             </td>
           </tr>
           {% endfor %}
@@ -134,17 +134,17 @@
 <div class="container">
   <div class="container__header"><h2>MCP catalog</h2><span class="text-secondary">the servers for the M365 add-in, and for Desktop through the Office service. Desktop through the gateway has <a href="/config/mcp">its own catalog</a>, because the add-in needs a headers template and the gateway must not send headers to devices</span></div>
   <div class="container__body">
-    <table class="data-table">
+    <table class="data-table data-table--stack">
       <thead><tr><th>Name</th><th>URL / connector</th><th>Label</th><th>OAuth</th><th>Headers</th><th>toolPolicy</th><th></th></tr></thead>
       <tbody>
       {% for name, e in fleet.mcp.catalog.items() %}
         <tr>
-          <td class="mono">{{ name }}</td>
-          <td class="mono">{{ e.url or ("connector: " ~ e.server) }}</td>
-          <td>{{ e.label }}</td>
-          <td class="mono">{{ e.oauth if e.oauth is defined else "—" }}</td>
-          <td class="mono">{{ "gateway_token template" if e.headers else "—" }}</td>
-          <td class="mono">{{ e.toolPolicy | tojson if e.toolPolicy is defined else "—" }}</td>
+          <td class="mono" data-label="Name">{{ name }}</td>
+          <td class="mono" data-label="URL / connector">{{ e.url or ("connector: " ~ e.server) }}</td>
+          <td data-label="Label">{{ e.label }}</td>
+          <td class="mono" data-label="OAuth">{{ e.oauth if e.oauth is defined else "—" }}</td>
+          <td class="mono" data-label="Headers">{{ "gateway_token template" if e.headers else "—" }}</td>
+          <td class="mono" data-label="toolPolicy">{{ e.toolPolicy | tojson if e.toolPolicy is defined else "—" }}</td>
           <td>
             <form method="post" action="/config/fleet/catalog/remove{{ v }}" data-confirm="Remove {{ name }} from the fleet catalog?">
               <input type="hidden" name="name" value="{{ name }}">
@@ -224,19 +224,19 @@
 <div class="container">
   <div class="container__header"><h2>Grants</h2><span class="text-secondary">which catalog entries each group receives &mdash; a UNION across the user's groups</span></div>
   <div class="container__body">
-    <table class="data-table">
+    <table class="data-table data-table--stack">
       <thead><tr><th>Group</th><th>Granted entries</th><th></th></tr></thead>
       <tbody>
       {# by display name: a UNION has no precedence, unlike /config/mcp's ordered grants #}
       {% set grant_rows = [] %}{% for gid in fleet.mcp.grants %}{% set _ = grant_rows.append((group_name(gid) | lower, gid)) %}{% endfor %}
       {% for _, gid in grant_rows | sort %}{% set names = fleet.mcp.grants[gid] %}
         <tr>
-          <td>
+          <td data-label="Group">
             <div>{{ group_name(gid) }}</div>
             <span class="mono text-secondary">{{ gid }}</span>
             <button class="copy-btn" type="button" data-copy="{{ gid }}" title="Copy group ID" aria-label="Copy group ID"></button>
           </td>
-          <td colspan="2">
+          <td colspan="2" data-label="Granted entries">
             <form method="post" action="/config/fleet/grants{{ v }}" class="flex-row">
               <input type="hidden" name="group" value="{{ gid }}">
               {% for name in fleet.mcp.catalog %}
@@ -319,14 +319,14 @@
   <div class="container__body">
     <details class="raw-json">
       <summary>Policy keys the gateway refuses ({{ permitted_keys | reject('in', both_keys) | list | length }}) and the model list</summary>
-      <table class="data-table">
-        <thead><tr><th>Key</th><th>Why the gateway refuses it</th><th>Value (JSON)</th><th></th></tr></thead>
+      <table class="data-table data-table--stack">
+        <thead><tr><th>Key</th><th>Why refused</th><th>Value (JSON)</th><th></th></tr></thead>
         <tbody>
         {% for key in permitted_keys if key not in both_keys %}
           <tr>
-            <td class="mono">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% endif %}</td>
-            <td><span class="mono text-secondary">{{ lane_reach.get(key, 'not yet tested with the gateway') }}</span>{% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}</td>
-            <td>
+            <td class="mono" data-label="Key">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% endif %}</td>
+            <td data-label="Why refused"><span class="mono text-secondary">{{ lane_reach.get(key, 'not yet tested with the gateway') }}</span>{% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}</td>
+            <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
                 <input type="hidden" name="key" value="{{ key }}">
                 <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
@@ -334,12 +334,12 @@
               </form>
             </td>
             <td>
-              {% if key in policy_json %}
+              {%- if key in policy_json %}
               <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
                 <input type="hidden" name="key" value="{{ key }}">
                 <button type="submit" class="btn btn--danger btn--small">Remove</button>
               </form>
-              {% endif %}
+              {% endif -%}
             </td>
           </tr>
         {% endfor %}

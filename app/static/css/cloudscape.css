@@ -318,6 +318,9 @@ summary:focus-visible {
 .container__body {
   padding: var(--space-l);
 }
+.container__body--flush {
+  padding: 0;
+}
 
 /* ---- KPI stat cards ---- */
 .stat-grid {
@@ -597,7 +600,8 @@ details.raw-json:has(> table.data-table) {
 
 /* Each row becomes a card where the table has no room, whatever the window's width: the side
    nav takes 240px of it. The cell's own heading comes from data-label. */
-.container__body:has(> table.data-table--stack) {
+.container__body:has(> table.data-table--stack),
+details:has(> table.data-table--stack) {
   container-type: inline-size;
 }
 @container (max-width: 1000px) {
@@ -628,6 +632,31 @@ details.raw-json:has(> table.data-table) {
   table.data-table--stack tr td:empty {
     display: none;
   }
+  table.data-table--stack tr td[colspan]:not([data-label]),
+  .data-table--stack .data-table__group th {
+    display: block;
+    grid-column: 1 / -1;
+    padding-left: 0;
+  }
+  .data-table--stack .data-table__group {
+    background: var(--color-surface-sunken);
+  }
+  .container__body:not(.container__body--flush) > .data-table--stack tbody tr,
+  details > .data-table--stack tbody tr {
+    padding-inline: 0;
+  }
+  table.data-table--stack.catalog-table tr td,
+  table.data-table--stack.key-table tr td:nth-child(n) {
+    min-width: 0;
+    white-space: normal;
+  }
+  .data-table--stack .flex-row {
+    flex-wrap: wrap;
+  }
+  table.data-table--stack input[type="text"] {
+    min-width: 0;
+    width: 100%;
+  }
   .data-table--stack td[data-label="Detail"] {   /* can hold the gateway's whole error */
     grid-column: 1 / -1;
   }
@@ -639,6 +668,7 @@ details.raw-json:has(> table.data-table) {
     content: attr(data-label);
     position: absolute;
     left: 0;
+    width: 92px;
     color: var(--color-text-secondary);
     font-family: var(--font-base);
     font-size: var(--text-xs);
@@ -686,6 +716,9 @@ input.table-filter {
   white-space: nowrap;
   background: var(--color-surface-sunken);
   color: var(--color-text-secondary);
+}
+.badge:not([class*="badge--"]) {
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
 }
 .badge--success {
   background: var(--color-success-bg);
@@ -873,15 +906,13 @@ details.raw-json pre {
   align-items: center;
   gap: var(--space-s);
 }
-/* The model catalog's rows hold forms. Nothing may shrink or wrap, so the table scrolls. */
+/* The model catalog's rows hold forms. Where they aren't stacked, nothing may shrink or wrap. */
 .catalog-table td {
   white-space: nowrap;
 }
 .catalog-table input[type="text"] {
   min-width: 200px;
 }
-/* On a phone, a file name must not break into pieces, and a sentence needs some width. The table
-   scrolls instead. */
 .key-table td {
   min-width: 220px;
 }

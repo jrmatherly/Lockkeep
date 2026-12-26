@@ -2239,3 +2239,84 @@ def test_a_malformed_active_version_still_has_its_pages(signs_in):
         _start(c)
         _finish(c)
         assert UNTESTED not in c.get("/config").text
+
+
+POST_ONLY = [("/config/import", "/config"), ("/config/policy/base", "/config/policy"),
+             ("/config/policy/start", "/config/policy"), ("/config/mcp/grants", "/config/mcp"),
+             ("/config/models/add", "/config/models"), ("/config/fleet/import", "/config/fleet"),
+             ("/config/site/organization", "/config/site"),
+             ("/config/secrets/delete", "/config/secrets"),
+             ("/config/secrets/a_key/replace", "/config/secrets"),
+             ("/config/versions/1/publish", "/config"), ("/spend/limits/create", "/spend/limits"),
+             ("/spend/limits/abc/delete", "/spend/limits")]
+
+
+@pytest.mark.parametrize("path, page", POST_ONLY)
+def test_a_form_address_opened_without_its_form_leads_to_the_page(path, page):
+    """A sign-in in front of the console can turn a sent form into this."""
+    with TestClient(app) as c:
+        r = c.get(path, follow_redirects=False)
+        there = unquote(r.headers["location"])
+        assert r.status_code == 303 and there.startswith(f"{page}?error=Nothing was saved")
+        kept = c.get(f"{path}?version=7", follow_redirects=False).headers["location"]
+        assert kept.endswith("&version=7")
+        odd = c.get(f"{path}?version=x%26a", follow_redirects=False).headers["location"]
+        assert "version" not in odd
+        for method in ("PUT", "DELETE"):
+            assert c.request(method, path, follow_redirects=False).status_code == 405
+
+
+def test_every_form_address_has_a_page():
+    """A new form can't bring the bare answer back."""
+    from tests.test_forms_of_other_sites import OWN_ROUTES, address
+    with TestClient(app) as c:
+        for _, path in OWN_ROUTES:
+            if not path.startswith("/setup/"):               # it answers 404 without a setup
+                r = c.get(address(path), follow_redirects=False)
+                assert r.status_code == (405 if path == "/signin/poll" else 303), path
+
+
+def test_programs_still_get_the_bare_answer():
+    with TestClient(app) as c:
+        for path in ("/signin/poll", "/internal/config/1/report"):
+            assert c.get(path, follow_redirects=False).status_code == 405
+        assert c.get("/signin/start", follow_redirects=False).headers["location"] == "/signin"
+
+
+def test_a_shared_budget_is_shown_and_its_loss_is_said(monkeypatch):
+    cap = {"id": "a", "scope": {"type": "rbac_group", "rbac_group_id": "g"}, "amount": "1000",
+           "period": "monthly"}
+    pool = {"amount": "500000", "paused": False, "currency": "USD"}
+    rows = [{**cap, "pooled_budget": pool}]
+
+    async def limits(self, limit):
+        return {"data": rows}
+    monkeypatch.setattr(GatewayClient, "list_spend_limits", limits)
+    with signed_in() as c:
+        page = c.get("/spend/limits").text
+        assert "$5000.00" in page and 'data-confirm-pool="$5000.00"' in page
+        for odd in (None, "x", {}, {"amount": None}, {"amount": "many"}):
+            rows[:] = [{**cap, "pooled_budget": odd}]
+            r = c.get("/spend/limits")
+            assert r.status_code == 200 and "data-confirm-pool" not in r.text, odd
+        rows[:] = [cap]
+        assert "data-confirm-pool" not in c.get("/spend/limits").text
+
+
+@requires_db
+def test_a_try_that_ended_during_a_sign_in_makes_it_not_count(signs_in):
+    """At both ends, every replica runs the active version. In between, one ran another."""
+    with signed_in() as c:
+        _store_run(lambda s: s.set_proven_sign_in("old"))
+        _publish(c, pods=("p", "q"))
+        _start(c)
+        c.post("/config/import", data={"yaml": MINIMAL.read_text(), "note": ""})
+        c.post("/config/versions/2/publish")
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post("/config/versions/2/cancel")
+        sha = _store_run(lambda s: s.get_version(1))["rendered_sha"]
+        _polls(c, "p", sha)
+        assert _store_run(lambda s: s.settled_version())["id"] == 1
+        assert "doesn't count yet" in _finish(c)
+        assert _proven() == "old"
+        _prove(c)                                                 # a new one counts

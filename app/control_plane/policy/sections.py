@@ -23,9 +23,9 @@ class Section(NamedTuple):
 
 SECTIONS: dict[str, Section] = {
     "base": Section("Announcements & floors", "typed",
-                    "the FRAGMENT's companyAnnouncements (one per line), version floors, update "
-                    "channel -- device channels only; the served values live in Gateway lane. A "
-                    "blank field removes the setting",
+                    "companyAnnouncements (one per line), version floors and the update channel. "
+                    "Gateway lane can replace the first two for what the gateway serves. A blank "
+                    "field removes the setting",
                     None),
     "model_pins": Section("Model pins", "typed",
                           "One row per family; _NAME and _DESCRIPTION may not name "
@@ -51,6 +51,11 @@ SECTIONS: dict[str, Section] = {
                     "OTEL_RESOURCE_ATTRIBUTES). A blank floor or attributes field removes the "
                     "override. fleet.policy decides the desktop block, and "
                     "desktop rows need a fleet section", None),
+    "base_raw": Section("Base settings (raw)", "json",
+                        "every key of Announcements & floors, and the ones without a field there: "
+                        "parentSettingsBehavior, requiredMaximumVersion and "
+                        "wslInheritsWindowsSettings, which counts only in the exported files",
+                        "base"),
     "gateway_env": Section("10-gateway env (raw)", "json",
                            "the shared env of the per-OS fragments", "gateway_env"),
     "api_key_helper": Section("apiKeyHelper per OS (raw)", "json",

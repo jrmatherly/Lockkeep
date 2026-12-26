@@ -139,6 +139,10 @@ def _check_served_desktop(desk: dict) -> None:
         _fail("served desktop.builtinToolPolicy must be a mapping")
 
 
+def _is_text_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+
 def validate_policy(policy: dict, fleet_policy: dict | None = None) -> None:
     try:
         _validate(policy, fleet_policy)
@@ -181,8 +185,10 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
     for k in ("minimumVersion", "requiredMinimumVersion", "requiredMaximumVersion"):
         if k in base and not (isinstance(base[k], str) and SEMVER.fullmatch(base[k])):
             _fail(f"base.{k} must be a version such as 2.1.323")
-    if not isinstance(base.get("companyAnnouncements", []), list):
-        _fail("base.companyAnnouncements must be a list")
+    if not _is_text_list(base.get("companyAnnouncements", [])):
+        _fail("base.companyAnnouncements must be a list of texts")
+    if not isinstance(base.get("autoUpdatesChannel", ""), str):
+        _fail("base.autoUpdatesChannel must be text")
     perms = sec.get("permissions", {})
     if not isinstance(perms, dict):
         _fail("security.permissions must be a mapping")
@@ -262,8 +268,8 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
         if ok and not ok(value):
             _fail(f"lanes.gateway.desktop.set.{key}: {requirement}")
     ann = lane_cli.get("set", {}).get("companyAnnouncements")
-    if ann is not None and not isinstance(ann, list):
-        _fail("lanes.gateway.cli.set.companyAnnouncements must be a list")
+    if ann is not None and not _is_text_list(ann):
+        _fail("lanes.gateway.cli.set.companyAnnouncements must be a list of texts")
 
     # Validate what is RENDERED, not only the fragments: a lane can drop or set its way past
     # the checks above.
@@ -292,7 +298,9 @@ def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
     warnings = []
     if _at(policy, "base", "wslInheritsWindowsSettings") is not True:
         warnings.append("base.wslInheritsWindowsSettings is not true, so Claude Code in WSL "
-                        "doesn't read the Windows managed settings")
+                        "doesn't read the Windows managed settings. It counts only in the "
+                        "exported files on Windows, because Claude Code ignores it from the "
+                        "gateway")
     if isinstance(text := _at(policy, "claude_md"), str):
         lines = len(strip_maintainer_comments(text).rstrip("\n").split("\n"))
         if lines > CLAUDE_MD_LINES:

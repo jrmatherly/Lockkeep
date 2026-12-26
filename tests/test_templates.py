@@ -97,16 +97,15 @@ def test_no_question_uses_the_dialog_of_the_browser():
 
 
 def test_a_form_that_deletes_or_changes_what_is_served_asks_first():
-    risky = re.compile(r'versions/[^"]*/(?:publish|cancel|rollback)"|btn--danger')
+    risky = re.compile(r'versions/[^"]*/(?:publish|cancel|rollback)"|/setup/publish"|btn--danger')
     unasked, seen = [], 0
     for t in TEMPLATES:
         for form in re.findall(r'<form method="post".*?</form>', t.read_text(), re.S):
-            # A model in the setup is one row of answers, and quick to add again.
-            if risky.search(form) and 'value="remove_model"' not in form:
+            if risky.search(form):
                 seen += 1
                 if "data-confirm" not in form:
                     unasked.append((t.name, form[:90]))
-    assert seen >= 11 and not unasked
+    assert seen >= 13 and not unasked
 
 
 def test_an_editor_says_which_version_it_copies():
@@ -145,7 +144,7 @@ def test_a_table_that_stacks_names_each_cell():
     tables = [(t.name, table) for t in TEMPLATES for table in
               re.findall(r'<table class="data-table data-table--stack.*?</table>',
                          t.read_text(), re.S)]
-    assert len(tables) >= 3
+    assert len(tables) >= 11
     for name, table in tables:
         heads = [h for h in re.findall("<th>(.*?)</th>", table) if h]
         assert re.findall(r'<td[^>]* data-label="([^"]*)"', table) == heads, name

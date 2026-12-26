@@ -24,16 +24,16 @@
 <div class="container">
   <div class="container__header"><h2>Catalog</h2><span class="text-secondary">what a granted device may connect to</span></div>
   <div class="container__body">
-    <table class="data-table">
+    <table class="data-table data-table--stack">
       <thead><tr><th>Name</th><th>Kind</th><th>Target</th><th>Auth</th><th>Granted to</th></tr></thead>
       <tbody>
       {% for name, e in (mcp.catalog if mcp else {}).items() %}
         <tr>
-          <td class="mono">{{ name }}</td>
-          <td>{{ "connector" if e.server else e.transport }}</td>
-          <td class="mono">{{ e.server or e.url }}</td>
-          <td>{{ e.oauth.mode if e.oauth else "none" }}</td>
-          <td>{{ granted_to.get(name, []) | join(", ") or "—" }}</td>
+          <td class="mono" data-label="Name">{{ name }}</td>
+          <td data-label="Kind">{{ "connector" if e.server else e.transport }}</td>
+          <td class="mono" data-label="Target">{{ e.server or e.url }}</td>
+          <td data-label="Auth">{{ e.oauth.mode if e.oauth else "none" }}</td>
+          <td data-label="Granted to">{{ granted_to.get(name, []) | join(", ") or "—" }}</td>
         </tr>
       {% else %}
         <tr><td colspan="5">Empty.</td></tr>
@@ -50,11 +50,11 @@
   <div class="container__header"><h2>Grants</h2><span class="text-secondary">precedence order &mdash; first match wins</span></div>
   <div class="container__body">
     <p>The gateway applies the <strong>first match wins</strong> rule in this order and never combines two grants. A user in several granted groups receives the topmost grant's servers alone.</p>
-    <table class="data-table">
+    <table class="data-table data-table--stack">
       <thead><tr><th>#</th><th>Group</th><th>Servers</th></tr></thead>
       <tbody>
       {% for g in (mcp.grants if mcp else []) %}
-        <tr><td>{{ loop.index }}</td><td>{{ g.note or "—" }} <span class="mono">{{ g.group }}</span></td><td class="mono">{{ g.servers | join(", ") }}</td></tr>
+        <tr><td data-label="#">{{ loop.index }}</td><td data-label="Group">{{ g.note or "—" }} <span class="mono">{{ g.group }}</span></td><td class="mono" data-label="Servers">{{ g.servers | join(", ") }}</td></tr>
       {% else %}
         <tr><td colspan="3">No grants. No device receives a managed MCP server.</td></tr>
       {% endfor %}
