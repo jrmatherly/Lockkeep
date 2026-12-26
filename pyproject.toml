@@ -1,6 +1,6 @@
 [project]
 name = "lockkeep"
-version = "0.1.0rc3"
+version = "0.1.0rc4"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.141.1",
