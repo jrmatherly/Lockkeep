@@ -8,8 +8,8 @@
   <details class="page-help">
     <summary>Which apps read this page</summary>
     <ul>
-      <li><strong>Claude Code</strong> in a terminal or an editor reads every section, from <span class="mono">/managed/settings</span>, except the desktop keys of <em>Gateway lane</em>.</li>
-      <li><strong>Claude Desktop</strong> (Code and Cowork tabs) reads only the desktop keys of <em>Gateway lane</em>, from <span class="mono">/user/bootstrap</span>. One exception: a <span class="mono">deny</span> rule that is only a tool's name, such as <span class="mono">WebFetch</span>, also turns that tool off there.</li>
+      <li><strong>Claude Code</strong> in a terminal or an editor reads every section, from <span class="mono">/managed/settings</span>, except the desktop keys under <em>Lanes (raw)</em>.</li>
+      <li><strong>Claude Desktop</strong> (Code and Cowork tabs) reads only those desktop keys, from <span class="mono">/user/bootstrap</span>. One exception: a <span class="mono">deny</span> rule that is only a tool's name, such as <span class="mono">WebFetch</span>, also turns that tool off there.</li>
       <li><strong>The Code tab of Claude Desktop</strong> doesn't get your <em>Permissions</em>. Its <span class="mono">disableBypassPermissionsMode</span> and <span class="mono">deny</span> rules come from managed settings on the device, or from the Desktop keys on <a href="/config/fleet">Fleet lane</a>.</li>
       <li><strong>The Cowork tab</strong> has no Claude Code settings either. Its rules are on <a href="/config/fleet">Fleet lane</a>.</li>
       <li><strong>The M365 add-in</strong> reads nothing here.</li>

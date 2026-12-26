@@ -512,7 +512,7 @@ table.data-table {
   font-size: var(--text-m);
 }
 table.data-table th {
-  text-align: left; /* above its own cells */
+  text-align: left;
   padding: var(--space-s) var(--space-m);
   border-bottom: 2px solid var(--color-border);
   color: var(--color-text-secondary);
@@ -563,7 +563,7 @@ table.data-table .numeric {
 .break-anywhere {
   overflow-wrap: anywhere;
 }
-/* A person's ID is long, and its start is enough to compare two rows. */
+/* A person's ID is long. The whole one is in the title. */
 .who {
   display: inline-block;
   max-width: 20ch;
@@ -587,8 +587,8 @@ table.data-table .numeric {
    the viewport. Scroll the container instead. :has() rather than a blanket .container__body rule: most
    container bodies hold forms, which must keep wrapping normally.
    Safe as a scroll container -- nothing inside a data table escapes its box (the
-   only position:absolute in this file is .stat-card::before, and data-edit-cap
-   fills the form above rather than opening an overlay). :has() needs Chrome 105 /
+   labels of a stacked table stay in their own cell, and data-edit-cap fills the
+   form above rather than opening an overlay). :has() needs Chrome 105 /
    Safari 15.4 / Firefox 121. */
 .container__body:has(> table.data-table),
 details.raw-json:has(> table.data-table) {

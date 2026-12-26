@@ -9,8 +9,8 @@
     <summary>Who gets which servers</summary>
     <ul>
       <li><strong>The first policy that matches a person counts,</strong> in the order of the document. The grants of several groups are never added up.</li>
-      <li><strong>Claude Desktop</strong> gets them from the gateway's <span class="mono">/user/bootstrap</span>, as <span class="mono">desktop.managedMcpServers</span>.</li>
-      <li><strong>The M365 add-in</strong> gets none of these. It has its own catalog on <a href="/config/fleet">Fleet lane</a>, and there the grants of all groups add up.</li>
+      <li><strong>Claude Desktop through the gateway</strong> gets them from the gateway's <span class="mono">/user/bootstrap</span>, as <span class="mono">managedMcpServers</span>.</li>
+      <li><strong>The M365 add-in, and Claude Desktop through the Office service,</strong> get none of these. They have their own catalog on <a href="/config/fleet">Fleet lane</a>, and there the grants of all groups add up.</li>
     </ul>
   </details>
 </div>

@@ -104,6 +104,7 @@ def test_import_publish_view_cancel_rollback(truncate_db):
         # Promote via the supervisor API so rollback has something to roll from.
         auth = {"Authorization": "Bearer test-supervisor-token"}
         c.get("/internal/config/candidate", params={"pod": "p"}, headers=auth)
+        assert "candidate</span> on p\n" in c.get("/config").text
         c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=auth)
 
         # A second import with a changed value diffs against the active version.

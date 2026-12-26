@@ -17,7 +17,7 @@
       <li><strong>(C) Claude Desktop through the Office service</strong> is for devices whose bootstrap URL is <span class="mono">/cowork-bootstrap</span> of that service instead of the gateway. It reads everything here except <span class="mono">addin_gateway_url</span>. Only this client reads the last section and the OIDC fields under Inference.</li>
     </ul>
     <p>The Office service is <span class="mono">claude-office-bootstrap</span>. It isn't published yet.</p>
-    <p>A change to a <em>Both lanes</em> key goes to one gateway replica first, like every other publish. The Office service picks up anything else on its next poll, without a restart.</p>
+    <p>Every publish goes to one gateway replica first. When that replica is ready, the Office service picks up the new version on its next poll, without a restart. A change to a <em>Both lanes</em> key also restarts each gateway replica once.</p>
   </details>
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
@@ -126,11 +126,11 @@
       <summary>Keys that can surprise you</summary>
       <ul>
         <li><strong>Plugins:</strong> with <span class="mono">userPluginUploadsEnabled</span> and <span class="mono">userPluginMarketplacesEnabled</span> unset, Desktop users on the gateway <strong>can</strong> add their own plugins and marketplaces, because the vendor default is on. Only Desktop through the Office service gets that service's built-in <span class="mono">false</span>.</li>
-        <li><span class="mono">disableDeploymentModeChooser</span> can also be set on <a href="/config/policy">Managed policy</a> (Gateway lane). If it is set there, a save here is refused.</li>
+        <li><span class="mono">disableDeploymentModeChooser</span> can also be set on <a href="/config/policy">Managed policy</a>, under <em>Lanes (raw)</em>. If it is set there, a save here is refused.</li>
         <li><span class="mono">autoModeRules</span>: start each list with <span class="mono">"$defaults"</span>. A list without it can replace the built-in rules.</li>
         <li><span class="mono">updateViaUpdatesHost</span> reads the update feed from <span class="mono">releases.claude.com</span> instead of <span class="mono">api.anthropic.com</span>, for networks that block that host.</li>
         <li><strong>An <span class="mono">ask</span> entry in <span class="mono">builtinToolPolicy</span></strong> prompts in every permission mode on the device, <span class="mono">autoModeEnabled</span> included. On a file tool, it <em>blocks</em> instead of prompting in the Cowork tab. It is a hard interruption, but not enforcement: the model can route around a blocked tool through the shell.</li>
-        <li><strong>A tool in both <span class="mono">disabledBuiltinTools</span> and <span class="mono">builtinToolPolicy</span></strong> is allowed. With <span class="mono">"Read": "allow"</span> and scoped <span class="mono">Read(**/&hellip;)</span> entries in <span class="mono">disabledBuiltinTools</span>, the deny wins in the Desktop Code tab where it matches, and other reads still work. The same entries may <strong>not</strong> stop a read in a Cowork task. Every other overlap (an <span class="mono">ask</span> entry, a bare tool name in both) is <em>untested</em>, so do not add one.</li>
+        <li><strong>A tool in both <span class="mono">disabledBuiltinTools</span> and <span class="mono">builtinToolPolicy</span></strong> is not refused here. With <span class="mono">"Read": "allow"</span> and scoped <span class="mono">Read(**/&hellip;)</span> entries in <span class="mono">disabledBuiltinTools</span>, the deny wins in the Desktop Code tab where it matches, and other reads still work. The same entries may <strong>not</strong> stop a read in a Cowork task. Every other overlap (an <span class="mono">ask</span> entry, a bare tool name in both) is <em>untested</em>, so do not add one.</li>
         <li><span class="mono">inferenceModelPricing*</span> turns on a cost <em>estimate</em> on the Desktop Usage page. It is never an invoice and never a spend control. The gateway's own spend limits are the control.</li>
       </ul>
       <p>The console offers a fixed set of keys.</p>

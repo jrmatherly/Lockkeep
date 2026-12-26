@@ -16,6 +16,7 @@ new version first. The others take it only if that replica becomes ready.
    Requests that are open on a replica at that moment can be cut.
 4. **Check the result** in the **Gateway pods** table. Every replica should show the new version and `active`,
    except one that is `stale`. The pods themselves don't restart, so don't look for that.
+   Until every replica has switched, a Claude Code that starts can still get the old settings.
 5. **Test the sign-in** if the console asks for it. See [Change the sign-in](#change-the-sign-in).
 
 **The console refuses a version that would lock you out.** It compares your groups and your email address with the
@@ -34,7 +35,7 @@ new draft. Publish the draft, not the old version. Without `SECRETS_DIR`, the co
 | State | Meaning |
 |---|---|
 | `draft` | Saved, and used by nobody |
-| `candidate` | One replica is trying it. **Stop the try** makes it a draft again, and that replica returns to the active version. Without an active version, a replica that started from a file keeps the cancelled config until the next publish, and one that had no config stops its gateway and waits for the next version. Only one version can be a candidate |
+| `candidate` | One replica is trying it. **Stop the try** makes it a draft again, and that replica returns to the active version. Without an active version, a replica that started from a file keeps the config of the stopped try until the next publish, and one that had no config stops its gateway and waits for the next version. Only one version can be a candidate |
 | `active` | The replica became ready, and the others follow on their next poll |
 | `failed` | The replica didn't become ready, and went back to its previous config if it had one. The version's page shows the gateway's own error. **Publish** tries the same version again |
 | `superseded` | It was active before |

@@ -138,6 +138,10 @@
     dialog.addEventListener("keydown", function (ev) {
       if (ev.repeat && ev.key === "Enter") ev.preventDefault();
     });
+    // Nor may the second click of a double click.
+    dialog.addEventListener("click", function (ev) {
+      if (ev.detail > 1) ev.preventDefault();
+    });
     dialog.addEventListener("close", function () {
       dialog.remove();
       if (dialog.returnValue === "yes") send();

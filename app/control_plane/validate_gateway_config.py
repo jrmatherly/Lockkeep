@@ -897,7 +897,7 @@ def _access_control(d: dict, refuse, warn) -> None:
         refuse("access_control: deny_cidrs must not overlap listen.trusted_proxies, or this "
                "console can no longer reach the gateway")
     elif deny:
-        warn("access_control: deny_cidrs is set. The canary can't see who it locks out, so "
+        warn("access_control: deny_cidrs is set. The try can't show who it locks out, so "
              "check the ranges yourself")
 
 
