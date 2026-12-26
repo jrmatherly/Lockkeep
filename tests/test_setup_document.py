@@ -140,7 +140,18 @@ def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
     assert not {"models", "telemetry"} & set(gateway)
     assert document["site"] == {"organization": {
         "display_name": "Example Org", "short_name": "Example", "dns_prefix": "com.example"}}
-    assert {k: document[k] for k in ("policy", "mcp", "fleet")} == starter_sections()
+    assert {k: document[k] for k in ("policy", "mcp", "fleet")} == starter_sections(
+        document["gateway"])
+    assert document["policy"]["gateway_env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == (
+        "claude-haiku-5-5")
+
+
+def test_a_haiku_model_that_the_admin_adds_is_the_one_that_is_pinned():
+    answers = check_step("providers", {
+        "action": "add_model", "id": "claude-haiku-4-5", "label": "Haiku 4.5",
+        "model_main": "my-haiku"}, answered(provider="foundry key"))
+    assert build_document(answers)["policy"]["gateway_env"] == {
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5"}
 
 
 def test_without_desktop_the_document_has_no_fleet():

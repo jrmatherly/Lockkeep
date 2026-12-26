@@ -3,6 +3,7 @@ import html
 from pathlib import Path
 from urllib.parse import unquote
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -35,14 +36,14 @@ def test_the_starter_with_the_minimal_config_has_no_warnings_from_its_sections()
     doc = import_gateway_yaml(MINIMAL)
     before = document_warnings(doc, render_checked(doc))
     assert any("no desktop block" in w for w in before)
-    new = attach_policy(doc, **starter_sections())
+    new = attach_policy(doc, **starter_sections({}))
     after = document_warnings(new, render_checked(new))
     # Sign-in limits and fail closed belong to the gateway section.
     assert after == [w for w in before if w.startswith(("oidc:", "enforcement:"))]
 
 
 def test_the_starter_serves_what_the_page_promises():
-    doc = attach_policy(import_gateway_yaml(MINIMAL), **starter_sections())
+    doc = attach_policy(import_gateway_yaml(MINIMAL), **starter_sections({}))
     assert set(REQUIRED) <= set(doc["policy"])
     (policy,) = yaml.safe_load(render_checked(doc))["managed"]["policies"]
     cli = policy["cli"]
@@ -64,7 +65,7 @@ def test_the_starter_serves_what_the_page_promises():
 
 
 def test_each_raw_section_of_the_starter_can_be_saved_unchanged():
-    policy = starter_sections()["policy"]
+    policy = starter_sections({})["policy"]
     for name, section in SECTIONS.items():
         form = section_form(policy, name)
         if section.kind == "json" and section.key in policy:
@@ -72,11 +73,51 @@ def test_each_raw_section_of_the_starter_can_be_saved_unchanged():
 
 
 def test_each_call_returns_a_fresh_copy():
-    first = starter_sections()
+    first = starter_sections({})
     kept = copy.deepcopy(first)
     first["policy"]["security"]["permissions"]["deny"].clear()
     first["fleet"]["policy"].clear()
-    assert starter_sections() == kept
+    assert starter_sections({}) == kept
+
+
+ANTHROPIC, BEDROCK = {"provider": "anthropic"}, {"provider": "bedrock"}
+HAIKU, FABLE = "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"
+NEWEST = {HAIKU: "claude-haiku-5-5", FABLE: "claude-fable-5-2[1m]"}
+
+
+@pytest.mark.parametrize("gateway, pins", [
+    ({"upstreams": [ANTHROPIC, {**ANTHROPIC, "name": "proxy"}]}, NEWEST),
+    # Claude Code itself uses Haiku 4.5 on the other providers, which may not have a newer one.
+    ({"upstreams": [BEDROCK]}, {}),
+    ({"upstreams": [ANTHROPIC, BEDROCK]}, {}),
+    ({"upstreams": [{**ANTHROPIC, "models": ["claude-opus-5"]}]}, {}),
+    ({"upstreams": [ANTHROPIC], "auto_include_builtin_models": False}, {}),
+    # A model in the list is one that a provider has.
+    ({"upstreams": [BEDROCK], "models": [{"id": "claude-haiku-4-5"}, {"id": "claude-opus-5"}]},
+     {HAIKU: "claude-haiku-4-5"}),
+    ({"upstreams": [ANTHROPIC], "models": [{"id": "claude-fable-5-1"}, {"id": "claude-fable-5-2"},
+                                           {"id": "claude-fable-5"}]},
+     {**NEWEST, FABLE: "claude-fable-5-1[1m]"}),
+    # The validator refuses the suffix on a Haiku pin, and takes such a row.
+    ({"upstreams": [BEDROCK], "models": [{"id": "claude-haiku-5-5[1m]"},
+                                         {"id": "claude-haiku-5-5"}]},
+     {HAIKU: "claude-haiku-5-5"}),
+    ({"upstreams": "x", "models": ["y", {"id": 5}]}, {}),
+    ({}, {}),
+])
+def test_the_starter_pins_the_small_models_that_the_providers_have(gateway, pins):
+    """Behind a gateway, `haiku` is Haiku 4.5 and `fable` is Fable 5, also where a provider has
+    only newer ones. Then the background calls of Claude Code fail, and nobody sees it."""
+    assert starter_sections(gateway)["policy"]["gateway_env"] == pins
+
+
+def test_the_pins_of_the_starter_are_served_without_a_warning():
+    doc = import_gateway_yaml(MINIMAL)
+    doc["gateway"]["upstreams"].pop()
+    doc = attach_policy(doc, **starter_sections(doc["gateway"]))
+    text = render_checked(doc)
+    assert yaml.safe_load(text)["managed"]["policies"][0]["cli"]["env"] == NEWEST
+    assert not [w for w in document_warnings(doc, text) if "_MODEL" in w]
 
 
 def signed_in() -> TestClient:
@@ -108,10 +149,20 @@ def test_start_creates_a_draft_and_an_audit_row(truncate_db):
         assert START not in page and "Org CLAUDE.md" in page
     draft = _version(2)
     assert draft["state"] == "draft"
-    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == starter_sections()
+    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == starter_sections({})
     row = _store_run(lambda s: s.list_audit())[0]
     assert (row["actor"], row["action"], row["version_id"], row["detail"]) == (
         "oidc:admin-sub-1", "policy_start", 2, {"base_version": 1})
+
+
+@requires_db
+def test_start_pins_the_models_for_the_providers_of_the_version(truncate_db):
+    config = yaml.safe_load(MINIMAL)
+    config["upstreams"].pop()
+    with signed_in() as c:
+        _import(c, yaml.safe_dump(config))
+        c.post("/config/policy/start?version=1")
+    assert _version(2)["document"]["policy"]["gateway_env"] == NEWEST
 
 
 @requires_db
@@ -168,9 +219,9 @@ def test_start_needs_a_base_version(truncate_db):
 
 @requires_db
 def test_a_starter_that_is_refused_is_a_message_not_a_version(truncate_db, monkeypatch):
-    sections = starter_sections()
+    sections = starter_sections({})
     del sections["policy"]["lanes"]
-    monkeypatch.setattr(routes, "starter_sections", lambda: sections)
+    monkeypatch.setattr(routes, "starter_sections", lambda gateway: sections)
     with signed_in() as c:
         _import(c, MINIMAL)
         r = c.post("/config/policy/start?version=1", follow_redirects=False)

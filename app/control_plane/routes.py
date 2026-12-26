@@ -319,7 +319,7 @@ async def policy_start(request: Request, version: int | None = None):
                             error=f"The active version {active['id']} already has a policy "
                                   "section. Publishing a draft made from another version would "
                                   "replace it")
-    new_sections = starter_sections()
+    new_sections = starter_sections(base["document"]["gateway"])
     if (fleet := document_fleet(base["document"])) is not None:   # it can exist without a policy
         new_sections["fleet"] = {**fleet, "policy": {"disableBypassPermissionsMode": True,
                                                      **fleet["policy"]}}
