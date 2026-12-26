@@ -8,7 +8,7 @@
 
 {% if v.failure %}
 <div class="alert alert--error">
-  Canary failed{% if v.canary_pod %} on {{ v.canary_pod }}{% endif %}. Gateway output:
+  The try failed{% if v.canary_pod %} on {{ v.canary_pod }}{% endif %}. Gateway output:
   <pre class="mono" style="margin-top:8px; white-space:pre-wrap;">{{ v.failure }}</pre>
 </div>
 {% endif %}

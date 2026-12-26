@@ -104,6 +104,7 @@ def test_import_publish_view_cancel_rollback(truncate_db):
         # Promote via the supervisor API so rollback has something to roll from.
         auth = {"Authorization": "Bearer test-supervisor-token"}
         c.get("/internal/config/candidate", params={"pod": "p"}, headers=auth)
+        assert "candidate</span> on p\n" in c.get("/config").text
         c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=auth)
 
         # A second import with a changed value diffs against the active version.
@@ -411,7 +412,7 @@ def test_config_page_lists_the_gateway_pods(truncate_db):
         assert r.status_code == 200 and "Gateway pods" in r.text
 
         def row(pod):   # the pod's table row -- the versions table also says "active"
-            i = r.text.index(f"<td class=\"mono\">{pod}</td>")
+            i = r.text.index(f"data-label=\"Pod\">{pod}</td>")
             return r.text[i:i + 500]
 
         assert "badge--success\">active" in row("pod-a")
@@ -443,7 +444,7 @@ def test_config_page_marks_a_pod_that_stopped_polling_as_stale(truncate_db):
         assert r.status_code == 200
 
         def row(pod):
-            i = r.text.index(f"<td class=\"mono\">{pod}</td>")
+            i = r.text.index(f"data-label=\"Pod\">{pod}</td>")
             return r.text[i:i + 500]
 
         assert "badge--warning\">stale" in row("gone")
@@ -451,7 +452,7 @@ def test_config_page_marks_a_pod_that_stopped_polling_as_stale(truncate_db):
         # `stale` is decided before the sha, so it beats the other two arms as well.
         assert "badge--warning\">stale" in row("gone-behind")
         assert "badge--warning\">stale" in row("gone-nosha")
-        assert "<span class=\"mono\">stale</span>" in r.text     # the legend explains it
+        assert "<strong>stale:</strong>" in r.text     # the legend explains it
 
 
 def test_config_pages_turn_a_db_outage_into_the_banner_redirect(truncate_db, monkeypatch):
@@ -905,6 +906,18 @@ def test_the_versions_table_counts_warnings_beside_publish(truncate_db):
         assert '<a href="/config/versions/3#warnings">3 warnings</a>' in row(3)
         confirm = row(3).split('data-confirm="')[1].split('"')[0]
         assert "This version has 3 warnings, listed on its page." in confirm
+
+
+@requires_db
+def test_the_versions_table_says_which_changes_are_your_own(truncate_db):
+    with signed_in() as c:
+        _import(c, FIXTURE.read_text())
+        _store_run(lambda s: s.create_version({}, "x", "f" * 64, "oidc:somebody-else", "theirs"))
+        page = c.get("/config").text
+    table = page.split('id="versions"')[1].split("</table>")[0]
+    theirs, mine = table.split("<tbody>")[1].split("</tr>")[:2]
+    assert ">you<" in mine and 'title="oidc:admin-sub-1"' in mine
+    assert ">you<" not in theirs and 'title="oidc:somebody-else"' in theirs
 
 
 @requires_db
@@ -1969,7 +1982,7 @@ def test_a_replica_that_may_run_a_withdrawn_version_proves_nothing(signs_in, end
                 _polls(c, "q", active)
         page = c.get("/config").text
         assert "confirm yet that every replica runs version 1" in page
-        assert re.search(r'"mono">p</td>.*?versions/2">v2</a>.*?>behind<', page, re.S)
+        assert re.search(r'"Pod">p</td>.*?versions/2">v2</a>.*?>behind<', page, re.S)
         _start(c)
         assert "doesn't count yet" in _finish(c) and _proven() == "old"
         _polls(c, "p", active)                                    # it went back
@@ -1992,8 +2005,8 @@ def test_a_replica_that_was_handed_another_version_proves_nothing(signs_in, next
         c.post("/config/versions/1/rollback")
         _run_version(c, 3, "p")
         page = c.get("/config").text
-        assert re.search(r'"mono">p</td>.*?>active<', page, re.S)
-        assert re.search(r'"mono">q</td>.*?>behind<', page, re.S)
+        assert re.search(r'"Pod">p</td>.*?>active<', page, re.S)
+        assert re.search(r'"Pod">q</td>.*?>behind<', page, re.S)
         _start(c)
         assert "doesn't count yet" in _finish(c) and _proven() == "old"
         if next_poll == "it took version 2":
@@ -2001,7 +2014,7 @@ def test_a_replica_that_was_handed_another_version_proves_nothing(signs_in, next
             _start(c)
             assert "doesn't count yet" in _finish(c) and _proven() == "old"
         _polls(c, "q", first)
-        assert not re.search(r'"mono">q</td>.*?>behind<', c.get("/config").text, re.S)
+        assert not re.search(r'"Pod">q</td>.*?>behind<', c.get("/config").text, re.S)
         _start(c)
         assert "success=" in _finish(c) and _proven() == _digest(3)
 
@@ -2020,7 +2033,7 @@ def test_a_replica_that_never_got_what_it_was_offered_proves_nothing(signs_in):
         c.post("/config/versions/2/cancel")
         c.post("/config/versions/2/publish")
         _run_version(c, 2, "q")
-        assert re.search(r'"mono">p</td>.*?>behind<', c.get("/config").text, re.S)
+        assert re.search(r'"Pod">p</td>.*?>behind<', c.get("/config").text, re.S)
         _start(c)
         assert "doesn't count yet" in _finish(c) and _proven() == "old"
         _polls(c, "p", r.json()["sha256"])
@@ -2066,8 +2079,8 @@ def test_a_replica_that_has_not_asked_since_a_publish_is_behind(signs_in):
         _publish(c, pods=("p", "q"))
         _publish(c, *NEW_CLIENT, pods=("p",))
         page = c.get("/config").text
-        assert re.search(r'"mono">p</td>.*?>active<', page, re.S)
-        assert re.search(r'"mono">q</td>.*?>behind<', page, re.S)
+        assert re.search(r'"Pod">p</td>.*?>active<', page, re.S)
+        assert re.search(r'"Pod">q</td>.*?>behind<', page, re.S)
 
 
 @requires_db

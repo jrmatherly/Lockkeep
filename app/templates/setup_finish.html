@@ -133,7 +133,7 @@
         {% else %}
         <form method="post" action="/setup/back" data-confirm="Go back to version {{ v.id }}? Everything in the config goes back to it, not only the sign-in.{{ v.older_keys }} Your changes on these pages are dropped.">
           <input type="hidden" name="version" value="{{ v.id }}">
-          <button type="submit" class="btn btn--normal">Go back to version {{ v.id }}</button>
+          <button type="submit" class="btn">Go back to version {{ v.id }}</button>
         </form>
         {% endif %}
       </dd>

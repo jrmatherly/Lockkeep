@@ -41,6 +41,7 @@
   --color-accent-hover: #e8a07e;
   --color-accent-active: #b65538;
   --color-accent-tint: rgba(217, 119, 87, 0.14);
+  --color-backdrop: rgba(0, 0, 0, 0.6);
   --color-link: #e8a07e;
   --color-link-hover: #f0c4ab;
 
@@ -102,6 +103,14 @@ body {
   line-height: 1.45;
   color: var(--color-text);
   background: var(--color-bg);
+}
+
+/* :where, so that a link with a class of its own keeps its colours */
+:where(a) {
+  color: var(--color-link);
+}
+:where(a:hover) {
+  color: var(--color-link-hover);
 }
 
 /* Focus visibility -- every interactive element gets the same ring */
@@ -236,7 +245,48 @@ summary:focus-visible {
   color: var(--color-text-secondary);
   font-size: var(--text-m);
   margin: 0;
-  /* no max-width: descriptions use the full content area */
+  max-width: 80ch;
+}
+.page-header__description + .page-header__description {
+  margin-top: var(--space-xxs);
+}
+
+/* Details that most visits don't need. */
+.page-help {
+  margin-top: var(--space-xs);
+  max-width: 80ch;
+  color: var(--color-text-secondary);
+}
+.page-help summary {
+  width: fit-content;
+  border-radius: var(--radius-control);
+  color: var(--color-link);
+  cursor: pointer;
+}
+.page-help summary:hover {
+  color: var(--color-link-hover);
+}
+.page-help ul {
+  margin: var(--space-xs) 0;
+  padding-left: var(--space-l);
+}
+.page-help li + li {
+  margin-top: var(--space-xs);
+}
+.page-help p {
+  margin: var(--space-xs) 0;
+}
+.page-help strong {
+  color: var(--color-text);
+}
+.page-help--card {
+  margin: 0;
+  max-width: none;
+  padding: var(--space-s) var(--space-l);
+  border-top: 1px solid var(--color-border);
+}
+.page-help--card ul {
+  max-width: 80ch;
 }
 
 /* ---- Container (card) ---- */
@@ -331,7 +381,9 @@ summary:focus-visible {
   border-radius: var(--radius-control);
   padding: 7px 16px;
   cursor: pointer;
-  border: 1px solid transparent;
+  background: var(--color-surface);
+  color: var(--color-link);
+  border: 1px solid var(--color-border-strong);
   text-decoration: none;
   line-height: 1.2;
   font-family: inherit;
@@ -339,25 +391,22 @@ summary:focus-visible {
     background 0.12s ease,
     border-color 0.12s ease;
 }
+.btn:hover {
+  background: var(--color-accent-tint);
+  border-color: var(--color-accent);
+}
 .btn--primary {
   background: var(--color-accent);
   /* dark ink on terracotta: 5.9:1, vs ~3:1 for white text */
   color: var(--color-bg);
+  border-color: transparent;
 }
 .btn--primary:hover {
   background: var(--color-accent-hover);
+  border-color: transparent;
 }
 .btn--primary:active {
   background: var(--color-accent-active);
-}
-.btn--normal {
-  background: var(--color-surface);
-  color: var(--color-link);
-  border-color: var(--color-border-strong);
-}
-.btn--normal:hover {
-  background: var(--color-accent-tint);
-  border-color: var(--color-accent);
 }
 .btn--danger {
   background: var(--color-surface);
@@ -366,6 +415,7 @@ summary:focus-visible {
 }
 .btn--danger:hover {
   background: var(--color-error-bg);
+  border-color: var(--color-error-text);
 }
 .btn--small {
   padding: 4px 10px;
@@ -462,7 +512,7 @@ table.data-table {
   font-size: var(--text-m);
 }
 table.data-table th {
-  text-align: center; /* uniform header band */
+  text-align: left;
   padding: var(--space-s) var(--space-m);
   border-bottom: 2px solid var(--color-border);
   color: var(--color-text-secondary);
@@ -482,6 +532,15 @@ table.data-table td {
 table.data-table tbody tr:last-child td {
   border-bottom: none;
 }
+/* In line with the card's title */
+table.data-table th:first-child,
+table.data-table td:first-child {
+  padding-left: var(--space-l);
+}
+table.data-table th:last-child,
+table.data-table td:last-child {
+  padding-right: var(--space-l);
+}
 table.data-table tbody tr {
   transition: background 0.1s ease;
 }
@@ -498,20 +557,93 @@ table.data-table .numeric {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* headers stay centered even for numeric columns (data stays right) */
-table.data-table th.numeric { text-align: center; }
+.nowrap {
+  white-space: nowrap;
+}
+.break-anywhere {
+  overflow-wrap: anywhere;
+}
+/* A person's ID is long. The whole one is in the title. */
+.who {
+  display: inline-block;
+  max-width: 20ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-s);
+}
+.row-actions > * {
+  white-space: nowrap;
+}
 
 /* Tables have an intrinsic minimum width (nowrap headers + nowrap .numeric) of
    ~1100-1230px, so below ~1440px viewport they would push the PAGE wider than
    the viewport. Scroll the container instead. :has() rather than a blanket .container__body rule: most
    container bodies hold forms, which must keep wrapping normally.
    Safe as a scroll container -- nothing inside a data table escapes its box (the
-   only position:absolute in this file is .stat-card::before, and data-edit-cap
-   fills the form above rather than opening an overlay). :has() needs Chrome 105 /
+   labels of a stacked table stay in their own cell, and data-edit-cap fills the
+   form above rather than opening an overlay). :has() needs Chrome 105 /
    Safari 15.4 / Firefox 121. */
 .container__body:has(> table.data-table),
 details.raw-json:has(> table.data-table) {
   overflow-x: auto;
+}
+
+/* Each row becomes a card where the table has no room, whatever the window's width: the side
+   nav takes 240px of it. The cell's own heading comes from data-label. */
+.container__body:has(> table.data-table--stack) {
+  container-type: inline-size;
+}
+@container (max-width: 1000px) {
+  .data-table--stack,
+  .data-table--stack tbody {
+    display: block;
+  }
+  .data-table--stack thead {
+    display: none;
+  }
+  .data-table--stack tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    column-gap: var(--space-l);
+    padding: var(--space-s) var(--space-l);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .data-table--stack tbody tr:last-child {
+    border-bottom: 0;
+  }
+  table.data-table--stack tr td:nth-child(n) {   /* also the first and the last */
+    display: block;
+    position: relative;
+    padding: var(--space-xxs) 0 var(--space-xxs) 100px;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  table.data-table--stack tr td:empty {
+    display: none;
+  }
+  .data-table--stack td[data-label="Detail"] {   /* can hold the gateway's whole error */
+    grid-column: 1 / -1;
+  }
+  .data-table--stack .who {
+    max-width: none;
+    white-space: normal;
+  }
+  .data-table--stack td::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    color: var(--color-text-secondary);
+    font-family: var(--font-base);
+    font-size: var(--text-xs);
+    line-height: 1.7;
+  }
 }
 
 /* Filter input that lives in a container header. input.table-filter, not
@@ -552,6 +684,8 @@ input.table-filter {
   padding: 2px 9px;
   border-radius: var(--radius-pill);
   white-space: nowrap;
+  background: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
 }
 .badge--success {
   background: var(--color-success-bg);
@@ -662,6 +796,40 @@ input.table-filter {
   background: var(--color-success-bg);
   border-color: var(--color-success-text);
   color: var(--color-success-text);
+}
+
+/* ---- Question before a form is sent (console.js) ---- */
+.dialog {
+  width: min(480px, calc(100vw - 2 * var(--space-m)));
+  padding: var(--space-l);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-container);
+  box-shadow: var(--shadow-raised);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.dialog::backdrop {
+  background: var(--color-backdrop);
+}
+.dialog h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-heading);
+  overflow-wrap: anywhere;
+}
+.dialog p {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-top: var(--space-l);
 }
 
 /* ---- Raw-JSON disclosure (audit page) ---- */

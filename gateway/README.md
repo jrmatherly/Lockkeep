@@ -40,7 +40,7 @@ gateway and waits for `/readyz`. When it can't get a version, the log says what 
 
 While it tries again, the pod isn't ready, but it doesn't exit. A first version that never becomes ready is
 reported as `failed` with the gateway's error output. The supervisor then stops that gateway and waits for
-the next version that you publish. It does the same when somebody cancels the first version during the try.
+the next version that you publish. It does the same when somebody stops the try of the first version.
 During the start, the log then says that the version `is not in use`.
 
 When the active version never becomes ready, the supervisor asks for a candidate and tries it. So a corrected
@@ -124,10 +124,11 @@ arrive. With one replica, nobody can start a request meanwhile.
 
 ### TLS
 
-Gateway 2.1.355 warns at start when an upstream or telemetry host "need[s] X25519 or P-256, which a later
+Gateway 2.1.355 warns at start when an upstream, a telemetry host or PostgreSQL "need[s] X25519 or P-256, which a later
 release of the gateway may no longer offer". It still connects. If a server or proxy closes these
 connections, set `CLAUDE_GATEWAY_KEY_EXCHANGES=X25519MLKEM768:X25519:P-256:P-384:MLKEM1024`, which is the
-gateway's own advice. The lasting fix is to turn on P-384 or X25519MLKEM768 on that host.
+gateway's own advice. The lasting fix is to turn on P-384 or X25519MLKEM768 on that host. For
+PostgreSQL 18 or later, add `secp384r1` to its `ssl_groups`.
 
 ## Recovery
 

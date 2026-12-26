@@ -3,8 +3,19 @@
 {% block content %}
 <div class="page-header">
   <h1>Managed policy</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> the Claude Code CLI, through the gateway's <span class="mono">/managed/settings</span> &mdash; every section below except <em>Gateway lane</em>'s desktop keys, which reach Claude Desktop (Code and Cowork tabs) through <span class="mono">/user/bootstrap</span>. The Desktop <strong>Code tab does not fetch this</strong>: its <span class="mono">disableBypassPermissionsMode</span> setting and its <span class="mono">deny</span> rules come from managed settings on the device, or from the Desktop keys on <a href="/config/fleet">Fleet lane</a>, so a <em>Permissions</em> edit here doesn't reach it. The Cowork tab has <strong>no Claude Code layer</strong> either: its gates are the Desktop bootstrap keys on <a href="/config/fleet">Fleet lane</a>. One exception: a <span class="mono">deny</span> rule that is only a tool's name, such as <span class="mono">WebFetch</span>, also turns that tool off in Claude Desktop. The M365 add-in reads none of this page.</p>
-  <p class="page-header__description">Authored here as the <span class="mono">policy</span> section of the config document. Each save creates a new <strong>draft</strong> version of the whole document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}); publish it from <a href="/config">Gateway config</a>. The served <span class="mono">managed:</span> block and the client-policies fragment tree are both rendered from this &mdash; the version view shows all three diffs.</p>
+  <p class="page-header__description">The settings that everybody's Claude Code gets from this gateway.</p>
+  {% include "_editing.html" %}
+  <details class="page-help">
+    <summary>Which apps read this page</summary>
+    <ul>
+      <li><strong>Claude Code</strong> in a terminal or an editor reads every section, from <span class="mono">/managed/settings</span>, except the desktop keys under <em>Lanes (raw)</em>.</li>
+      <li><strong>Claude Desktop</strong> (Code and Cowork tabs) reads only those desktop keys, from <span class="mono">/user/bootstrap</span>. One exception: a <span class="mono">deny</span> rule that is only a tool's name, such as <span class="mono">WebFetch</span>, also turns that tool off there.</li>
+      <li><strong>The Code tab of Claude Desktop</strong> doesn't get your <em>Permissions</em>. Its <span class="mono">disableBypassPermissionsMode</span> and <span class="mono">deny</span> rules come from managed settings on the device, or from the Desktop keys on <a href="/config/fleet">Fleet lane</a>.</li>
+      <li><strong>The Cowork tab</strong> has no Claude Code settings either. Its rules are on <a href="/config/fleet">Fleet lane</a>.</li>
+      <li><strong>The M365 add-in</strong> reads nothing here.</li>
+    </ul>
+    <p>The page of each version shows what a change does to the served <span class="mono">managed:</span> block and to the client-policies files.</p>
+  </details>
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}

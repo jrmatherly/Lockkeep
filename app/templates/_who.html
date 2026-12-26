@@ -1,0 +1,3 @@
+{# The person of a version or a change. The whole ID is in the title, and in the text where the table stacks.
+   A pod's name is never cut, because only its end tells two pods apart. #}
+{% macro who(actor, admin) %}<span{% if not actor.startswith('supervisor:') %} class="who"{% endif %} title="{{ actor }}">{{ 'you' if actor == 'oidc:' ~ admin.sub else actor }}</span>{% endmacro %}
