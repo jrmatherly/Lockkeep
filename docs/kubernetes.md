@@ -382,13 +382,23 @@ If a mistake locks out every admin, you can open the setup again. You need acces
    kubectl -n lockkeep set env deployment/console SETUP_REOPEN="$(date +%F)"
    ```
 
-   If you repair it twice on one day, write another value, such as `2027-01-31-b`.
-2. Open `https://lockkeep.example.com/setup`, and enter the value of `SETUP_TOKEN` in `secrets.yaml`.
+   If you repair it twice on one day, write another value, such as `2027-01-31-b`. If Flux or Argo CD manages the
+   install, set the value in Git instead, because the tool can undo a change made with `kubectl`.
+2. Open `https://lockkeep.example.com/setup`, and enter the value of `SETUP_TOKEN` in `secrets.yaml`. If a login in front
+   of the console locks you out too, go around it:
+
+   ```bash
+   kubectl -n lockkeep port-forward deployment/console 8090:8080
+   ```
+
+   Then open `http://localhost:8090/setup` in Chrome or Firefox. Safari stays on the page for the code, because it doesn't
+   send the console's cookie to an address without HTTPS.
 3. Go on with step 3 of [Get back in](setup.md#get-back-in). If the repair needs a new client secret, change
    `OIDC_CLIENT_SECRET` as in [Change a key](#change-a-key) first. **Sign in to finish** then appears about 10 minutes
    later, because the console still counts the old pods.
 
-The value can stay on the console. Only a new value opens the setup again.
+The value can stay on the console. Only a new value opens the setup again. If you restore a database from before the
+repair, the used value opens the setup once more.
 
 ## When a pod doesn't start
 

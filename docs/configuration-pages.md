@@ -229,12 +229,51 @@ From version 2.1.352, Claude Code starts on the newest Opus in this list, and ta
 count only rows with an ID that the gateway knows. Keep newer models first, or Claude Code can skip them. To choose other versions, use **Model pins** on Managed policy. Without a pin, Claude Code
 takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-in models, and `fable` as Fable 5. It uses
 `haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
-have, and check the pins after you add a provider.
+have, and check the pins after you add a provider. Claude Desktop ignores these pins.
+[Offer only the models that your provider has](#offer-only-the-models-that-your-provider-has) says what to do.
 
 A pin to a model that is neither in this list nor built into the gateway gets a warning, because each request for it
 fails. Opus 5.6 and Sonnet 5.6 aren't built in, so
 [add them here first](https://code.claude.com/docs/en/claude-apps-gateway-config#offer-a-later-opus-or-sonnet). While
 `auto_include_builtin_models` is `false`, the console refuses a pin that isn't in this list.
+
+### Offer only the models that your provider has
+
+The gateway offers its built-in models beside the rows of this page. If none of your providers has one of them, each
+request for it fails, and a background task fails without an error. In Claude Desktop, a pin doesn't prevent that,
+because [variables from a policy can't choose the model there](https://code.claude.com/docs/en/desktop#managed-settings).
+To prevent it, offer only your own list:
+
+1. On **Managed policy**, look at **Model pins**. If a pin names a model that your provider doesn't have, change it and
+   [publish](publish-runbook.md) that version first.
+2. On [Gateway config](#gateway-config), open the active version and copy its YAML. Paste it into the import box and
+   delete the whole `managed:` block, because the console writes that block itself.
+3. Set `auto_include_builtin_models: false`, and list under `models` each model that your provider has, newer ones
+   first. The list needs every pinned model, or the console refuses it. Include `claude-sonnet-5` for Auto mode if
+   your provider has it:
+
+   ```yaml
+   auto_include_builtin_models: false
+   models:
+     - id: claude-opus-5-6
+       upstream_model:
+         anthropic: claude-opus-5-6
+     - id: claude-haiku-5-5
+       upstream_model:
+         anthropic: claude-haiku-5-5
+   ```
+
+   `anthropic` is the `name` of your provider.
+4. Select **Save draft**, and publish the new version.
+
+If the list has no Haiku 4.5, Claude Code from version 2.1.354 uses
+[the newest Haiku in it](https://code.claude.com/docs/en/llm-gateway-protocol#requests-and-defaults-by-connection-method)
+for background tasks. An older one uses the main model, which costs more.
+
+**The list doesn't help with `fable` in Claude Desktop,** which always means `claude-fable-5`. If your provider doesn't
+have that model, `/model fable` fails there.
+
+The gateway no longer adds a new model by itself. Add a row when you want to offer one.
 
 ## Managed policy
 
