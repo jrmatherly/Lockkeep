@@ -38,7 +38,7 @@ Get the code, and run one command in its folder. It prints two addresses and a s
 in the browser. [Set up a new install](docs/setup.md) explains each step.
 
 ```bash
-git clone --branch v0.1.0rc2 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc3 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 ./install.sh
 ```
