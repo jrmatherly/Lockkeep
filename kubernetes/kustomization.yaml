@@ -4,4 +4,4 @@ resources:
   - gateway.yaml
 images:
   - name: ghcr.io/jrmatherly/lockkeep
-    newTag: 0.1.0rc2
+    newTag: 0.1.0rc3
