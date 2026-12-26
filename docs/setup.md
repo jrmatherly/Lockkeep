@@ -31,7 +31,7 @@ need no address of your own.
 Get the code and run one command:
 
 ```bash
-git clone --branch v0.1.0rc3 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc4 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 ./install.sh
 ```
