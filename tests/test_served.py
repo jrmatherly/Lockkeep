@@ -179,7 +179,8 @@ def test_served_key_sources_names_the_page_that_set_each_key():
                    "security": {"permissions": {"deny": []}}, "mcp": {}, "otel": {},
                    "gateway_env": {"X": "y"}, "api_key_helper": {"linux": "h"},
                    "claude_md": "# org",
-                   "lanes": {"gateway": {"cli": {"set": {"autoUpdatesChannel": "latest"}},
+                   "lanes": {"gateway": {"cli": {"set": {"autoUpdatesChannel": "latest",
+                                                         "companyAnnouncements": ["a"]}},
                                          "desktop": {"set": {"chatTabEnabled": True}}}}},
         "mcp": {"catalog": {}, "grants": [{"group": "g", "servers": []}]},
         "fleet": {"policy": {"banner": "b", "chatTabEnabled": False,
@@ -188,13 +189,15 @@ def test_served_key_sources_names_the_page_that_set_each_key():
     s = served_key_sources(doc)
     assert s["desktop"]["banner"].startswith("Fleet lane")
     assert s["desktop"]["endUserAttribution"].startswith("Fleet lane")
-    assert s["desktop"]["chatTabEnabled"].startswith("Managed policy - Gateway lane")
+    assert s["desktop"]["chatTabEnabled"].startswith("Managed policy - Lanes (raw)")
     assert "otlpEndpoint" not in s["desktop"]          # refused on this lane: gateway-injected
     assert s["desktop"]["managedMcpServers"].startswith("MCP catalog")
     assert s["desktop"]["inferenceModels"].startswith("Model catalog")
     assert s["cli"]["permissions"] == "Managed policy - 20-security (raw)"
     assert s["cli"]["env"] == "Managed policy - 10-gateway env (raw)"
-    assert s["cli"]["autoUpdatesChannel"] == "Managed policy - Gateway lane (cli set)"
+    # The form Gateway lane has the announcements, and no field for the channel.
+    assert s["cli"]["autoUpdatesChannel"] == "Managed policy - Lanes (raw), cli set"
+    assert s["cli"]["companyAnnouncements"] == "Managed policy - Gateway lane"
     assert served_key_sources({"gateway": {}}) == {"cli": {}, "desktop": {}}
     # a served key the active version does not carry: a page key is DRIFT, a binary-derived
     # key is the gateway's own
@@ -218,7 +221,10 @@ PUSHED = {"telemetry": {"forward_to": [{"url": "https://otel.example.com"}]},
 @pytest.mark.parametrize("surface, key, doc, source", [
     ("cli", "modelPricing", served_doc({"pricing": {"multiplier": 1.2}}), "the gateway itself"),
     ("cli", "env", served_doc(PUSHED), "the gateway itself"),
-    ("cli", "env", served_doc(lane_cli={"set_env": {"X": "y"}}), "Managed policy - Gateway lane"),
+    ("cli", "env", served_doc(lane_cli={"set_env": {"X": "y"}}),
+     "Managed policy - Lanes (raw), cli set_env"),
+    ("cli", "env", served_doc(lane_cli={"set_env": {"OTEL_RESOURCE_ATTRIBUTES": "a=b"}}),
+     "Managed policy - Gateway lane"),
     # The render always writes `env`, and the gateway serves it empty.
     ("cli", "env", served_doc({"telemetry": PUSHED["telemetry"]}), "Managed policy (no variables"),
     ("cli", "env", served_doc({"listen": PUSHED["listen"]}), "Managed policy (no variables"),

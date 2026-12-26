@@ -8,7 +8,7 @@
   <details class="page-help">
     <summary>How publishing works, and what you edit here</summary>
     <ul>
-      <li><strong>One replica tries it first,</strong> as a canary. The other replicas follow on their next poll, and only if the first one gets ready.</li>
+      <li><strong>One replica tries it first.</strong> Recent changes calls this a canary. The other replicas follow on their next poll, and only if the first one gets ready.</li>
       <li><strong>Each replica restarts once</strong> if the text of <span class="mono">gateway.yaml</span> changed. By default, it cuts a request that is still open after 25 seconds.</li>
       <li><strong>Some parts have no form,</strong> such as <span class="mono">listen</span>, <span class="mono">upstreams</span>, <span class="mono">oidc</span>, <span class="mono">admin</span>, <span class="mono">access_control</span>, <span class="mono">session</span> and <span class="mono">telemetry</span>. Change them here with an import.</li>
       <li><strong>The other Configuration pages</strong> each edit one part of the same document, except Served config, which changes nothing.</li>

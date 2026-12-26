@@ -52,12 +52,8 @@ has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv
 **On Kubernetes.** The folder `kubernetes/` has manifests for the console and two copies of the gateway.
 [Install on Kubernetes](docs/kubernetes.md) is their guide.
 
-**A newer version.** [Update to a new version](docs/setup.md#update-to-a-new-version) keeps your answers, your
-keys and your data.
-
 ## What isn't there yet
 
-- A test of Okta and Google Workspace for the sign-in, and of most model providers. See **What was tried** above.
 - An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
 - A Helm chart. `kubernetes/` has plain manifests.
 - The Office service, which configures the Claude add-in for Microsoft 365. The console's Fleet lane page
@@ -87,7 +83,7 @@ The guides:
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `GATEWAY_BASE_URL` | yes | The gateway's address |
+| `GATEWAY_BASE_URL` | yes | The address at which the console reaches the gateway. It can differ from the public one |
 | `SESSION_SECRET_KEY` | yes | A long random value that signs the session cookie |
 | `PUBLIC_URL` | in production | The console's own `https://` address. With it, browsers send the cookie over HTTPS only. The setup pages and **Keys** take forms only from this address and from `localhost`, and keys only if it starts with `https://` or from `localhost`. For every other form, see [Forms from another site](docs/console.md#forms-from-another-site) |
 | `CONTROL_PLANE_DATABASE_URL` | for the configuration pages | A PostgreSQL address |

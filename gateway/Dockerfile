@@ -8,7 +8,7 @@
 #   * the gateway.yaml that you serve must boot UNMODIFIED, because a newer
 #     binary may tighten boot validation;
 #   * which desktop: keys the gateway accepts -- boot a config carrying every key you serve;
-#   * the boot and SIGTERM facts in gateway/README.md and dev/README.md.
+#   * the boot and SIGTERM facts in gateway/README.md.
 # Every one of those needs a LIVE Postgres: the binary validates the managed block AFTER the
 # store connect, so a dead-Postgres throwaway silently passes a block it would refuse.
 ARG CLAUDE_VERSION=2.1.355

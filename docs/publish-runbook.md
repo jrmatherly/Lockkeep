@@ -8,8 +8,8 @@ new version first. The others take it only if that replica becomes ready.
 1. **Save a draft.** Use the page for your change. [Which configuration page to use](configuration-pages.md)
    helps you choose. For several changes at once, stay on the new draft and save again.
 2. **Read the diff.** On **Gateway config**, open the version. The page compares it with the active version and
-   lists its warnings. A change to `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't show
-   in the diff. The page says when the details on **Site** differ, but not how.
+   lists its warnings. A change to `fleet.mcp`, `fleet.inference` or a key under
+   **Desktop through the Office service only** doesn't show in the diff. The page says when the details on **Site** differ, but not how.
    One warning names [settings that can run programs on people's computers](configuration-pages.md#refusals-and-warnings).
    Check those programs before you publish.
 3. **Select Publish.** Each replica restarts its gateway once, unless `gateway.yaml` stays the same.

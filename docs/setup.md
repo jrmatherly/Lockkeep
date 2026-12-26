@@ -104,8 +104,7 @@ For Microsoft Entra ID, Keycloak and Pocket ID, [the provider guide](providers.m
 **Okta:** in the application's settings, also select **Refresh Token** as a grant type. The gateway uses it to renew
 a sign-in without asking the person.
 
-**What was tried.** The column **Checked** says it, and [the provider guide](providers.md) has the details. The
-untested rows follow [Anthropic's
+**What was tried.** [The provider guide](providers.md) has the details. The untested rows follow [Anthropic's
 guide](https://code.claude.com/docs/en/claude-apps-gateway-deploy#identity-provider-setup) and the providers' own
 documentation.
 
@@ -258,8 +257,9 @@ Code, and enter `/login`, because each folder has its own sign-in. Anthropic des
 
 **Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add
 `claude-opus-5-6` and `claude-sonnet-5-6`. If your provider has its own IDs, as Bedrock and Foundry do, fill those in. If
-the list has older models, select **Make default** for Sonnet 5.6 and then for Opus 5.6, because newer models have to
-come first. The first row is also Claude Desktop's default. Then [publish](publish-runbook.md) the last draft.
+the list already had models, select **Make default** for Sonnet 5.6 and then for Opus 5.6, because newer models have to
+come first. Claude Desktop then starts on the first row, and Claude Code from version 2.1.352 on the newest Opus in
+the list. Then [publish](publish-runbook.md) the last draft.
 
 **Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 
@@ -280,7 +280,8 @@ Install a reverse proxy, such as Caddy or nginx, on the same computer. It has to
 | `https://gateway.example.com` | `http://127.0.0.1:8091` |
 | `https://lockkeep.example.com` | `http://127.0.0.1:8090` |
 
-**Keep both names inside your own network.** Claude Code refuses a gateway whose name leads to a public address.
+**Keep both names inside your own network.** Claude Code refuses a gateway whose name leads to a public address,
+except [in a block that you own](https://code.claude.com/docs/en/claude-apps-gateway#allow-a-gateway-on-public-address-space-you-own).
 Whoever controls the console can change what runs on people's computers, so let only admins reach it.
 
 **Use a certificate that lasts for months.** Claude Code remembers the gateway's exact certificate. After each renewal,
@@ -531,13 +532,12 @@ recorded spend.
 
 On Kubernetes, follow [Update it](kubernetes.md#update-it) in the other guide.
 
-## Stop, update or remove it
+## Stop or remove it
 
 | To do this | Run this in the folder `Lockkeep` |
 |---|---|
 | Stop it | `docker compose stop` |
 | Start it again | `./install.sh` |
-| Update it | See [Update to a new version](#update-to-a-new-version) |
 | **Delete it with all its data and keys** | `docker compose down -v` |
 
 After a restart of the computer, it starts by itself together with Docker.

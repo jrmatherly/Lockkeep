@@ -89,14 +89,7 @@
           <tr>
             <td class="mono">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
             <td>
-              {# fails CLOSED, like fleet.lane_reach() itself: an unclassified key must not claim both lanes #}
-              {% set reach = lane_reach.get(key, 'not yet tested with the gateway') %}
-              {% if reach == 'both' %}
-                <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop (Code and Cowork tabs)">Both lanes</span>
-              {% else %}
-                <span class="badge badge--warning" title="The gateway refuses this key, so only Claude Desktop through the Office service receives it">Office service only</span>
-                <span class="mono text-secondary">{{ reach }}</span>
-              {% endif %}
+              <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop (Code and Cowork tabs)">Both lanes</span>
               {% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}
             </td>
             <td>

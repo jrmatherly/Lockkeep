@@ -153,7 +153,7 @@ has the reason.
 ## Caps
 
 A cap is for one user, each member of a group, or everybody in the organization, and for a day, a week or a month.
-**A group doesn't share one amount.** Each member can spend up to the cap. A cap takes effect on the next request.
+**A cap on a group isn't shared.** Each member can spend up to it. A cap takes effect on the next request.
 
 For each period, the gateway uses the user's own cap if there is one, then the group's, then the
 organization's. For a user in several groups it takes the lowest group cap, or the highest if
