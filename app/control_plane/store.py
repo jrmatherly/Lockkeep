@@ -322,7 +322,7 @@ class Store:
             if existing:
                 raise StoreError(
                     f"version {existing['id']} is already the candidate; "
-                    "wait for its canary report or cancel it"
+                    "wait until its try ends, or stop the try"
                 )
             try:
                 cur = await conn.execute(

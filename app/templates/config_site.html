@@ -4,7 +4,7 @@
 <div class="page-header">
   <h1>Site</h1>
   <p class="page-header__description">Your organization's own details. <strong>No client reads these values yet.</strong> The gateway never gets them. They export as <span class="mono">site.yaml</span>.</p>
-  <p class="page-header__description">The <span class="mono">site</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+  {% include "_editing.html" %}
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}

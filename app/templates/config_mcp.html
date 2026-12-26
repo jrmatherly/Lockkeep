@@ -3,8 +3,16 @@
 {% block content %}
 <div class="page-header">
   <h1>MCP catalog &amp; grants</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> Claude Desktop &mdash; the Code and Cowork tabs &mdash; through the gateway's <span class="mono">/user/bootstrap</span>. NOT the M365 add-in: it has its own catalog and UNION grants on <a href="/config/fleet">Fleet lane</a>.</p>
-  <p class="page-header__description">Authored here as the <span class="mono">mcp</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). The gateway serves these itself from <span class="mono">desktop.managedMcpServers</span> and picks the <strong>first matching policy in document order</strong> &mdash; never a union. Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+  <p class="page-header__description">The MCP servers that Claude Desktop offers (Code and Cowork tabs), and who gets them.</p>
+  {% include "_editing.html" %}
+  <details class="page-help">
+    <summary>Who gets which servers</summary>
+    <ul>
+      <li><strong>The first policy that matches a person counts,</strong> in the order of the document. The grants of several groups are never added up.</li>
+      <li><strong>Claude Desktop</strong> gets them from the gateway's <span class="mono">/user/bootstrap</span>, as <span class="mono">desktop.managedMcpServers</span>.</li>
+      <li><strong>The M365 add-in</strong> gets none of these. It has its own catalog on <a href="/config/fleet">Fleet lane</a>, and there the grants of all groups add up.</li>
+    </ul>
+  </details>
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}

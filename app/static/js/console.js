@@ -114,29 +114,66 @@
     });
   });
 
-  // Delete confirmation (spend-limits page). The scope label rides a data
-  // attribute instead of an inline onsubmit: labels are admin-supplied
-  // (user_id, GROUP_NAMES) and inline handlers entity-decode before the JS
-  // parser runs, so a quote in a label would break -- or inject into --
-  // the handler. dataset reads can't.
-  document.querySelectorAll("form[data-confirm-scope]").forEach(
-    function (form) {
-      form.addEventListener("submit", function (ev) {
-        var ok = window.confirm(
-          "Delete the " + form.dataset.confirmScope + " cap? The " +
-          "next cap that covers these people then applies, or none if there isn't one."
-        );
-        if (!ok) ev.preventDefault();
-      });
-    }
-  );
-
-  // Generic confirm for destructive/expensive POSTs (config publish / cancel /
-  // rollback). Same dataset-not-inline rule as above.
-  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-    form.addEventListener("submit", function (ev) {
-      if (!window.confirm(form.dataset.confirm)) ev.preventDefault();
+  // Ask before a form is sent. The dialog's button repeats the label of the button that was
+  // pressed. A deletion starts on Cancel, so that Enter doesn't delete.
+  function ask(title, text, pressed, send) {
+    var danger = pressed.classList.contains("btn--danger");
+    var dialog = document.createElement("dialog");
+    dialog.className = "dialog";
+    dialog.setAttribute("aria-labelledby", "dialog-title");
+    dialog.setAttribute("aria-describedby", "dialog-text");
+    dialog.innerHTML = '<form method="dialog"><h2 id="dialog-title"></h2>' +
+      '<p id="dialog-text"></p><div class="dialog__actions">' +
+      '<button class="btn" value="">Cancel</button>' +
+      '<button class="btn" value="yes"></button></div></form>';
+    // Only as text: names in it come from people.
+    dialog.querySelector("h2").textContent = title;
+    dialog.querySelector("p").textContent = text;
+    dialog.querySelector("p").hidden = !text;
+    var buttons = dialog.querySelectorAll("button");
+    buttons[1].textContent = pressed.textContent.trim();
+    buttons[1].classList.add(danger ? "btn--danger" : "btn--primary");
+    buttons[danger ? 0 : 1].autofocus = true;
+    // The Enter that opened the dialog, still held down, must not answer it.
+    dialog.addEventListener("keydown", function (ev) {
+      if (ev.repeat && ev.key === "Enter") ev.preventDefault();
     });
+    dialog.addEventListener("close", function () {
+      dialog.remove();
+      if (dialog.returnValue === "yes") send();
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
+  function askFirst(form, title, text) {
+    var agreed = false;
+    form.addEventListener("submit", function (ev) {
+      if (agreed) {
+        agreed = false;
+        return;
+      }
+      ev.preventDefault();
+      var pressed = ev.submitter || form.querySelector("button[type=submit]");
+      ask(title, text, pressed, function () {
+        agreed = true;
+        form.requestSubmit(pressed);
+      });
+    });
+  }
+
+  // The scope label rides a data attribute instead of an inline onsubmit: labels are
+  // admin-supplied (user_id, GROUP_NAMES) and inline handlers entity-decode before the JS
+  // parser runs, so a quote in a label would break -- or inject into -- the handler.
+  document.querySelectorAll("form[data-confirm-scope]").forEach(function (form) {
+    askFirst(form, "Delete the " + form.dataset.confirmScope + " cap?", "The next cap that " +
+      "covers these people then applies, or none if there isn't one.");
+  });
+
+  // The first question of the text is the title.
+  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+    var parts = form.dataset.confirm.match(/^([^?]*\?)?\s*([^]*)$/);
+    askFirst(form, parts[1] || "Are you sure?", parts[2]);
   });
 
   // A slow form that costs something: a second click would send it again.

@@ -78,3 +78,48 @@ def test_every_page_has_the_name_of_the_project():
     assert not [name for name, text in pages.items() if "Gateway Admin" in text]
     titles = {name: re.findall("<title>(.*)</title>", text) for name, text in pages.items()}
     assert not [name for name, found in titles.items() if found and "Lockkeep" not in found[0]]
+
+
+def test_a_button_or_badge_without_a_variant_has_a_look():
+    """Else it is the browser's own grey button, and a badge is bare text."""
+    assert "btn--normal" not in CSS     # the look of a plain .btn
+    for name in ("btn", "badge"):
+        rule = re.search(rf"^\.{name} \{{(.*?)^\}}", CSS, re.M | re.S)[1]
+        assert "background: var(" in rule and "\n  color: var(" in rule, name
+
+
+def test_no_question_uses_the_dialog_of_the_browser():
+    script = (ROOT / "app/static/js/console.js").read_text()
+    assert not re.findall(r"\b(?:confirm|alert|prompt)\(", script)
+    # Without these, a form is sent unasked. Only a browser shows that the question works.
+    for part in ('"form[data-confirm]"', '"form[data-confirm-scope]"', ".showModal("):
+        assert part in script, part
+    assert not [t.name for t in TEMPLATES if re.search(r"\bconfirm\(", t.read_text())]
+
+
+def test_a_page_starts_with_a_short_text():
+    """Details belong in a `page-help`, which opens on a click. Before, some pages had 1,000
+    characters above their first table."""
+    long, seen_headers = {}, 0
+    editing = (ROOT / "app/templates/_editing.html").read_text()
+    for t in TEMPLATES:
+        text = t.read_text().replace('{% include "_editing.html" %}', editing)
+        for header in re.findall(r'<div class="page-header"[^>]*>(.*?)\n</div>', text, re.S):
+            seen_headers += 1
+            seen = re.sub(r"<details.*?</details>", "", header, flags=re.S)
+            seen = " ".join(re.sub(r"<[^>]*>|\{%.*?%\}|\{\{.*?\}\}", "", seen).split())
+            if len(seen) > 340:
+                long[t.name] = len(seen)
+    assert seen_headers >= 15 and not long
+
+
+def test_a_table_that_stacks_names_each_cell():
+    """On a narrow screen the head is hidden, so a cell shows its own heading."""
+    assert re.search(r"^@container .*?content: attr\(data-label\)", CSS, re.M | re.S)
+    tables = [(t.name, table) for t in TEMPLATES for table in
+              re.findall(r'<table class="data-table data-table--stack.*?</table>',
+                         t.read_text(), re.S)]
+    assert len(tables) >= 3
+    for name, table in tables:
+        heads = [h for h in re.findall("<th>(.*?)</th>", table) if h]
+        assert re.findall(r'<td[^>]* data-label="([^"]*)"', table) == heads, name

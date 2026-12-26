@@ -4,8 +4,16 @@
 {% set v = "?version=" ~ base.id if base else "" %}
 <div class="page-header">
   <h1>Model catalog</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> every client on the gateway lane (the gateway's <span class="mono">/v1/models</span>) and the <strong>Claude Desktop model picker</strong> (<span class="mono">inferenceModels</span> in <span class="mono">/user/bootstrap</span> derives from this list). The M365 add-in has no model picker; Desktop through the Office service has its own list on <a href="/config/fleet#office-service-only">Fleet lane</a>.</p>
-  <p class="page-header__description">The <span class="mono">models</span> section of the config document (base: {% if base %}v{{ base.id }} <span class="badge">{{ base.state }}</span>{% else %}none{% endif %}). One row per model. The live served catalog is on <a href="/models">Served models</a>. Each save creates a new <strong>draft</strong>; publish it from <a href="/config">Gateway config</a>.</p>
+  <p class="page-header__description">Your list of models, one row for each. The gateway can also offer its built-in models. <a href="/models">Served models</a> shows what it offers now.</p>
+  {% include "_editing.html" %}
+  <details class="page-help">
+    <summary>Which apps read this list</summary>
+    <ul>
+      <li><strong>Every client of the gateway</strong> reads it from <span class="mono">/v1/models</span>.</li>
+      <li><strong>Claude Desktop</strong> builds its model picker from it (<span class="mono">inferenceModels</span> in <span class="mono">/user/bootstrap</span>). Through the Office service, it has a list of its own on <a href="/config/fleet#office-service-only">Fleet lane</a>.</li>
+      <li><strong>The M365 add-in</strong> has no model picker.</li>
+    </ul>
+  </details>
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}

@@ -71,7 +71,7 @@
   <div class="container__body">
     <ul class="setup-choices">
       {% for key, name in presets.items() %}
-      <li><a class="btn btn--normal" href="/setup/sign_in?preset={{ key }}">{{ name }}</a></li>
+      <li><a class="btn" href="/setup/sign_in?preset={{ key }}">{{ name }}</a></li>
       {% endfor %}
     </ul>
     <p class="form-field__hint">Choose <strong>Another provider</strong> for Dex, or for any other service that supports OpenID Connect. Choose it too for Entra ID with App Roles, and for Keycloak with lightweight access tokens.</p>
@@ -180,9 +180,9 @@
         <div>{{ loop.index }}. <strong class="mono">{{ p.name }}</strong><br><span class="text-secondary">{{ provider_names[p.provider] }}. {{ auth_choices.get((p.provider, p.auth), "") }}.{% if p.provider == "anthropic" %} {% if p.base_url %}Address: <span class="mono">{{ p.base_url }}</span>{% else %}Anthropic's own API.{% endif %}{% endif %}</span></div>
         <div class="setup-actions">
           {% if not loop.first %}
-          <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--normal btn--small" aria-label="Move {{ p.name }} up">Move up</button></form>
+          <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--small" aria-label="Move {{ p.name }} up">Move up</button></form>
           {% endif %}
-          <a class="btn btn--normal btn--small" href="/setup/providers?edit={{ p.name|urlencode }}#provider-form" aria-label="Change {{ p.name }}">Change</a>
+          <a class="btn btn--small" href="/setup/providers?edit={{ p.name|urlencode }}#provider-form" aria-label="Change {{ p.name }}">Change</a>
           <form method="post" action="/setup/providers" data-confirm="Remove {{ p.name }} and its keys from the setup?"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ p.name }}">Remove</button></form>
         </div>
       </li>
@@ -246,7 +246,7 @@
   <div class="container__body">
     <ul class="setup-choices">
       {% for key, name in provider_names.items() %}
-      <li><a class="btn btn--normal" href="/setup/providers?provider={{ key }}#provider-form">{{ name }}</a></li>
+      <li><a class="btn" href="/setup/providers?provider={{ key }}#provider-form">{{ name }}</a></li>
       {% endfor %}
     </ul>
     <p class="form-field__hint">Choose <strong>Anthropic</strong> too for a proxy that works like Anthropic's API.</p>
@@ -278,7 +278,7 @@
       {% for p in providers %}
       {% call field("model_" ~ p.name, model.get("model_" ~ p.name), required=false, label="Its ID at " ~ p.name) %}{% if p.provider == "foundry" %}The name of the deployment.{% elif p.provider == "bedrock" %}The inference profile or the model ID in your region.{% else %}The provider's own ID for this model.{% endif %}{% if loop.first %} If you leave every ID blank, {{ p.name }} gets the model ID above.{% endif %}{% endcall %}
       {% endfor %}
-      <button type="submit" class="btn btn--normal">Add this model</button>
+      <button type="submit" class="btn">Add this model</button>
     </form>
   </div>
 </div>
@@ -313,7 +313,7 @@
     {% for m in missing %}
     <li>
       <div><strong>{{ key_names[m.setting] }}</strong> <span class="text-secondary">for {% if m.provider %}the model provider</span> <span class="mono">{{ m.provider }}</span>{% else %}the sign-in</span>{% endif %}<br><span class="mono">{{ m.variable }}</span></div>
-      {% if may_ask %}<a data-secure-only class="btn btn--normal btn--small" href="{% if m.provider %}/setup/providers?edit={{ m.provider|urlencode }}#provider-form{% else %}/setup/sign_in{% endif %}" aria-label="Paste the {{ key_names[m.setting] }} for {{ m.provider or 'the sign-in' }}">Paste it</a>{% endif %}
+      {% if may_ask %}<a data-secure-only class="btn btn--small" href="{% if m.provider %}/setup/providers?edit={{ m.provider|urlencode }}#provider-form{% else %}/setup/sign_in{% endif %}" aria-label="Paste the {{ key_names[m.setting] }} for {{ m.provider or 'the sign-in' }}">Paste it</a>{% endif %}
     </li>
     {% endfor %}
   </ul>

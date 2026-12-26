@@ -3,8 +3,17 @@
 {% block content %}
 <div class="page-header">
   <h1>Served vs active</h1>
-  <p class="page-header__description"><strong>Reaches:</strong> nothing &mdash; read-only. It shows what <strong>your own sign-in</strong> receives on the two gateway-served surfaces: the Claude Code CLI reads <span class="mono">/managed/settings</span>; Claude Desktop (Code and Cowork tabs) reads <span class="mono">/user/bootstrap</span>. The Desktop Code tab does <strong>not</strong> fetch <span class="mono">/managed/settings</span>, unless an imported policy holds its settings under <span class="mono">code</span> &mdash; its Claude Code rules come from managed settings on the device, plus the bootstrap keys below. The M365 add-in reads neither &mdash; resolve it on <a href="/config/fleet">Fleet lane</a>.</p>
-  <p class="page-header__description">Three surfaces side by side: the <strong>active</strong> version's stored <span class="mono">managed:</span> render, then the two live reads. Under each live read, a legend names the page that sets each key in the active version. It doesn't compare values: while a replica still runs an older version, a key named here can have an older value. Both reads carry your own bearer &mdash; the console holds no gateway credential &mdash; and nothing here is audited, because a read leaves no actor.</p>
+  <p class="page-header__description">What your own sign-in gets from the gateway right now, beside what the active version says. You can't change anything here.</p>
+  <details class="page-help">
+    <summary>How to read this page</summary>
+    <ul>
+      <li><strong>Claude Code</strong> reads <span class="mono">/managed/settings</span>.</li>
+      <li><strong>Claude Desktop</strong> (Code and Cowork tabs) reads <span class="mono">/user/bootstrap</span>. Its Code tab does <strong>not</strong> read <span class="mono">/managed/settings</span>, unless an imported policy holds its settings under <span class="mono">code</span>. Its Claude Code rules come from managed settings on the device, and from the bootstrap keys below.</li>
+      <li><strong>The M365 add-in</strong> reads neither. See <a href="/config/fleet">Fleet lane</a>.</li>
+      <li><strong>The list under each live read</strong> names the page that sets each key in the active version. It doesn't compare values: while a replica still runs an older version, a key can have an older value.</li>
+      <li><strong>Both reads use your own sign-in,</strong> because the console holds no gateway credential. The audit log doesn't record them.</li>
+    </ul>
+  </details>
 </div>
 {% for e in errors or [] %}<div class="alert alert--error">{{ e }}</div>{% endfor %}
 {% for n in notes or [] %}<div class="alert alert--info">{{ n }}</div>{% endfor %}

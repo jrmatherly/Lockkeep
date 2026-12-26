@@ -482,7 +482,7 @@ async def config_publish(request: Request, version_id: int):
         return _redirect(error=str(e))
     await store.audit(_actor(admin), "publish", version_id, {})
     return _redirect(
-        success=f"Version {version_id} is the candidate; a gateway replica will canary it"
+        success=f"Version {version_id} is the candidate. One gateway replica tries it first"
     )
 
 
