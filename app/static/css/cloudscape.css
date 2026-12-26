@@ -913,6 +913,7 @@ details.raw-json pre {
 .catalog-table input[type="text"] {
   min-width: 200px;
 }
+/* Where they aren't stacked, a file name must not break into pieces, and a sentence needs width. */
 .key-table td {
   min-width: 220px;
 }

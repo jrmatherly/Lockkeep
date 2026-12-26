@@ -9,7 +9,7 @@
 #     binary may tighten boot validation;
 #   * which desktop: keys the gateway accepts -- boot a config carrying every key you serve;
 #   * which models it serves without a row in `models`: BUILTIN_MODELS in
-#     app/control_plane/validate_gateway_config.py, and tests/ fails until you say so;
+#     app/control_plane/validate_gateway_config.py, where BUILTIN_MODELS_OF names the version;
 #   * the boot and SIGTERM facts in gateway/README.md.
 # Every one of those needs a LIVE Postgres: the binary validates the managed block AFTER the
 # store connect, so a dead-Postgres throwaway silently passes a block it would refuse.

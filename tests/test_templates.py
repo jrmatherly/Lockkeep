@@ -91,7 +91,8 @@ def test_no_question_uses_the_dialog_of_the_browser():
     script = (ROOT / "app/static/js/console.js").read_text()
     assert not re.findall(r"\b(?:confirm|alert|prompt)\(", script)
     # Without these, a form is sent unasked. Only a browser shows that the question works.
-    for part in ('"form[data-confirm]"', '"form[data-confirm-scope]"', ".showModal("):
+    for part in ('"form[data-confirm]"', '"form[data-confirm-scope]"', ".showModal(",
+                 "dataset.confirmPool", 'querySelector("textarea")'):
         assert part in script, part
     assert not [t.name for t in TEMPLATES if re.search(r"\bconfirm\(", t.read_text())]
 

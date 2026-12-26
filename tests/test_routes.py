@@ -1946,6 +1946,7 @@ def test_a_sign_in_proves_only_a_version_that_every_replica_ran_from_its_start(s
         there = _finish(c)
         assert there.startswith("/config?error=") and "doesn't count yet" in there
         assert "every replica" in there and "works" not in there
+        assert "no version is being tried" in there
         assert _proven() == "old" and signs_in.asked == 0 and _who(c) == "again"
         page = c.get("/config").text
         assert UNTESTED in page
@@ -2294,11 +2295,19 @@ def test_a_shared_budget_is_shown_and_its_loss_is_said(monkeypatch):
     monkeypatch.setattr(GatewayClient, "list_spend_limits", limits)
     with signed_in() as c:
         page = c.get("/spend/limits").text
-        assert "$5000.00" in page and 'data-confirm-pool="$5000.00"' in page
-        for odd in (None, "x", {}, {"amount": None}, {"amount": "many"}):
+        assert "shared budget $5000.00<" in page and 'data-confirm-pool="$5000.00"' in page
+        for amount in ("500000.0", 500000, 500000.0):
+            rows[:] = [{**cap, "pooled_budget": {**pool, "amount": amount}}]
+            assert 'data-confirm-pool="$5000.00"' in c.get("/spend/limits").text, amount
+        rows[:] = [{**cap, "pooled_budget": {**pool, "paused": True}}]
+        assert 'data-confirm-pool="$5000.00, paused"' in c.get("/spend/limits").text
+        # It is deleted with the cap, also when the page can't read its amount.
+        for odd in ("x", [1], {"amount": None}, {"amount": "many"}):
             rows[:] = [{**cap, "pooled_budget": odd}]
             r = c.get("/spend/limits")
-            assert r.status_code == 200 and "data-confirm-pool" not in r.text, odd
+            assert r.status_code == 200 and 'data-confirm-pool="unknown amount"' in r.text, odd
+        rows[:] = [{**cap, "pooled_budget": None}]
+        assert "data-confirm-pool" not in c.get("/spend/limits").text
         rows[:] = [cap]
         assert "data-confirm-pool" not in c.get("/spend/limits").text
 
@@ -2320,3 +2329,13 @@ def test_a_try_that_ended_during_a_sign_in_makes_it_not_count(signs_in):
         assert "doesn't count yet" in _finish(c)
         assert _proven() == "old"
         _prove(c)                                                 # a new one counts
+
+
+@requires_db
+def test_another_change_during_a_sign_in_does_not_undo_it(signs_in):
+    with signed_in() as c:
+        _publish(c)
+        _start(c)
+        _store_run(lambda s: s.audit("oidc:other", "import", None, {}))
+        _finish(c)
+        assert _proven() == _digest(1)

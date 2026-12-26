@@ -83,8 +83,8 @@ KEY_FIELD = "paste_"
 KEY_MIN = 8      # a shorter one would black out half of an error text that is searched for keys
 
 WITHOUT_FORM = ("Nothing was saved. This address only takes a form, and your browser opened it "
-                "without one. That happens when your sign-in ends before you send the form. Enter "
-                "your change and send it again.")
+                "without one. That can happen when a sign-in in front of the console has ended. "
+                "Enter your change and send it again.")
 WRONG_ORIGIN = ("This form didn't come from the console's own address, so the console did "
                 "nothing. Open it at the address in its PUBLIC_URL setting, or at localhost on "
                 "the computer that runs it.")

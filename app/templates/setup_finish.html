@@ -12,7 +12,7 @@
 {% endmacro %}
 
 {% macro start() %}
-<form method="post" action="/setup/publish" data-confirm="Start the gateway with these answers? {% if repair %}If it can start with them, everybody's requests and sign-ins go through the new settings.{% else %}It restarts with them. If it can't start, you see why here.{% endif %}">
+<form method="post" action="/setup/publish" data-confirm="Start the gateway with these answers? {% if repair %}If it can start with them, everybody's requests and sign-ins go through the new settings.{% else %}If it can't start with them, you see why here.{% endif %}">
   <button type="submit" class="btn btn--primary">Start the gateway with these answers</button>
 </form>
 {% endmacro %}

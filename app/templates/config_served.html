@@ -11,7 +11,7 @@
       <li><strong>Claude Desktop</strong> (Code and Cowork tabs) reads <span class="mono">/user/bootstrap</span>. Its Code tab does <strong>not</strong> read <span class="mono">/managed/settings</span>, unless an imported policy holds its settings under <span class="mono">code</span>. Its Claude Code rules come from managed settings on the device, and from the bootstrap keys below.</li>
       <li><strong>The M365 add-in</strong> reads neither. See <a href="/config/fleet">Fleet lane</a>.</li>
       <li><strong>The list under each live read</strong> names the page that sets each key in the active version. It doesn't compare values: while a replica still runs an older version, a key can have an older value.</li>
-      <li><strong>The gateway itself</strong> as a source means that the gateway makes the key from <span class="mono">upstreams</span>, <span class="mono">telemetry</span> and <span class="mono">session</span> on <a href="/config">Gateway config</a>. No page sets it by name.</li>
+      <li><strong>The gateway itself</strong> as a source means that the gateway makes the key from <span class="mono">upstreams</span>, <span class="mono">telemetry</span>, <span class="mono">session</span> and <span class="mono">pricing</span> on <a href="/config">Gateway config</a>. No page sets it by name.</li>
       <li><strong>NOT in the active version</strong> means that a page could set the key, but the active version doesn't. The value comes from a replica on an older version, or from outside the console.</li>
       <li><strong>Both reads use your own sign-in,</strong> because the console holds no gateway credential. The audit log doesn't record them.</li>
     </ul>

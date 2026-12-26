@@ -31,7 +31,7 @@
         <div class="form-field" id="group-field" style="flex:1; display:none;">
           <label for="rbac_group_id">Group ID</label>
           <input type="text" id="rbac_group_id" name="rbac_group_id" placeholder="Group, as the sign-in token has it">
-          <div class="form-field__hint">Each member can spend up to this cap. The group doesn't share one amount. Enter the ID from the Groups page: a group name, or an object ID with the groups of Entra. It must match the sign-in token exactly.</div>
+          <div class="form-field__hint">Each member can spend up to this cap. This cap isn't a shared amount. Enter the ID from the Groups page: a group name, or an object ID with the groups of Entra. It must match the sign-in token exactly.</div>
         </div>
         <div class="form-field" id="user-field" style="flex:1; display:none;">
           <label for="user_id">User's OIDC sub</label>
@@ -84,8 +84,9 @@
         {% else %}
           {% set scope_label = limit.scope.user_id %}
         {% endif %}
-        {% set pool = limit.pooled_budget.amount if limit.pooled_budget is mapping else none %}
-        {% set pool = "$%.2f" | format(pool | int / 100) if pool is string and pool.isdecimal() else none %}
+        {% set pooled = limit.pooled_budget or none %}
+        {% set cents = pooled.amount | int(-1) if pooled is mapping else -1 %}
+        {% set pool = pooled and (("$%.2f" | format(cents / 100) if cents >= 0 else "unknown amount") ~ (", paused" if pooled is mapping and pooled.paused else "")) %}
         <tr>
           <td>
             {% if limit.scope.type == 'organization' %}

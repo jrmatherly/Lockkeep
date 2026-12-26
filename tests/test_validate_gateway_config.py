@@ -1302,7 +1302,9 @@ def test_a_pin_that_the_gateway_does_not_know_warns(model):
     "claude-opus-5-5[1m]", "claude-haiku-5-5", "claude-fable-5-2[1m]", "claude-haiku-4-5",
     "claude-haiku-4-5-20251001", "us.anthropic.claude-sonnet-4-6", "claude-opus-4-5@20251101",
     "us.anthropic.claude-opus-4-6-v1", "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "opus", "haiku"])                            # Claude Code turns an alias into a model itself
+    "anthropic.claude-sonnet-4-6",
+    # Claude Code turns an alias into a model itself
+    "default", "best", "fable", "sonnet", "opus", "haiku", "opusplan", "inherit"])
 def test_a_pin_to_a_built_in_model_does_not_warn(model):
     assert pinned(model) == []
 
@@ -1323,5 +1325,5 @@ def plugin_warnings(**settings):
 def test_a_plugin_that_is_turned_on_for_everyone_warns():
     [warning] = plugin_warnings(enabledPlugins={f"{TYPED}@market": True, "off@market": False})
     assert "hooks" in warning and "commit" in warning and TYPED not in warning
-    for harmless in ({}, {"off@market": False}, None):
+    for harmless in ({}, {"off@market": False}, None, ["a@market"]):
         assert plugin_warnings(enabledPlugins=harmless) == []

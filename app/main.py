@@ -261,8 +261,8 @@ async def _sign_in_problem(
     if version is None:
         return (f"{not_yet}the console couldn't confirm that every replica ran the active version "
                 "from the start of the sign-in to its end. Wait until Gateway pods shows at "
-                "least one replica as active, and every other one as active or stale, then test "
-                "again."), False
+                "least one replica as active, every other one as active or stale, and no version "
+                "is being tried. Then test again."), False
     store = app.state.store
     try:
         digest = sign_in_digest(version["document"])

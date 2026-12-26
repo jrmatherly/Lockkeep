@@ -173,7 +173,7 @@
     var pool = form.dataset.confirmPool;
     askFirst(form, "Delete the " + form.dataset.confirmScope + " cap?", "The next cap that " +
       "covers these people then applies, or none if there isn't one." +
-      (pool ? " The group's shared budget of " + pool + " is deleted too." : ""));
+      (pool ? " The group's shared budget (" + pool + ") is deleted too." : ""));
   });
 
   // The first question of the text is the title.
@@ -187,24 +187,34 @@
   document.querySelectorAll('form[method="post"]').forEach(function (form) {
     if (!form.querySelector("textarea")) return;
     var note = null;
+    var waiting = false;
     form.addEventListener("submit", function (ev) {
       if (ev.defaultPrevented) return;            // the question comes first
       ev.preventDefault();
-      fetch(location.pathname + location.search, { redirect: "manual", cache: "no-store" })
+      if (waiting) return;                        // the second click of a double click
+      waiting = true;
+      fetch(location.pathname + location.search,
+        { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) })
         .then(function (r) {
-          return r.type === "opaqueredirect" || r.status === 401 || r.status === 403;
-        }, function () { return false; })         // no answer: the browser says so itself
-        .then(function (ended) {
+          if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403) return "ended";
+          return r.ok ? "" : "the console answered with an error (" + r.status + ")";
+        }, function () { return ""; })            // no answer: the browser says so itself
+        .then(function (problem) {
+          waiting = false;
           if (note) note.remove();
-          if (!ended) return form.submit();       // no event, so nothing asks again
+          if (!problem) return form.submit();     // no event, so nothing asks again
           note = document.createElement("div");
           note.className = "alert alert--error";
           note.setAttribute("role", "alert");
           var setup = location.pathname.startsWith("/setup/");      // a code opens it, no sign-in
-          note.innerHTML = 'Nothing was sent, because ' + (setup ? 'the setup is locked again' :
-            'your sign-in has ended') + '. Your text is still here. <a href="' +
-            (setup ? '/setup' : '/') + '" target="_blank" rel="noopener">' +
-            (setup ? 'Unlock it' : 'Sign in') + ' in a new tab</a>, then come back and send it again.';
+          var link = ' <a href="' + (setup ? "/setup" : "/") + '" target="_blank" rel="noopener">' +
+            (setup ? "Unlock it" : "Sign in") + " in a new tab</a>, then come back and send it again.";
+          if (problem === "ended") {
+            problem = setup ? "the setup is locked again" : "your sign-in has ended";
+          } else {
+            link = " Try again in a moment.";
+          }
+          note.innerHTML = "Nothing was sent, because " + problem + ". Your text is still here." + link;
           form.appendChild(note);
         });
     });
