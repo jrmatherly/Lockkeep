@@ -380,6 +380,7 @@ If a mistake locks out every admin, you can open the setup again. You need acces
 
    ```bash
    kubectl -n lockkeep set env deployment/console SETUP_REOPEN="$(date +%F)"
+   kubectl -n lockkeep rollout status deployment/console --timeout=3m
    ```
 
    If you repair it twice on one day, write another value, such as `2027-01-31-b`. If Flux or Argo CD manages the
@@ -397,8 +398,8 @@ If a mistake locks out every admin, you can open the setup again. You need acces
    `OIDC_CLIENT_SECRET` as in [Change a key](#change-a-key) first. **Sign in to finish** then appears about 10 minutes
    later, because the console still counts the old pods.
 
-The value can stay on the console. Only a new value opens the setup again. If you restore a database from before the
-repair, the used value opens the setup once more.
+The value can stay on the console. Only a new value opens the setup again. Remove the value before you restore a database
+from before the repair, or it opens the setup once more.
 
 ## When a pod doesn't start
 

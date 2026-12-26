@@ -166,7 +166,7 @@ own. Enter Claude's own ID, such as `claude-haiku-4-5`, as the **Model ID**, and
 provider. The same works for Fable, where the setup chooses `claude-fable-5-2`.
 
 **The setup's choice doesn't reach every client.** Claude Code in the Claude desktop app, or started from inside it, asks
-for Haiku 4.5 and Fable 5 instead. This was tried with the settings that the app gives to Claude Code, not in the app
+for Haiku 4.5 and Fable 5 instead. This was tried with the variable that marks a session of the app, not in the app
 itself. Your provider should have `claude-haiku-4-5` and `claude-fable-5` too. If it doesn't,
 [offer only the models that it has](configuration-pages.md#offer-only-the-models-that-your-provider-has).
 
@@ -220,7 +220,8 @@ correct.
 now. On **Served models**, choose a model and select **Send a test message**. It costs a few tokens. The page shows
 the start of the answer, or the gateway's own error. If a key is wrong, replace it on
 [Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more. Test the Haiku model
-of [step 6](#6-model-providers) too, because Claude Code shows no error when it fails.
+of [step 6](#6-model-providers) too, because Claude Code shows no error when it fails. If people use the Claude desktop
+app, also test `claude-haiku-4-5`.
 
 **Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
 
@@ -359,6 +360,7 @@ then open the setup again and repair it. You need nothing but access to the comp
    If you repair it twice on one day, write another value, such as `2027-01-31-b`.
 2. Open `http://localhost:8090/setup`, or `/setup` at your own address for the console. Enter the setup code, which
    the command prints. If `PUBLIC_URL` is an `https://` address, use Chrome or Firefox for the `localhost` address.
+   In Safari, the page for the code comes back each time.
 3. The page shows the sign-in and the admin group that the gateway uses now. Select **Change** next to what is
    wrong, correct it, and select **Start the gateway with these answers**. If the mistake was at your provider and
    you corrected it there, leave this step out. For another mistake,
@@ -386,10 +388,11 @@ address, everybody has to sign in once more.
   list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
   your provider can then use Claude. After the repair, replace the old group in the policy or the grant, and then
   correct the list.
-- **Pocket ID and Dex appear as Another provider,** because their address doesn't show which service it is. The settings
-  are still the same. Keep the scopes, because they have `groups`.
+- **Pocket ID appears as Another provider,** because its address doesn't show which service it is. The settings are still
+  the same. Keep the scopes, because they have `groups`.
 - The used value can stay in `.env`. Only a new value opens the setup again. Until somebody has finished the repair,
-  each start opens it. If you restore a database from before the repair, the used value opens the setup once more.
+  each start opens it. Remove the value before you restore a database from before the repair, or it opens the setup once
+  more.
 
 Without `install.sh`, set `SETUP_REOPEN` on the console and restart it. The code is the value of `SETUP_TOKEN`, or
 the console writes a new one to its log.
