@@ -525,6 +525,99 @@ def test_stop_terminates_child(tmp_path):
     assert s.child.terminated
 
 
+@pytest.mark.parametrize("settings,killed", [({}, False), ({"stop_seconds": 20}, True)])
+def test_the_gateway_may_finish_its_open_requests(tmp_path, settings, killed):
+    """The gateway itself gives them 25 seconds."""
+    class Busy(FakeChild):
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            if self.exit_code is None and timeout < 26:
+                raise subprocess.TimeoutExpired("gateway", timeout)
+            self.exit_code = 0 if self.exit_code is None else self.exit_code
+            return self.exit_code
+
+    logs = []
+    s = Harness(tmp_path).make(log=logs.append, **settings)
+    child = s.child = Busy()
+    s.stop()
+    assert child.terminated and (child.exit_code == -9) == killed
+    # Else nobody can see why an answer was cut.
+    assert ["STOP_TIMEOUT_SECONDS" in line for line in logs] == [True] * killed
+
+
+def test_a_stop_during_a_change_of_the_config_signals_only_once(tmp_path):
+    """A second signal makes the gateway cut its open requests."""
+    class Busy(FakeChild):
+        signals = waits = 0
+
+        def terminate(self):
+            self.signals += 1
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                s.stop()        # SIGTERM reaches the pod while the gateway is still busy
+                assert self.exit_code == 0      # else the container ends before the answers
+            self.exit_code = 0
+            return self.exit_code
+
+    s = Harness(tmp_path).make()
+    old = s.child = Busy()
+    s.config_path.write_text("a: 1\n")
+    s._restart()
+    assert old.signals == 1
+    s.stop()
+    assert s.child is not old and s.child.terminated    # the next one gets its own signal
+
+
+def run_main(monkeypatch, handlers=None, **env) -> supervisor.Supervisor:
+    started, handlers = [], {} if handlers is None else handlers
+    monkeypatch.setattr(supervisor.Supervisor, "run_forever", lambda s: started.append(s))
+    monkeypatch.setattr(supervisor.signal, "signal", handlers.__setitem__)
+    for name in ("READY_TIMEOUT_SECONDS", "STOP_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {"CONTROL_PLANE_URL": "http://console:8080",
+                        "CONTROL_PLANE_TOKEN": "example", **env}.items():
+        monkeypatch.setenv(name, value)
+    supervisor.main()
+    return started[0]
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_signal_stops_the_gateway_before_the_supervisor_ends(monkeypatch, name):
+    handlers = {}
+    sup = run_main(monkeypatch, handlers)
+    sup.child = FakeChild()
+    with pytest.raises(SystemExit):
+        handlers[getattr(supervisor.signal, name)](None, None)
+    assert sup.child.terminated
+
+
+@pytest.mark.parametrize("env,seconds", [
+    ({}, 30),
+    ({"STOP_TIMEOUT_SECONDS": "80"}, 80),
+    ({"READY_TIMEOUT_SECONDS": "125", "STOP_TIMEOUT_SECONDS": "15"}, 15)])
+def test_the_stop_time_is_a_setting(monkeypatch, env, seconds):
+    assert run_main(monkeypatch, **env).stop_seconds == seconds
+
+
+@pytest.mark.parametrize("env", [
+    {"STOP_TIMEOUT_SECONDS": "81"}, {"READY_TIMEOUT_SECONDS": "111"},
+    {"READY_TIMEOUT_SECONDS": "126", "STOP_TIMEOUT_SECONDS": "15"}])
+def test_a_try_has_to_end_before_another_pod_may_take_it(monkeypatch, env):
+    """Each of the two counts twice, and the console gives a try 300 seconds."""
+    with pytest.raises(SystemExit, match="READY_TIMEOUT_SECONDS.*STOP_TIMEOUT_SECONDS.*140"):
+        run_main(monkeypatch, **env)
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_the_gateway_always_gets_time_to_stop(monkeypatch, value):
+    with pytest.raises(SystemExit, match="STOP_TIMEOUT_SECONDS"):
+        run_main(monkeypatch, STOP_TIMEOUT_SECONDS=value)
+
+
 def test_candidate_is_not_reapplied_while_report_is_unacked(tmp_path):
     """A lost report is retried, never re-canaried (that would restart the gateway each poll)."""
     h = Harness(

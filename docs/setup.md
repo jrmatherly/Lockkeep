@@ -31,7 +31,7 @@ need no address of your own.
 Get the code and run one command:
 
 ```bash
-git clone --branch v0.1.0rc1 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc2 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 ./install.sh
 ```
@@ -206,8 +206,23 @@ now. On **Served models**, choose a model and select **Send a test message**. It
 the start of the answer, or the gateway's own error. If a key is wrong, replace it on
 [Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more.
 
-**Use Claude Code with it.** On your own computer, add these two settings to `~/.claude/settings.json`. If
-the gateway has an `https://` address, write that one:
+**Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
+
+- The recommended settings from the setup block every MCP server that a person added. They also turn off the mode that
+  skips all permission questions. On [Managed policy](configuration-pages.md#managed-policy), you can change both.
+- Web search and Remote Control don't work through a gateway.
+- Claude Code exits at its start while the gateway can't be reached.
+
+So try it beside your usual setup first. In a terminal, choose another folder for the settings and the sign-in of Claude
+Code. Your usual setup stays as it is:
+
+```bash
+export CLAUDE_CONFIG_DIR=~/.claude-gateway
+mkdir -p "$CLAUDE_CONFIG_DIR"
+```
+
+Add these two settings to the file `settings.json` in that folder. If the gateway has an `https://` address, write that
+one:
 
 ```json
 {
@@ -220,8 +235,19 @@ This needs Claude Code 2.1.295 or later, and `claude --version` shows yours. If 
 settings of your computer, Claude Code ignores these two settings in your own file. The administrator then has to
 set them.
 
-Start Claude Code, enter `/login`, press Enter, and sign in. Then send a message. Anthropic describes how to
+Start Claude Code in the same terminal. With a new folder, it first asks for a text style, and then shows the gateway's
+address. Press Enter there, and sign in. If you see the usual prompt instead, enter `/login` first. With an `https://`
+address, Claude Code also shows the start of the certificate's fingerprint and asks whether you trust it. Then send a
+message.
+
+To use the gateway every day, put the two settings into `~/.claude/settings.json`. Open a new terminal, start Claude
+Code, and enter `/login`, because each folder has its own sign-in. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
+
+**Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add
+`claude-opus-5-6` and `claude-sonnet-5-6`. If your provider has its own IDs, as Bedrock and Foundry do, fill those in. If
+the list has older models, select **Make default** for Sonnet 5.6 and then for Opus 5.6, because newer models have to
+come first. The first row is also Claude Desktop's default. Then [publish](publish-runbook.md) the last draft.
 
 **Set a spend limit** on **Spend limits**. [Sign in and manage spend](console.md) describes the pages.
 
@@ -244,6 +270,11 @@ Install a reverse proxy, such as Caddy or nginx, on the same computer. It has to
 
 **Keep both names inside your own network.** Claude Code refuses a gateway whose name leads to a public address.
 Whoever controls the console can change what runs on people's computers, so let only admins reach it.
+
+**Use a certificate that lasts for months.** Claude Code remembers the gateway's exact certificate. After each renewal,
+everybody has to enter `/login` again and accept the new one. With a certificate for a few days, people accept it
+without a look. Before a renewal, send people the new fingerprint, as
+[Anthropic describes](https://code.claude.com/docs/en/claude-apps-gateway#connect-developers).
 
 ### During the setup
 

@@ -94,6 +94,7 @@ class Supervisor:
         log=print,
         last_good_path: Path | None = None,
         boot_retry_max_seconds: int = 30,
+        stop_seconds: int = 30,
     ):
         self.fetch = fetch
         self.post = post
@@ -107,10 +108,12 @@ class Supervisor:
             raise ValueError("LAST_GOOD_PATH must differ from GATEWAY_CONFIG_PATH: the applied "
                              "file is last-WRITTEN, the last-good file is last-READY")
         self.boot_retry_max_seconds = boot_retry_max_seconds
+        self.stop_seconds = stop_seconds
         self.poll_seconds = poll_seconds
         self.jitter_seconds = jitter_seconds
         self.log = log
         self.child = None
+        self._signalled = None      # the last child that got SIGTERM
         self.current_text: str | None = None
         self.current_sha: str | None = None
         self.current_id: int | None = None
@@ -392,10 +395,16 @@ class Supervisor:
 
     def _terminate(self) -> None:
         if self.child is not None and self.child.poll() is None:
-            self.child.terminate()
+            # SIGTERM can reach this process while it waits below, for a change of the config. A
+            # second signal would make the gateway cut its open requests.
+            if self._signalled is not self.child:
+                self.child.terminate()
+                self._signalled = self.child
             try:
-                self.child.wait(timeout=15)
+                self.child.wait(timeout=self.stop_seconds)
             except subprocess.TimeoutExpired:
+                self.log(f"supervisor: the gateway didn't stop within {self.stop_seconds}s "
+                         "(STOP_TIMEOUT_SECONDS); killing it, which cuts its open requests")
                 self.child.kill()
                 self.child.wait()
 
@@ -496,15 +505,21 @@ def main() -> None:
     token = env["CONTROL_PLANE_TOKEN"]
     claude_bin = env.get("CLAUDE_BIN", "/usr/local/bin/claude")
     ready_timeout = int(env.get("READY_TIMEOUT_SECONDS", "60"))
+    # The gateway gives open requests 25 s (CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS), then it exits.
+    stop_seconds = int(env.get("STOP_TIMEOUT_SECONDS", "30"))
+    if stop_seconds < 1:
+        raise SystemExit(f"supervisor: STOP_TIMEOUT_SECONDS={stop_seconds} must be at least 1")
     # A canary whose candidate HANGS not-ready (and whose restore hangs too) costs up
-    # to 2 x ready timeout + 2 x 15 s terminate + ~1 s tail drain; a boot-exit costs
-    # seconds (child-exit short-circuit). Past the store's 5-minute STALE_CLAIM another
-    # pod would steal the claim mid-canary and this pod's report would be refused --
-    # refuse to start instead. 130 keeps the worst case under 300 s with margin.
-    if ready_timeout > 130:
+    # to 2 x ready timeout + 2 x stop timeout + ~2 s tail drain, and the ready probe can
+    # pass each deadline by 5 s; a boot-exit costs seconds (child-exit short-circuit).
+    # Past the store's 5-minute STALE_CLAIM another pod would steal the claim mid-canary
+    # and this pod's report would be refused -- refuse to start instead. 140 keeps the
+    # worst case under 300 s.
+    if ready_timeout + stop_seconds > 140:
         raise SystemExit(
-            f"supervisor: READY_TIMEOUT_SECONDS={ready_timeout} too large for the "
-            "5-minute stale-claim window; keep it <= 130"
+            f"supervisor: READY_TIMEOUT_SECONDS={ready_timeout} and "
+            f"STOP_TIMEOUT_SECONDS={stop_seconds} are too large for the 5-minute "
+            "stale-claim window; keep their sum <= 140"
         )
     fetch, post = _http(base, token)
     # A config can send any variable of the gateway to a server that it names.
@@ -534,6 +549,7 @@ def main() -> None:
         poll_seconds=int(env.get("POLL_SECONDS", "30")),
         last_good_path=Path(env.get("LAST_GOOD_PATH", "/tmp/last-good.yaml")),
         boot_retry_max_seconds=int(env.get("BOOT_RETRY_MAX_SECONDS", "30")),
+        stop_seconds=stop_seconds,
     )
 
     def _term(signum, frame):

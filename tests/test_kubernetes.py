@@ -72,11 +72,19 @@ def test_a_drain_leaves_one_gateway():
 
 
 def test_a_gateway_that_stops_still_answers_for_a_moment():
-    """Nodes send it requests until they know that it stops. With the supervisor's 15 s for open
-    requests, this has to fit into the 30 s that Kubernetes gives a pod."""
+    """Nodes send it requests until they know that it stops. Then the supervisor's 30 s for open
+    requests have to fit into the time that Kubernetes gives the pod."""
     assert container("gateway")["lifecycle"] == {
         "preStop": {"exec": {"command": ["sleep", "5"]}}}
-    assert pod("gateway").get("terminationGracePeriodSeconds", 30) >= 30
+    assert pod("gateway")["terminationGracePeriodSeconds"] == 5 + 30 + 5
+
+
+def test_the_gateways_run_on_different_nodes_if_they_can():
+    """A cluster with one node must still start both."""
+    assert pod("gateway")["topologySpreadConstraints"] == [{
+        "maxSkew": 1, "topologyKey": "kubernetes.io/hostname",
+        "whenUnsatisfiable": "ScheduleAnyway",
+        "labelSelector": {"matchLabels": {"app": "gateway"}}}]
 
 
 def test_probes(name):
@@ -102,7 +110,7 @@ def test_a_waiting_gateway_is_not_killed():
 
 
 def test_the_liveness_probe_outlasts_a_try():
-    """Twice the 60 s for a config, and twice up to 30 s more: "Restarts and probes" in
+    """Twice the 60 s for a config, and twice the 30 s for a stop: "Restarts and probes" in
     gateway/README.md. The first failure can come right at the start of the try."""
     probe = container("gateway")["livenessProbe"]
     assert probe["periodSeconds"] * (probe["failureThreshold"] - 1) > 180

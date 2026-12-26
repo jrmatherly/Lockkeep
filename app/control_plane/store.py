@@ -43,10 +43,10 @@ STALE_CLAIM = "5 minutes"
 # pod_status windows. A live pod can go quiet between two active polls for
 # POLL_SECONDS + apply + POLL_SECONDS (+ a dead-child ready wait at the next tick): the
 # apply worst case is a candidate that hangs AND whose restore hangs, 2 x READY_TIMEOUT
-# + 31 s -- ~4.5 min at the supervisor's 30/60 defaults,
-# ~8 min at its 130 ceiling (gateway/supervisor.py main). A claim and a good report refresh
-# seen_at too, so back-to-back publishes don't add up. Past STALE_POD
-# a row is no longer evidence of what the fleet serves; /config says `stale` and stops
+# + 2 x STOP_TIMEOUT + 12 s -- ~5 min at the supervisor's 30/60/30 defaults,
+# ~8 min when the two add up to their limit of 140 (gateway/supervisor.py main). A claim
+# and a good report refresh seen_at too, so back-to-back publishes don't add up. Past
+# STALE_POD a row is no longer evidence of what the fleet serves; /config says `stale` and stops
 # judging its sha. Pruning is a SEPARATE, longer window: a replica that serves but
 # cannot reach the console (401 after a token change, a network policy edit) stays Ready, and its
 # stale row on its last sha is the only place that shows it. Prune bounds clutter from
