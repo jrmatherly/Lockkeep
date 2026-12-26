@@ -97,7 +97,7 @@ For Microsoft Entra ID, Keycloak and Pocket ID, [the provider guide](providers.m
 | Okta, custom authorization server | Your Okta address and the server's path, such as `/oauth2/default` at the end | Have the server put `email` and `groups` in the ID token. The same page of Okta describes it. Also see the note about Okta below | Untested |
 | Google Workspace | The page knows it | Google doesn't send groups. Create a service account with [domain-wide delegation](https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation) for the scope that the page shows, and paste its key file. Also enter the email address of a Workspace administrator | Untested |
 | Keycloak | The Keycloak address, followed by `/realms/<realm>` | Use roles. Turn on **Add to ID token** in the mapper for the roles. For realm roles, the groups claim is `/realm_access/roles`. See [Keycloak](providers.md#keycloak) | Tested |
-| Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked. See [Pocket ID](providers.md#pocket-id) | Tested, with an imported config |
+| Pocket ID | The `APP_URL` of Pocket ID | Nothing. During sign-in, leave `groups` ticked. See [Pocket ID](providers.md#pocket-id) | Tested |
 | Dex | Choose **Another provider**. The address is Dex's `issuer` | Enter the scopes `openid profile email offline_access groups` | Tested |
 | Any other | Choose **Another provider**. The address is the part before `/.well-known/openid-configuration` | The provider must send `email` and the person's groups | Untested |
 
