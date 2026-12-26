@@ -137,7 +137,8 @@ see which file that is. So **Saved files** doesn't count this use, and lets you 
 A new model provider needs a key that the document doesn't have yet, and so does a new sign-in provider. Write the name
 of a file that doesn't exist yet into the config, and then paste the key:
 
-1. On **Gateway config**, open the active version. Copy its YAML without the `managed:` block, and make your change.
+1. On **Gateway config**, open the active version. Copy its YAML and make your change. If the version has a `policy`
+   section, leave out the `managed:` block. Otherwise keep the block, because it holds your policies.
 2. In place of the key, write a name of your own and eight zeros. The name can have lowercase letters, digits and `_`,
    at most 40 characters:
 
@@ -229,12 +230,59 @@ From version 2.1.352, Claude Code starts on the newest Opus in this list, and ta
 count only rows with an ID that the gateway knows. Keep newer models first, or Claude Code can skip them. To choose other versions, use **Model pins** on Managed policy. Without a pin, Claude Code
 takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-in models, and `fable` as Fable 5. It uses
 `haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
-have, and check the pins after you add a provider.
+have, and check the pins after you add a provider. Claude Code in Claude Desktop ignores these pins.
+[Offer only the models that your provider has](#offer-only-the-models-that-your-provider-has) says what to do.
 
 A pin to a model that is neither in this list nor built into the gateway gets a warning, because each request for it
 fails. Opus 5.6 and Sonnet 5.6 aren't built in, so
 [add them here first](https://code.claude.com/docs/en/claude-apps-gateway-config#offer-a-later-opus-or-sonnet). While
 `auto_include_builtin_models` is `false`, the console refuses a pin that isn't in this list.
+
+### Offer only the models that your provider has
+
+The gateway offers its built-in models beside the rows of this page. If none of your providers has one of them, each
+request for it fails, and a background task fails without an error. In Claude Desktop, a pin doesn't prevent that,
+because [variables from a policy can't choose the model there](https://code.claude.com/docs/en/desktop#managed-settings).
+To prevent it, offer only your own list:
+
+1. On **Managed policy**, look at **Model pins**. If a pin names a model that your provider doesn't have, choose one
+   that it has, or clear all fields of that row. [Publish](publish-runbook.md) that version first. A version without a
+   `policy` section has its pins in the `managed:` block, under `env`. Change them there in step 3.
+2. On [Gateway config](#gateway-config), open the active version, copy its YAML and paste it into the import box. If the
+   version has a `policy` section, as every version that the setup makes, delete the whole `managed:` block, because the
+   console writes it. **Otherwise keep the block, or your policies are gone.**
+3. Set `auto_include_builtin_models: false`, and list under `models` each model that your provider has, newer ones
+   first. The list needs every pinned model, or the console refuses it. Include `claude-sonnet-5` for Auto mode if
+   your provider has it:
+
+   ```yaml
+   auto_include_builtin_models: false
+   models:
+     - id: claude-opus-5-6
+       upstream_model:
+         anthropic: claude-opus-5-6
+     - id: claude-sonnet-5
+       upstream_model:
+         anthropic: claude-sonnet-5
+     - id: claude-haiku-5-5
+       upstream_model:
+         anthropic: claude-haiku-5-5
+     - id: claude-fable-5-2
+       upstream_model:
+         anthropic: claude-fable-5-2
+   ```
+
+   `anthropic` is the `name` of your provider. The example has the two models that the setup pins for Anthropic's API.
+4. Select **Save draft**, and publish the new version.
+
+If the list has no Haiku 4.5, Claude Code from version 2.1.354 uses
+[the newest Haiku in it](https://code.claude.com/docs/en/llm-gateway-protocol#requests-and-defaults-by-connection-method)
+for background tasks. Versions 2.1.295 to 2.1.353 use the main model, which costs more.
+
+**`fable` in Claude Desktop always means `claude-fable-5`.** If your provider has that model, add a row for it. Without
+the row, each message fails with an error after somebody chooses `fable` there.
+
+The gateway no longer adds a new model by itself. Add a row when you want to offer one.
 
 ## Managed policy
 
