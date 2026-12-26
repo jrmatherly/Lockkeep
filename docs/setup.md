@@ -235,8 +235,13 @@ This needs Claude Code 2.1.295 or later, and `claude --version` shows yours. If 
 settings of your computer, Claude Code ignores these two settings in your own file. The administrator then has to
 set them.
 
-Start Claude Code in the same terminal, enter `/login`, press Enter, and sign in. Then send a message. To use the
-gateway every day, put the two settings into `~/.claude/settings.json` instead. Anthropic describes how to
+Start Claude Code in the same terminal. With a new folder, it first asks for a text style, and then shows the gateway's
+address. Press Enter there, and sign in. If you see the usual prompt instead, enter `/login` first. With an `https://`
+address, Claude Code also shows the start of the certificate's fingerprint and asks whether you trust it. Then send a
+message.
+
+To use the gateway every day, put the two settings into `~/.claude/settings.json`. Open a new terminal, start Claude
+Code, and enter `/login`, because each folder has its own sign-in. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
 
 **Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add

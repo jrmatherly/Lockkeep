@@ -403,6 +403,8 @@ class Supervisor:
             try:
                 self.child.wait(timeout=self.stop_seconds)
             except subprocess.TimeoutExpired:
+                self.log(f"supervisor: the gateway didn't stop within {self.stop_seconds}s "
+                         "(STOP_TIMEOUT_SECONDS); killing it, which cuts its open requests")
                 self.child.kill()
                 self.child.wait()
 

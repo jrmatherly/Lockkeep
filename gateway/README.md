@@ -103,8 +103,21 @@ To give long answers more time, raise these values together:
    take it.
 3. The time that the container gets, longer again: `terminationGracePeriodSeconds` on Kubernetes, which also has to
    cover the `preStop` command, or `stop_grace_period` in Docker Compose. Such as `75`.
-4. On Kubernetes, the liveness probe, which has to last for twice the sum of both timeouts. For these values, set its
-   `failureThreshold` to `27`.
+4. On Kubernetes, the liveness probe, which has to last for twice the sum of both timeouts, plus 12 seconds. For
+   these values, set its `failureThreshold` to `28`.
+
+On Kubernetes, set them in a patch for the Deployment `gateway`, as in
+[Write your settings](../docs/kubernetes.md#2-write-your-settings). With Docker Compose, `.env` doesn't reach the
+gateway. Create the file `compose.override.yaml` beside `compose.yaml`, and run `./install.sh`:
+
+```yaml
+services:
+  gateway:
+    environment:
+      CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS: "60000"
+      STOP_TIMEOUT_SECONDS: "65"
+    stop_grace_period: 75s
+```
 
 While a gateway stops, it takes no new requests. So more time also means that a change of the config takes longer to
 arrive. With one replica, nobody can start a request meanwhile.
