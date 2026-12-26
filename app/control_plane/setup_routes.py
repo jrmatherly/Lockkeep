@@ -82,6 +82,9 @@ KEY_NAMES = {"client_secret": "Client secret", "api_key": "API key",
 KEY_FIELD = "paste_"
 KEY_MIN = 8      # a shorter one would black out half of an error text that is searched for keys
 
+WITHOUT_FORM = ("Nothing was saved. This address only takes a form, and your browser opened it "
+                "without one. That can happen when a sign-in in front of the console has ended. "
+                "Enter your change and send it again.")
 WRONG_ORIGIN = ("This form didn't come from the console's own address, so the console did "
                 "nothing. Open it at the address in its PUBLIC_URL setting, or at localhost on "
                 "the computer that runs it.")
@@ -787,6 +790,10 @@ async def proof(request: Request):
 
 @router.get("/{step}", dependencies=[Depends(require_setup)])
 async def step_page(request: Request, step: str):
+    if step == "unlock":                         # the address of a form, opened without it
+        return RedirectResponse("/setup", status_code=303)
+    if step in ("back", "publish"):
+        return await _finish_page(request, error=WITHOUT_FORM)
     if step not in _steps(request):
         raise HTTPException(404)
     return _step_page(request, step, *await _answers(request))

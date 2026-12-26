@@ -33,7 +33,7 @@
     <h2>Versions</h2>
     {% if versions %}<span class="text-secondary">{{ versions | length }} shown{% if versions_total > versions | length %} of {{ versions_total }} &middot; <a href="/config?versions=all&changes={{ 'all' if all_changes }}#versions">Show all</a>{% elif all_versions and versions_total > rows_shown %} &middot; <a href="/config?changes={{ 'all' if all_changes }}#versions">Show latest {{ rows_shown }}</a>{% endif %}</span>{% endif %}
   </div>
-  <div class="container__body" style="padding:0;">
+  <div class="container__body container__body--flush">
     {% if versions %}
     <table class="data-table data-table--stack">
       <thead>
@@ -89,7 +89,7 @@
     <h2>Gateway pods</h2>
     <span class="text-secondary">What each replica serves</span>
   </div>
-  <div class="container__body" style="padding:0;">
+  <div class="container__body container__body--flush">
     {% if pods %}
     <table class="data-table data-table--stack">
       <thead><tr><th>Pod</th><th>Serving</th><th>State</th><th>Last poll</th></tr></thead>
@@ -143,7 +143,7 @@
     <h2>Recent changes</h2>
     <span class="text-secondary">Mutations only &mdash; reads are never recorded{% if audit %} &middot; {{ audit | length }} shown{% if changes_total > audit | length %} of {{ changes_total }} &middot; <a href="/config?changes=all&versions={{ 'all' if all_versions }}#changes">Show all</a>{% elif all_changes and changes_total > rows_shown %} &middot; <a href="/config?versions={{ 'all' if all_versions }}#changes">Show latest {{ rows_shown }}</a>{% endif %}{% endif %}</span>
   </div>
-  <div class="container__body" style="padding:0;">
+  <div class="container__body container__body--flush">
     {% if audit %}
     <table class="data-table data-table--stack">
       <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Version</th><th>Detail</th></tr></thead>

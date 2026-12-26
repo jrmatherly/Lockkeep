@@ -267,8 +267,13 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
             "Managed policy - permissions.deny (bare tool names)")
     if (document_mcp(document) or {}).get("grants"):
         desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
-    for fragment, label in (("base", "base fragment"), ("security", "20-security (raw)"),
-                            ("mcp", "30-mcp (raw)"), ("otel", "40-otel (raw)")):
+    for key in policy.get("base") or {}:
+        in_form = key in ("requiredMinimumVersion", "minimumVersion", "autoUpdatesChannel",
+                          "companyAnnouncements")
+        cli[key] = "Managed policy - " + ("Announcements & floors" if in_form
+                                          else "Base settings (raw)")
+    for fragment, label in (("security", "20-security (raw)"), ("mcp", "30-mcp (raw)"),
+                            ("otel", "40-otel (raw)")):
         for key in policy.get(fragment) or {}:
             cli[key] = f"Managed policy - {label}"
     if policy.get("gateway_env"):           # the render merges every `env`

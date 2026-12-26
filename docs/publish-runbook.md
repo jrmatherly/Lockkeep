@@ -54,7 +54,7 @@ signed in with the new settings yet. Your session still works, and it is your wa
 1. Wait until **Gateway pods** shows the new version and `active` for every replica. Before that, a sign-in proves
    nothing. A replica is also `behind` when it shows the active version, but the console gave it another one and it
    hasn't said yet which one it runs. A `stale` one is probably gone and doesn't count, but at least one must be
-   `active`.
+   `active`. A try that begins during the sign-in makes it not count, even if somebody stops that try.
 2. Select **Test sign-in**, and sign in. If it works, the message goes away. If it gives you none of the admin groups,
    or the gateway refuses you, you stay signed in as before, and the page says what happened. If the page says that
    the sign-in doesn't count yet, do what it says and test again.

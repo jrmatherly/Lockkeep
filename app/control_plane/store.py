@@ -287,12 +287,15 @@ class Store:
     async def settled_version(self) -> dict | None:
         """The active version, when at least one replica isn't stale, and each of those runs it and
         can't run another config. See `may_differ` in `record_pod` and `claim_candidate`. A replica
-        that tries a candidate counts even when it is stale: it may still run the candidate."""
+        that tries a candidate counts even when it is stale: it may still run the candidate.
+        `last_claim` changes with each try, so a try that ended between two calls shows."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "WITH live AS (SELECT current_sha, may_differ FROM control_plane.pod_status "
                 f"WHERE seen_at >= now() - interval '{STALE_POD}') "
-                "SELECT * FROM control_plane.config_versions active WHERE state = 'active' "
+                "SELECT *, (SELECT max(id) FROM control_plane.audit_events "
+                "WHERE action = 'canary_claim') AS last_claim "
+                "FROM control_plane.config_versions active WHERE state = 'active' "
                 "AND EXISTS (SELECT 1 FROM live) AND NOT EXISTS (SELECT 1 FROM live "
                 "WHERE may_differ OR current_sha IS DISTINCT FROM active.rendered_sha) "
                 "AND NOT EXISTS (SELECT 1 FROM control_plane.config_versions "

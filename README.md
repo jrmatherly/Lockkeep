@@ -93,6 +93,8 @@ The guides:
 | `SETUP_TOKEN` | no | The code that opens the setup pages, of a new install and of a repair with `SETUP_REOPEN`, with at least 16 characters. Without it, the console makes a new code at each start and writes it to its log while the setup is open |
 | `SETUP_REOPEN` | no | A new value, such as today's date, opens a finished setup again at the next start, to repair the sign-in and the admin groups, or to go back to an earlier version. The setup code opens the pages. When the gateway accepts an admin, the console stores the value, and the same one opens nothing again. See [Get back in](docs/setup.md#get-back-in) |
 | `GROUP_NAMES` | no | Display names for group IDs, as JSON |
+| `HOST`, `PORT` | no | Where the console listens: `0.0.0.0` and `8080`. The image's health check always asks port 8080 |
+| `DEVICE_POLL_INTERVAL_SECONDS` | no | The seconds between two checks of a running sign-in, when the gateway names no interval: 5 |
 
 Run one copy of the console, because a sign-in that is in progress is kept in its memory. Keep the console on
 a private network.

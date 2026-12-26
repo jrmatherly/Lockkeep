@@ -265,7 +265,7 @@
       {% for m in models %}
       <li>
         <div><strong>{{ m.label }}</strong> <span class="mono">{{ m.id }}</span><br>{% for name, id in m.upstream_model.items() %}<span class="text-secondary">{{ name }}:</span> <span class="mono">{{ id }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
-        <form method="post" action="/setup/providers"><input type="hidden" name="action" value="remove_model"><input type="hidden" name="id" value="{{ m.id }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ m.label }}">Remove</button></form>
+        <form method="post" action="/setup/providers" data-confirm="Remove {{ m.label }} from the setup?"><input type="hidden" name="action" value="remove_model"><input type="hidden" name="id" value="{{ m.id }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ m.label }}">Remove</button></form>
       </li>
       {% endfor %}
     </ul>

@@ -22,20 +22,20 @@
 <div class="container">
   <div class="container__header"><h2>Catalog</h2><span class="text-secondary">one row per model</span></div>
   <div class="container__body">
-    <table class="data-table catalog-table">
+    <table class="data-table data-table--stack catalog-table">
       <thead><tr><th>Model</th><th>Label</th><th>ID at each provider</th><th></th><th></th></tr></thead>
       <tbody>
       {% for r in rows %}
         <tr>
-          <td class="mono">{{ r.id }}</td>
-          <td>
+          <td class="mono" data-label="Model">{{ r.id }}</td>
+          <td data-label="Label">
             <form method="post" action="/config/models/relabel{{ v }}" class="flex-row">
               <input type="hidden" name="model_id" value="{{ r.id }}">
               <input type="text" name="label" value="{{ r.label }}" required>
               <button type="submit" class="btn btn--small">Relabel</button>
             </form>
           </td>
-          <td>
+          <td data-label="ID at each provider">
             {% if upstreams %}
             {% set row = loop.index %}
             <form method="post" action="/config/models/map{{ v }}" class="flex-row provider-ids" aria-label="IDs of {{ r.id }}">
@@ -52,12 +52,12 @@
             {% endif %}
           </td>
           <td>
-            {% if not loop.first %}
+            {%- if not loop.first %}
             <form method="post" action="/config/models/promote{{ v }}">
               <input type="hidden" name="model_id" value="{{ r.id }}">
               <button type="submit" class="btn btn--small">Make default</button>
             </form>
-            {% endif %}
+            {% endif -%}
           </td>
           <td>
             <form method="post" action="/config/models/remove{{ v }}" data-confirm="Remove {{ r.id }} from the catalog?">

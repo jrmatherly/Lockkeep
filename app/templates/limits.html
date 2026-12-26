@@ -31,7 +31,7 @@
         <div class="form-field" id="group-field" style="flex:1; display:none;">
           <label for="rbac_group_id">Group ID</label>
           <input type="text" id="rbac_group_id" name="rbac_group_id" placeholder="Group, as the sign-in token has it">
-          <div class="form-field__hint">Each member can spend up to this cap. The group doesn't share one amount. Enter the ID from the Groups page: a group name, or an object ID with the groups of Entra. It must match the sign-in token exactly.</div>
+          <div class="form-field__hint">Each member can spend up to this cap. This cap isn't a shared amount. Enter the ID from the Groups page: a group name, or an object ID with the groups of Entra. It must match the sign-in token exactly.</div>
         </div>
         <div class="form-field" id="user-field" style="flex:1; display:none;">
           <label for="user_id">User's OIDC sub</label>
@@ -63,7 +63,7 @@
   <div class="container__header">
     <h2>Configured caps</h2>
   </div>
-  <div class="container__body" style="padding:0;">
+  <div class="container__body container__body--flush">
     {% if limits %}
     <table class="data-table">
       <thead>
@@ -84,6 +84,9 @@
         {% else %}
           {% set scope_label = limit.scope.user_id %}
         {% endif %}
+        {% set pooled = limit.pooled_budget or none %}
+        {% set cents = pooled.amount | int(-1) if pooled is mapping else -1 %}
+        {% set pool = pooled and (("$%.2f" | format(cents / 100) if cents >= 0 else "unknown amount") ~ (", paused" if pooled is mapping and pooled.paused else "")) %}
         <tr>
           <td>
             {% if limit.scope.type == 'organization' %}
@@ -105,6 +108,7 @@
             {% else %}
               ${{ '%.2f' | format(limit.amount | int / 100) }}
             {% endif %}
+            {% if pool %}<br><span class="text-secondary">shared budget {{ pool }}</span>{% endif %}
           </td>
           <td>
             <div class="flex-row" style="justify-content:flex-end;">
@@ -122,7 +126,7 @@
                  handlers entity-decode before JS parses -- a quote would
                  break the handler or worse. dataset reads are inert. #}
               <form method="post" action="/spend/limits/{{ limit.id }}/delete" style="display:inline;"
-                data-confirm-scope="{{ scope_label }}">
+                data-confirm-scope="{{ scope_label }}"{% if pool %} data-confirm-pool="{{ pool }}"{% endif %}>
                 <button class="btn btn--danger btn--small" type="submit">Delete</button>
               </form>
             </div>

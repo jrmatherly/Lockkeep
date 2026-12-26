@@ -170,14 +170,54 @@
   // admin-supplied (user_id, GROUP_NAMES) and inline handlers entity-decode before the JS
   // parser runs, so a quote in a label would break -- or inject into -- the handler.
   document.querySelectorAll("form[data-confirm-scope]").forEach(function (form) {
+    var pool = form.dataset.confirmPool;
     askFirst(form, "Delete the " + form.dataset.confirmScope + " cap?", "The next cap that " +
-      "covers these people then applies, or none if there isn't one.");
+      "covers these people then applies, or none if there isn't one." +
+      (pool ? " The group's shared budget (" + pool + ") is deleted too." : ""));
   });
 
   // The first question of the text is the title.
   document.querySelectorAll("form[data-confirm]").forEach(function (form) {
     var parts = form.dataset.confirm.match(/^([^?]*\?)?\s*([^]*)$/);
     askFirst(form, parts[1] || "Are you sure?", parts[2]);
+  });
+
+  // A long text would be lost if the sign-in, here or in front of the console, had ended: the
+  // browser would open a sign-in page instead. So ask for this page first, and keep the text.
+  document.querySelectorAll('form[method="post"]').forEach(function (form) {
+    if (!form.querySelector("textarea")) return;
+    var note = null;
+    var waiting = false;
+    form.addEventListener("submit", function (ev) {
+      if (ev.defaultPrevented) return;            // the question comes first
+      ev.preventDefault();
+      if (waiting) return;                        // the second click of a double click
+      waiting = true;
+      fetch(location.pathname + location.search,
+        { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10000) })
+        .then(function (r) {
+          if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403) return "ended";
+          return r.ok ? "" : "the console answered with an error (" + r.status + ")";
+        }, function () { return ""; })            // no answer: the browser says so itself
+        .then(function (problem) {
+          waiting = false;
+          if (note) note.remove();
+          if (!problem) return form.submit();     // no event, so nothing asks again
+          note = document.createElement("div");
+          note.className = "alert alert--error";
+          note.setAttribute("role", "alert");
+          var setup = location.pathname.startsWith("/setup/");      // a code opens it, no sign-in
+          var link = ' <a href="' + (setup ? "/setup" : "/") + '" target="_blank" rel="noopener">' +
+            (setup ? "Unlock it" : "Sign in") + " in a new tab</a>, then come back and send it again.";
+          if (problem === "ended") {
+            problem = setup ? "the setup is locked again" : "your sign-in has ended";
+          } else {
+            link = " Try again in a moment.";
+          }
+          note.innerHTML = "Nothing was sent, because " + problem + ". Your text is still here." + link;
+          form.appendChild(note);
+        });
+    });
   });
 
   // A slow form that costs something: a second click would send it again.

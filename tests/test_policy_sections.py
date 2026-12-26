@@ -123,3 +123,14 @@ def test_a_blank_lane_field_removes_the_setting():
     assert cli["set"] == p["lanes"]["gateway"]["cli"]["set"]
     assert section_form(out, "lane")["resource_attributes"] == ""
     assert apply_section(out, "lane", defaultdict(str, section_form(out, "lane"))) == out
+
+
+def test_the_raw_base_section_sets_what_no_form_has():
+    import json
+
+    from app.control_plane.starter import starter_sections
+    policy = starter_sections({})["policy"]
+    value = {**policy["base"], "requiredMaximumVersion": "2.1.355"}
+    saved = apply_section(policy, "base_raw", {"json": json.dumps(value)})
+    assert saved["base"] == value and saved == {**policy, "base": value}
+    assert json.loads(section_form(saved, "base_raw")["json"]) == value

@@ -544,3 +544,20 @@ def test_a_name_with_another_version_than_the_id_is_refused(model, name):
         p["gateway_env"][var + suffix] = name
         with pytest.raises(PolicyError, match=f"{var}{suffix} breaks the triple"):
             validate_policy(p)
+
+
+@pytest.mark.parametrize("path,value,message", [
+    ("base.companyAnnouncements", [1], "base.companyAnnouncements must be a list of texts"),
+    ("lanes.gateway.cli.set.companyAnnouncements", ["a", None],
+     "lanes.gateway.cli.set.companyAnnouncements must be a list of texts"),
+    ("base.autoUpdatesChannel", 3, "base.autoUpdatesChannel must be text"),
+])
+def test_a_raw_section_cannot_store_what_the_forms_cannot_show(path, value, message):
+    with pytest.raises(PolicyError, match=message):
+        validate_policy(mutate(path, value))
+
+
+def test_the_warning_about_wsl_says_where_the_setting_counts():
+    [warning] = [w for w in policy_warnings(mutate("base.wslInheritsWindowsSettings", False), None)
+                 if "wslInheritsWindowsSettings" in w]
+    assert "exported files" in warning and "ignores it from the gateway" in warning

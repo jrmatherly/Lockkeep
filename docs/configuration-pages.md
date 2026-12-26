@@ -231,6 +231,11 @@ takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-i
 `haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
 have, and check the pins after you add a provider.
 
+A pin to a model that is neither in this list nor built into the gateway gets a warning, because each request for it
+fails. Opus 5.6 and Sonnet 5.6 aren't built in, so
+[add them here first](https://code.claude.com/docs/en/claude-apps-gateway-config#offer-a-later-opus-or-sonnet). While
+`auto_include_builtin_models` is `false`, the console refuses a pin that isn't in this list.
+
 ## Managed policy
 
 A version that began as an import, and not in the setup, has no `policy` section. **Start with recommended settings**
@@ -239,8 +244,8 @@ model list. Without one, they get the newest if every provider is Anthropic's AP
 otherwise. If the document has a hand-written `managed` block, the button replaces it, so
 copy what you want to keep first.
 
-The typed sections cover the common edits. The sections marked **raw** take JSON, for most other
-settings.
+The typed sections cover the common edits. The sections marked **raw** take JSON, for the other
+settings that the console accepts.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
   such as `WebFetch`, also turns that tool off in Claude Desktop.
@@ -248,6 +253,9 @@ settings.
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
 - **Gateway lane** sets values that the gateway serves instead of the ones above.
+- **Base settings (raw)** has three keys without a field: `parentSettingsBehavior`, `requiredMaximumVersion` and
+  `wslInheritsWindowsSettings`. The last one works only in the exported files on Windows. Claude Code
+  [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
 - Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
 
 A version's page has a link that downloads the settings as files.
@@ -324,11 +332,19 @@ tab,
 [usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs).
 Publish such a version only if you trust each of those programs.
 
+Another warning says that `enabledPlugins` turns on a plugin for everyone. A plugin can bring hooks and MCP servers, and
+`allowManagedHooksOnly` [doesn't stop the hooks of such a plugin](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+The console can't see what a plugin holds. Have the marketplace
+[pin each plugin to a commit](https://code.claude.com/docs/en/plugin-marketplaces) with `sha`, because the address of a
+marketplace takes only a branch or a tag.
+
 The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries
 the version.
 
 ## Before you save
 
+- **Your sign-in can end while you type.** A page with a large text box checks this before it sends the form. If the
+  sign-in has ended or the console answers with an error, your text stays on the page, and you can send it again later.
 - **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
   on the newest draft when nothing is published. After a save it stays on the new draft.
 - **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A

@@ -398,7 +398,9 @@ def test_the_answers_lead_from_step_to_step_and_survive_a_restart(first_run):
 def test_an_unknown_step_is_not_there(first_run):
     with client() as c:
         unlock(c)
-        assert c.get("/setup/publish").status_code == c.post("/setup/nothing").status_code == 404
+        assert c.get("/setup/nothing").status_code == c.post("/setup/nothing").status_code == 404
+        r = c.get("/setup/unlock")                           # opened without its form
+        assert (r.status_code, r.headers["location"]) == (303, "/setup")
 
 
 @requires_db
@@ -2599,3 +2601,13 @@ def test_a_lost_race_of_the_way_back_says_so(mistaken, monkeypatch):
         unlock(c)
         monkeypatch.setattr(c.app.state.store, "submit_candidate", lost)
         assert "became the candidate first" in refused(go_back(c, 1))
+
+
+def test_a_form_of_the_last_page_opened_without_its_form_says_so(first_run):
+    with client() as c:
+        for form in ("publish", "back"):
+            assert location(c.get(f"/setup/{form}")) == "/setup"      # locked
+        unlock(c)
+        for form in ("publish", "back"):
+            r = c.get(f"/setup/{form}")
+            assert r.status_code == 422 and "Nothing was saved." in r.text, form

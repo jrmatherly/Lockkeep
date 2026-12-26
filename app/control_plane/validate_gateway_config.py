@@ -64,6 +64,15 @@ ADDRESSES = ("ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT")
 MCP_REFUSED_TRANSPORTS = ("stdio",)
 MCP_REFUSED_KEYS = frozenset({"headers", "headersHelper", "envHelper", "command"})
 AUTO_MODE_MODEL = "claude-sonnet-5"
+# The models that this version of the gateway serves without a row in `models`, each one measured.
+BUILTIN_MODELS_OF = "2.1.355"
+BUILTIN_MODELS = frozenset("""
+    claude-opus-4 claude-opus-4-1 claude-opus-4-5 claude-opus-4-6 claude-opus-4-7 claude-opus-4-8
+    claude-opus-5 claude-opus-5-5 claude-sonnet-4 claude-sonnet-4-5 claude-sonnet-4-6
+    claude-sonnet-5 claude-sonnet-5-5 claude-haiku-4-5 claude-haiku-5-5 claude-fable-5
+    claude-fable-5-1 claude-fable-5-2 claude-3-7-sonnet claude-3-5-haiku claude-3-5-sonnet
+""".split())
+MODEL_ALIASES = ("default", "best", "fable", "sonnet", "opus", "haiku", "opusplan", "inherit")
 HAIKU = "claude-haiku-4-5"                       # a 200K model
 SUFFIX = "[1m]"
 # Before this Claude Code, an ID that it doesn't recognize gets a 200K window without the suffix.
@@ -780,6 +789,12 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
              "session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and "
              "Claude Desktop's Code tab, usually apply them without asking")
 
+    plugins = settings.get("enabledPlugins")
+    if isinstance(plugins, dict) and any(plugins.values()):
+        warn(f"{here}.enabledPlugins turns on plugins for everyone. A plugin can bring hooks and "
+             "MCP servers, which run programs on people's computers, also with "
+             "allowManagedHooksOnly. Check that the marketplace pins each plugin to a commit")
+
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):
         if key in settings and not (isinstance(floor, str) and SEMVER.fullmatch(floor)):
@@ -829,9 +844,22 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
             warn(f"{here}.env.{shown(key)} has no {SUFFIX}, and Claude Code before "
                  f"{'.'.join(map(str, BARE_DEFAULT_FLOOR))} can then use a 200K window. Add the "
                  "suffix or raise requiredMinimumVersion")
-        if (d.get("auto_include_builtin_models") is False
-                and value.removesuffix(SUFFIX) not in served):
+        if value.removesuffix(SUFFIX) in served:
+            continue
+        if d.get("auto_include_builtin_models") is False:
             refuse(f"{here}.env.{shown(key)} names a model that is not in models")
+        elif not _is_built_in(value.removesuffix(SUFFIX)):
+            warn(f"{here}.env.{shown(key)} names a model that isn't in models, and gateway "
+                 f"{BUILTIN_MODELS_OF} doesn't have it built in, so requests for it fail. Add it "
+                 "on Model catalog")
+
+
+def _is_built_in(model: str) -> bool:
+    """The gateway also takes the spellings of Bedrock in the US and of Google Cloud, measured
+    too. Claude Code replaces an alias by itself."""
+    name = re.sub(r"^(us\.)?anthropic\.", "", model)
+    name = re.sub(r"([-@]\d{8}(-v\d+(:\d+)?)?|-v\d+)$", "", name)
+    return name in BUILTIN_MODELS or model in MODEL_ALIASES
 
 
 def _yaml(value) -> str:
