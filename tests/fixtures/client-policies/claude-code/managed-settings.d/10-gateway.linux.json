@@ -28,5 +28,5 @@
     "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH": "1",
     "CLAUDE_CODE_SKIP_MANTLE_AUTH": "1"
   },
-  "apiKeyHelper": "$HOME/.ai-gateway/your-token-helper.sh"
+  "apiKeyHelper": "$HOME/.example-gateway/your-token-helper.sh"
 }

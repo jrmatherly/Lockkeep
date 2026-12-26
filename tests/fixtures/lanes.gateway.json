@@ -14,9 +14,9 @@
     ],
     "set": {
       "companyAnnouncements": [
-        "Welcome to Claude Code at Example. This device is connected to the Claude apps gateway — run /login and sign in once with your work account. All model traffic still routes through our enterprise AI Gateway.",
+        "Welcome to Claude Code at Example. This device is connected to the Claude apps gateway — run /login and sign in once with your work account.",
         "Security: never paste API keys, passwords, or customer PII into prompts, and review every suggested command before you run it.",
-        "Models: Opus / Sonnet / Haiku are pre-pinned (also: claude-fable-5). The gateway serves Anthropic-native models only; the model list is curated by policy — ask IT to add others."
+        "Models: Opus / Sonnet / Haiku are pre-pinned (also: claude-fable-5). The model list is curated by policy — ask IT to add others."
       ],
       "minimumVersion": "2.1.198",
       "requiredMinimumVersion": "2.1.198"

@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-# FROZEN snapshot, never refreshed: these fragments, lanes.gateway.json and gateway.full.yaml
-# are one consistent set, pinned together by test_policy_merge.py's served-block equality.
+# These fragments, lanes.gateway.json, fleet/policy.json and gateway.full.yaml are one consistent
+# set, so change them together. test_policy_merge.py checks that the first three render the
+# `managed` block of gateway.full.yaml.
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "client-policies"
 
 JSON_FILES = [
