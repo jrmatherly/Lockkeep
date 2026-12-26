@@ -143,7 +143,7 @@ def test_a_table_that_stacks_names_each_cell():
     assert "container-type: inline-size" in CSS
     assert re.search(r"^@container .*?content: attr\(data-label\)", CSS, re.M | re.S)
     tables = [(t.name, table) for t in TEMPLATES for table in
-              re.findall(r'<table class="data-table data-table--stack.*?</table>',
+              re.findall(r'<table[^>]*\bdata-table--stack.*?</table>',
                          t.read_text(), re.S)]
     assert len(tables) >= 12
     for name, table in tables:
@@ -152,9 +152,9 @@ def test_a_table_that_stacks_names_each_cell():
         assert re.findall(r'<td[^>]* data-label="([^"]*)"', table) == heads, name
 
 
-def test_a_table_with_a_button_stacks():
-    """A table that scrolls sideways hides its last column on a phone."""
+def test_a_table_with_an_action_stacks():
+    """A table that scrolls sideways hides its last column on a phone. Copying is no action."""
     for t in TEMPLATES:
         for table in re.findall(r"<table.*?</table>", t.read_text(), re.S):
-            if 'type="submit"' in table:
+            if re.search(r'class="btn\b', table):
                 assert "data-table--stack" in table, t.name
