@@ -225,8 +225,8 @@ The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or 
 It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
 exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
 
-From version 2.1.352, Claude Code starts on the newest Opus in this list, and takes `sonnet` as the newest Sonnet. Keep
-newer models first, or Claude Code can skip them. To choose other versions, use **Model pins** on Managed policy. Without a pin, Claude Code
+From version 2.1.352, Claude Code starts on the newest Opus in this list, and takes `sonnet` as the newest Sonnet. Both
+count only rows with an ID that the gateway knows. Keep newer models first, or Claude Code can skip them. To choose other versions, use **Model pins** on Managed policy. Without a pin, Claude Code
 takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-in models, and `fable` as Fable 5. It uses
 `haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
 have, and check the pins after you add a provider.

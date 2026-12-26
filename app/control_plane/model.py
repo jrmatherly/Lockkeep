@@ -274,14 +274,16 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
     if policy.get("gateway_env"):           # the render merges every `env`
         cli["env"] = _both(cli.get("env"), "Managed policy - 10-gateway env (raw)")
     if lane.get("cli", {}).get("set_env"):
-        cli["env"] = _both(cli.get("env"),
-                           "Managed policy - Gateway lane or Lanes (raw), cli set_env")
+        in_form = set(lane["cli"]["set_env"]) == {"OTEL_RESOURCE_ATTRIBUTES"}
+        cli["env"] = _both(cli.get("env"), "Managed policy - " + (
+            "Gateway lane" if in_form else "Lanes (raw), cli set_env"))
     if policy.get("api_key_helper"):
         cli["apiKeyHelper"] = "Managed policy - apiKeyHelper per OS (raw)"
     if policy.get("claude_md") is not None:
         cli["claudeMd"] = "Managed policy - Org CLAUDE.md"
     for key in lane.get("cli", {}).get("set", {}):
-        cli[key] = "Managed policy - Gateway lane or Lanes (raw), cli set"
+        in_form = key in ("requiredMinimumVersion", "minimumVersion", "companyAnnouncements")
+        cli[key] = "Managed policy - " + ("Gateway lane" if in_form else "Lanes (raw), cli set")
     return cli, desktop
 
 

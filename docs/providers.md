@@ -20,7 +20,7 @@ The provider gives you the values for the setup:
 | **Client secret** | The secret of that application. The setup stores it in a file, and no page shows it again |
 | **Groups claim** | The place in the token where the provider lists a person's groups or roles. Only **Keycloak** and **Another provider** ask for it |
 | **Scopes** | Only **Another provider** asks for it. Leave it blank for App Roles of Entra ID. In a repair, Pocket ID also appears as **Another provider**: keep the scopes that are there, because they have `groups` |
-| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens. Such a client also needs **Allow UserInfo with lightweight access token** in Keycloak, which Keycloak plans to remove |
+| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens. Such a client also needs Keycloak's option **Allow UserInfo with lightweight access token**, which is deprecated |
 | **Who may change settings**, in step 5 | The admin group, written exactly as the provider sends it |
 | **Who may use Claude**, in step 5 | Optional. Leave it blank until your first sign-in works. Blank means everybody who can sign in at the provider |
 
