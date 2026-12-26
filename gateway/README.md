@@ -15,14 +15,15 @@ one never becomes ready.
 | `FALLBACK_CONFIG_PATH` | no | A mounted `gateway.yaml` for a first start. The supervisor uses it only when the console answers without a config and no last-good file works. See [Start-up](#start-up) |
 | `LAST_GOOD_PATH` | no | Default `/tmp/last-good.yaml`. The last config that became ready. It must differ from `GATEWAY_CONFIG_PATH`. It survives a container restart, not a new pod |
 | `POLL_SECONDS` | no | Default 30. The time between two polls of the console |
-| `READY_TIMEOUT_SECONDS` | no | Default 60, at most 130. The time that a config has to become ready |
+| `READY_TIMEOUT_SECONDS` | no | Default 60. The time that a config has to become ready. Together with `STOP_TIMEOUT_SECONDS`, at most 145 |
+| `STOP_TIMEOUT_SECONDS` | no | Default 30. The time that the gateway has to stop. See [Stopping](#stopping) |
 | `BOOT_RETRY_MAX_SECONDS` | no | Default 30. The longest wait between two attempts to get a first config |
 | `GATEWAY_PORT` | no | Default 8080. The port that the supervisor checks for readiness |
 | `GATEWAY_CONFIG_PATH` | no | Default `/tmp/gateway.yaml`. The file that the gateway reads |
 | `CLAUDE_BIN` | no | Default `/usr/local/bin/claude` |
 | Every `${NAME}` in your `gateway.yaml` | yes | The gateway fills these in. `grep -oE '\$\{\w+\}'` over the rendered config lists them |
 
-Keep `POLL_SECONDS` at 30 if you raise `READY_TIMEOUT_SECONDS` toward 130. The console marks a replica
+Keep `POLL_SECONDS` at 30 if you raise these two times toward 145 together. The console marks a replica
 as `stale` after 10 minutes without a poll, and a config that hangs can use most of that time.
 
 ## Behavior
@@ -75,9 +76,9 @@ A restart replaces the gateway process inside the container. The pod's `restartC
 log or the **Gateway pods** table on the console's Gateway config page to see that a version arrived.
 
 A config that the gateway refuses makes it exit in under a second. A config that hangs keeps `/healthz`
-down for `READY_TIMEOUT_SECONDS` plus up to 30 seconds. It takes twice as long if the previous config hangs too,
-or at start-up the candidate. Give the liveness probe enough failures to cover that, or Kubernetes kills the pod
-in the middle of a try.
+down for `READY_TIMEOUT_SECONDS`, plus up to `STOP_TIMEOUT_SECONDS` for the old gateway. It takes twice as long
+if the previous config hangs too, or at start-up the candidate. Give the liveness probe enough failures to cover
+that, or Kubernetes kills the pod in the middle of a try.
 
 While a new pod waits for its first config, nothing answers on `/healthz`. Give it a startup probe that lasts as long
 as somebody may need for the setup, or the liveness probe kills the waiting pod.
@@ -90,9 +91,22 @@ writes its own lines, which start with `supervisor:`.
 
 ### Stopping
 
-The supervisor passes SIGTERM to the gateway and waits up to 15 seconds before it kills it. An idle
-gateway stops at once. The gateway lets open requests finish for up to 25 seconds
-(`CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS`), so the supervisor cuts a request that is still open after 15.
+The supervisor passes SIGTERM to the gateway and kills it after `STOP_TIMEOUT_SECONDS`. This happens when the
+container stops, and on each change of the config. An idle gateway stops at once. The gateway lets open requests
+finish for up to 25 seconds, and cuts the rest.
+
+To give long answers more time, raise three values together:
+
+1. `CLAUDE_GATEWAY_DRAIN_TIMEOUT_MS`, the gateway's own limit, such as `60000`.
+2. `STOP_TIMEOUT_SECONDS`, at least 5 seconds longer, such as `65`. The limit of 145 for the sum with
+   `READY_TIMEOUT_SECONDS` keeps a try of a version shorter than the 5 minutes after which another replica may
+   take it.
+3. The time that the container gets, longer again: `terminationGracePeriodSeconds` on Kubernetes, which also has to
+   cover the `preStop` command, or `stop_grace_period` in Docker Compose. Such as `75`.
+
+While a gateway stops, it takes no new requests. So more time also means that a change of the config takes longer to
+arrive. With one replica, nobody can start a request meanwhile. The liveness probe has to last for twice the sum of
+both timeouts.
 
 ### TLS
 

@@ -525,6 +525,61 @@ def test_stop_terminates_child(tmp_path):
     assert s.child.terminated
 
 
+@pytest.mark.parametrize("settings,killed", [({}, False), ({"stop_seconds": 20}, True)])
+def test_the_gateway_may_finish_its_open_requests(tmp_path, settings, killed):
+    """The gateway itself gives them 25 seconds."""
+    class Busy(FakeChild):
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            if self.exit_code is None and timeout < 26:
+                raise subprocess.TimeoutExpired("gateway", timeout)
+            self.exit_code = 0 if self.exit_code is None else self.exit_code
+            return self.exit_code
+
+    s = Harness(tmp_path).make(**settings)
+    child = s.child = Busy()
+    s.stop()
+    assert child.terminated and (child.exit_code == -9) == killed
+
+
+def run_main(monkeypatch, **env) -> supervisor.Supervisor:
+    started = []
+    monkeypatch.setattr(supervisor.Supervisor, "run_forever", lambda s: started.append(s))
+    monkeypatch.setattr(supervisor.signal, "signal", lambda *_: None)
+    for name in ("READY_TIMEOUT_SECONDS", "STOP_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {"CONTROL_PLANE_URL": "http://console:8080",
+                        "CONTROL_PLANE_TOKEN": "example", **env}.items():
+        monkeypatch.setenv(name, value)
+    supervisor.main()
+    return started[0]
+
+
+@pytest.mark.parametrize("env,seconds", [
+    ({}, 30),
+    ({"STOP_TIMEOUT_SECONDS": "85"}, 85),
+    ({"READY_TIMEOUT_SECONDS": "130", "STOP_TIMEOUT_SECONDS": "15"}, 15)])
+def test_the_stop_time_is_a_setting(monkeypatch, env, seconds):
+    assert run_main(monkeypatch, **env).stop_seconds == seconds
+
+
+@pytest.mark.parametrize("env", [
+    {"STOP_TIMEOUT_SECONDS": "86"}, {"READY_TIMEOUT_SECONDS": "116"},
+    {"READY_TIMEOUT_SECONDS": "131", "STOP_TIMEOUT_SECONDS": "15"}])
+def test_a_try_has_to_end_before_another_pod_may_take_it(monkeypatch, env):
+    """Each of the two counts twice, and the console gives a try 300 seconds."""
+    with pytest.raises(SystemExit, match="READY_TIMEOUT_SECONDS.*STOP_TIMEOUT_SECONDS.*145"):
+        run_main(monkeypatch, **env)
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_the_gateway_always_gets_time_to_stop(monkeypatch, value):
+    with pytest.raises(SystemExit, match="STOP_TIMEOUT_SECONDS"):
+        run_main(monkeypatch, STOP_TIMEOUT_SECONDS=value)
+
+
 def test_candidate_is_not_reapplied_while_report_is_unacked(tmp_path):
     """A lost report is retried, never re-canaried (that would restart the gateway each poll)."""
     h = Harness(

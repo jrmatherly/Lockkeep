@@ -37,7 +37,7 @@ You need these things:
 So nobody can give you a finished image, and you build it from Anthropic's download:
 
 ```bash
-git clone --branch v0.1.0rc1 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.0rc2 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 IMAGE=registry.example.com/gateway-supervisor:$(git rev-parse --short HEAD)
 docker build --platform linux/amd64 --label org.opencontainers.image.source= -t "$IMAGE" gateway
@@ -137,6 +137,9 @@ patches:
    The console gets ready. **Both gateway pods show `Running` and `0/1`, and that is right.** They have no config until
    the setup has published one, and wait for it. Their log says `no active version and no fallback`.
 
+   A tool that waits until everything is ready, such as Helm with `--wait`, Flux or Argo CD, reports the gateway as
+   failed until then, and may undo the install. Turn off its waiting for the gateway until the setup is done.
+
 4. Lead your two names to the Services `gateway` and `console`, both on port 8080, as
    [What your ingress must do](#what-your-ingress-must-do) says.
 5. Open `https://lockkeep.example.com/setup` and enter the setup code. It is the value of `SETUP_TOKEN` in
@@ -232,6 +235,8 @@ If the gateway signs in to your cloud with a role and has no key, connect that r
 | Both names | End HTTPS with a certificate that people's computers trust, and pass requests on to port 8080 of the Service |
 | Both names | Lead only to private addresses. Claude Code refuses a gateway with a public address |
 | The gateway | Write the address of each connection at the end of the `X-Forwarded-For` header. Don't only pass on what the person's computer sent |
+| The gateway | Use a certificate that lasts for months. Claude Code remembers the exact certificate, so everybody has to enter `/login` again after each renewal. [Use an https address](setup.md#use-an-https-address) says more |
+| The gateway | Don't send a request a second time after the gateway has received it. A repeated question to a model costs twice, and a repeated sign-in code fails. Envoy does this with a retry on `reset` |
 | The gateway | Don't redirect `/oauth/device_authorization` and `/oauth/token`, not even from HTTP to HTTPS. Claude Code doesn't follow a redirect there |
 | The gateway | Keep a silent connection open for longer than 15 seconds, better for 60. While a model thinks, only a short ping passes, about every 15 seconds |
 | The gateway | Don't end a long answer while data flows. GKE Ingress ends each one after 30 seconds, unless you raise `timeoutSec` |
@@ -269,8 +274,8 @@ kubectl -n lockkeep rollout restart deployment/gateway
 kubectl -n lockkeep rollout status deployment/gateway --timeout=10m
 ```
 
-One pod restarts after the other, so the gateway keeps answering. Only a request that is still open 20 seconds after its
-pod was told to stop is cut.
+One pod restarts after the other, so the gateway keeps answering. Only a request that is still open 30 seconds after its
+pod was told to stop is cut. [Stopping](../gateway/README.md#stopping) says how to give long answers more time.
 
 **A new model provider needs a new key.** Add it to `gateway-keys` under a name of your own, such as `SECOND_API_KEY`,
 and run the same commands. Then do step 1 of [Add a key](configuration-pages.md#add-a-key) with `${SECOND_API_KEY}` as

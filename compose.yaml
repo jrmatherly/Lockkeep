@@ -80,6 +80,8 @@ services:
       # that config.
       console:
         condition: service_started
+    # Docker's 10 seconds would cut an answer. The supervisor gives the gateway 30 to stop.
+    stop_grace_period: 35s
     # Also needed without a reboot: the supervisor exits when the active config doesn't start.
     restart: unless-stopped
     logging: *logging

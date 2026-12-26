@@ -43,6 +43,15 @@ spec:
       automountServiceAccountToken: false
       # Else the Service above sets GATEWAY_PORT to an address, and the supervisor can't start.
       enableServiceLinks: false
+      # The preStop below, STOP_TIMEOUT_SECONDS of the supervisor (30), and 5 to spare.
+      terminationGracePeriodSeconds: 40
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: gateway
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

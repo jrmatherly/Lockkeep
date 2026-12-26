@@ -197,3 +197,9 @@ def test_the_checks_need_no_recent_docker_and_no_log_grows_for_good():
     for service in services.values():
         assert service["logging"]["driver"] == "json-file"
         assert {"max-size", "max-file"} <= set(service["logging"]["options"])
+
+
+def test_a_stop_leaves_the_gateway_time_for_open_requests():
+    """Docker kills a container after 10 seconds. The supervisor gives the gateway 30."""
+    gateway = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["gateway"]
+    assert gateway["stop_grace_period"] == "35s"
