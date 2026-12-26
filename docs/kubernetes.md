@@ -4,9 +4,16 @@ You will run the console and two copies of the gateway from the manifests in [`k
 the setup in a browser. [Set up a new install](setup.md) explains each question of the setup. This guide says what is
 different on Kubernetes. To try Lockkeep on one computer, use that guide alone.
 
-**What was tried:** the setup, a new key, a rollout of new images, a repair and a restore, in a local cluster (kind)
-with a small proxy in front. **Not tried:** an update between two versions, a private registry, the ingress of a cloud,
-a key file from Google, and an answer from a real model.
+**What was tried:**
+
+- In a local cluster (kind) with a small proxy in front: the setup, a new key, a rollout of rebuilt images of the same
+  version, a repair and a restore.
+- In a real cluster, with HTTPS, a private registry, and manifests adapted from these and applied from Git: the setup,
+  and an update of the console alone. With both copies of the gateway running: a publish, a rollback and a sign-in
+  test. Claude Code got answers from a real model, through a proxy that works like Anthropic's API.
+
+**Not tried:** a repair and a restore in the real cluster, an update to a version that changes the database or the
+gateway, the ingress of a cloud, and a key file from Google.
 
 ## Before you start
 
