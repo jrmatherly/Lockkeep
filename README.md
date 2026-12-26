@@ -50,7 +50,7 @@ another](docs/images/setup.png)
 has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv/).
 
 **On Kubernetes.** The folder `kubernetes/` has manifests for the console and two copies of the gateway.
-[Install on Kubernetes](docs/kubernetes.md) is their guide.
+[Install on Kubernetes](docs/kubernetes.md) is their guide, and says what was tried.
 
 ## What isn't there yet
 

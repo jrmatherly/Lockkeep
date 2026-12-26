@@ -244,10 +244,11 @@ Each row was tried.
 
 ## Pocket ID
 
-**Tested** on 2026-12-25 with Pocket ID 3.4.0 and gateway 2.1.355, over HTTPS, with the setup's choice
-**Pocket ID**. Not tried: pasting the client secret in the setup, because the gateway had it as a variable, a sign-in
-without `groups`, and the renewal of a session. The names of the menus and buttons below come from Pocket ID's
-documentation of that day, and weren't checked against its pages.
+**Tested** on 2026-12-25 with Pocket ID 3.4.0 and gateway 2.1.355, over HTTPS on Kubernetes, with the
+setup's choice **Pocket ID**. Not tried: a sign-in without `groups`, the renewal of a session, a repair, and pasting
+the client secret in the setup. On Kubernetes, the gateway gets that secret as a variable. The names of the menus and
+buttons below come from Pocket ID's documentation, as it was on that day. They weren't compared with Pocket ID's own
+screens.
 
 ### Add the client and the group
 
