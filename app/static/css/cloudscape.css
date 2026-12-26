@@ -629,6 +629,10 @@ details:has(> table.data-table--stack) {
     border: 0;
     overflow-wrap: anywhere;
   }
+  table.data-table--stack .numeric {
+    text-align: left;
+    white-space: normal;
+  }
   table.data-table--stack tr td:empty {
     display: none;
   }
@@ -652,6 +656,7 @@ details:has(> table.data-table--stack) {
   }
   .data-table--stack .flex-row {
     flex-wrap: wrap;
+    justify-content: flex-start;
   }
   table.data-table--stack input[type="text"] {
     min-width: 0;
@@ -905,6 +910,9 @@ details.raw-json pre {
   display: flex;
   align-items: center;
   gap: var(--space-s);
+}
+.flex-row--end {
+  justify-content: flex-end;
 }
 /* The model catalog's rows hold forms. Where they aren't stacked, nothing may shrink or wrap. */
 .catalog-table td {

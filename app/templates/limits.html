@@ -65,7 +65,7 @@
   </div>
   <div class="container__body container__body--flush">
     {% if limits %}
-    <table class="data-table">
+    <table class="data-table data-table--stack">
       <thead>
         <tr>
           <th>Scope</th>
@@ -88,7 +88,7 @@
         {% set cents = pooled.amount | int(-1) if pooled is mapping else -1 %}
         {% set pool = pooled and (("$%.2f" | format(cents / 100) if cents >= 0 else "unknown amount") ~ (", paused" if pooled is mapping and pooled.paused else "")) %}
         <tr>
-          <td>
+          <td data-label="Scope">
             {% if limit.scope.type == 'organization' %}
               <span class="badge badge--info">Organization</span>
               <span class="text-secondary" style="font-size:12px;">fallback &mdash; applies only to users no group or user cap matches</span>
@@ -101,8 +101,8 @@
               <button class="copy-btn" type="button" data-copy="{{ limit.scope.user_id }}" title="Copy user ID" aria-label="Copy user ID"></button>
             {% endif %}
           </td>
-          <td>{{ limit.period | capitalize }}</td>
-          <td class="numeric">
+          <td data-label="Period">{{ limit.period | capitalize }}</td>
+          <td class="numeric" data-label="Amount">
             {% if limit.amount is none %}
               <span class="text-secondary">Unlimited</span>
             {% else %}
@@ -111,7 +111,7 @@
             {% if pool %}<br><span class="text-secondary">shared budget {{ pool }}</span>{% endif %}
           </td>
           <td>
-            <div class="flex-row" style="justify-content:flex-end;">
+            <div class="flex-row flex-row--end">
               {# Unlimited caps prefill an empty amount on purpose: the form's
                  required attribute then forces a number, which is what
                  "editing an unlimited cap" means. #}
