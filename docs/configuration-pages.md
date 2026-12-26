@@ -225,12 +225,16 @@ The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or 
 It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
 exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
 
-Claude Code's default models are a separate setting, under **Model pins** on Managed policy.
+Claude Code's default models are a separate setting, under **Model pins** on Managed policy. Without a pin, Claude Code
+takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-in models, and `fable` as Fable 5. It uses
+`haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
+have, and check the pins after you add a provider.
 
 ## Managed policy
 
 A version that began as an import, and not in the setup, has no `policy` section. **Start with recommended settings**
-adds one to a draft, and `mcp` and `fleet` with it. You can change every value. If the document has a hand-written `managed` block, the button replaces it, so copy what
+adds one to a draft, and `mcp` and `fleet` with it. It also sets **Model pins** for `haiku` and `fable` where the model list or
+the providers show which version works. You can change every value. If the document has a hand-written `managed` block, the button replaces it, so copy what
 you want to keep first.
 
 The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.

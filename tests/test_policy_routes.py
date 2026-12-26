@@ -115,6 +115,7 @@ def test_edit_that_breaks_a_rule_is_a_flash_not_a_version(truncate_db):
             "sonnet_description": "5",
             "haiku_model": "claude-haiku-4-5", "haiku_name": "Haiku 4.5",
             "haiku_description": "4.5",
+            "fable_model": "claude-fable-5-2[1m]", "fable_name": "", "fable_description": "",
             "custom_model": "claude-fable-5[1m]", "custom_name": "Fable 5",
             "custom_description": "5",
         }, follow_redirects=False)

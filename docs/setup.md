@@ -155,6 +155,18 @@ Choose who runs the models for you, and paste the key.
 
 You can add more than one provider. The gateway uses the first one, and goes to the next when it fails.
 
+**The Haiku model.** Claude Code uses a Haiku model for small tasks in the background, such as the title of a session.
+If your provider doesn't have that model, these tasks fail while the chat still works, so nobody notices.
+
+- With Anthropic's API, or only proxies for it, the setup chooses `claude-haiku-5-5`, and `claude-fable-5-2` for the
+  name `fable`.
+- With any other provider, Claude Code takes `claude-haiku-4-5`.
+
+If your provider or proxy doesn't have that model, add the Haiku model that it has under **Models**, and the setup chooses
+that one. Foundry, and Bedrock outside the US regions or in AWS GovCloud, always need this, because they use IDs of their
+own. Enter Claude's own ID, such as `claude-haiku-4-5`, as the **Model ID**, and the provider's ID in the field for that
+provider.
+
 **What was tried.** Real answers from a model came back through a proxy that works like Anthropic's API. The other
 rows follow [Anthropic's reference](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams), and
 are untested here. After the setup, you can send a test message to see whether yours answers.
@@ -204,7 +216,8 @@ correct.
 **Send a test message.** The gateway doesn't call your model provider when it starts, so a wrong key shows only
 now. On **Served models**, choose a model and select **Send a test message**. It costs a few tokens. The page shows
 the start of the answer, or the gateway's own error. If a key is wrong, replace it on
-[Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more.
+[Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more. Test your Haiku model too, because
+Claude Code shows no error when it fails.
 
 **Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
 

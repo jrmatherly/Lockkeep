@@ -670,7 +670,7 @@ def build_document(answers: dict, base: dict | None = None) -> dict:
         gateway["models"] = models
     if url := extras.get("telemetry_url"):
         gateway["telemetry"] = {"forward_to": [{"url": url}]}
-    document = {**_with_site({"gateway": gateway}, organization), **starter_sections()}
+    document = {**_with_site({"gateway": gateway}, organization), **starter_sections(gateway)}
     if not extras.get("desktop"):
         del document["fleet"]
     validate_document(document)

@@ -11,7 +11,7 @@ from typing import NamedTuple
 from app.control_plane import strict_json
 from app.control_plane.policy.fragments import PolicyError
 
-FAMILIES = ("opus", "sonnet", "haiku")
+FAMILIES = ("opus", "sonnet", "haiku", "fable")
 
 
 class Section(NamedTuple):
@@ -30,7 +30,7 @@ SECTIONS: dict[str, Section] = {
     "model_pins": Section("Model pins", "typed",
                           "One row per family; _NAME and _DESCRIPTION may not name "
                           "another version than _MODEL. Leave a row blank to remove it. "
-                          "Without a [1m] suffix, OPUS/SONNET/CUSTOM need a served version "
+                          "Without a [1m] suffix, OPUS/SONNET/FABLE/CUSTOM need a served version "
                           "floor of 2.1.323 or later",
                           None),
     "permissions": Section("Permissions", "typed",

@@ -64,6 +64,16 @@ def test_a_blank_model_pin_is_removed():
     assert again["gateway_env"] == env
 
 
+def test_a_fable_pin_from_the_raw_section_is_in_the_form_and_stays():
+    p = policy_with_lane()
+    p["gateway_env"]["ANTHROPIC_DEFAULT_FABLE_MODEL"] = "claude-fable-5-2"
+    form = pins(p)
+    assert form["fable_model"] == "claude-fable-5-2"
+    assert apply_section(p, "model_pins", form) == p
+    out = apply_section(p, "model_pins", pins(p, fable_model=""))
+    assert "ANTHROPIC_DEFAULT_FABLE_MODEL" not in out["gateway_env"]
+
+
 def test_a_model_name_without_its_model_is_refused():
     p = policy_with_lane()
     with pytest.raises(PolicyError, match="HAIKU_MODEL_NAME is set without"):

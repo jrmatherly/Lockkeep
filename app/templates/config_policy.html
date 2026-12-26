@@ -19,7 +19,7 @@
   <div class="container__body">
     <p>The base version has <strong>no policy section</strong> yet, so there is nothing to edit here. This adds one to a new draft. You can change every setting, and nothing is served until you publish.</p>
     <ul>
-      <li><strong>Claude Code</strong> (terminal and editors): no bypass permissions mode, Claude's file tools can't read common credential files, and a short CLAUDE.md for your organization.</li>
+      <li><strong>Claude Code</strong> (terminal and editors): no bypass permissions mode, Claude's file tools can't read common credential files, and a short CLAUDE.md for your organization. <em>Model pins</em> get a value for <span class="mono">haiku</span> and <span class="mono">fable</span> where your model list or your providers show which version works.</li>
       <li><strong>MCP servers in Claude Code</strong>: only those you allow under <em>MCP allowlist</em>. The list starts empty, so servers that people already use stop loading until you add them there. A few built-in ones, such as the IDE's own, aren't covered.</li>
       {% if base.document.fleet %}
       <li><strong>Claude Desktop</strong>: your settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> are kept, and the gateway starts to serve them to Claude Desktop when you publish. Bypass permissions mode is turned off there, unless you already set it.</li>
@@ -49,7 +49,7 @@
         <div class="form-field"><label for="b-ch">autoUpdatesChannel</label><input id="b-ch" name="auto_updates_channel" value="{{ f.auto_updates_channel }}"></div>
         <div class="form-field"><label for="b-ann">companyAnnouncements (one per line)</label><textarea id="b-ann" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
       {% elif name == 'model_pins' %}
-        {% for fam in ['opus', 'sonnet', 'haiku', 'custom'] %}
+        {% for fam in ['opus', 'sonnet', 'haiku', 'fable', 'custom'] %}
         <div class="form-field form-field--wide"><label for="mp-{{ fam }}">{{ fam }} &mdash; model / name / description</label>
           <input id="mp-{{ fam }}" name="{{ fam }}_model" value="{{ f[fam ~ '_model'] }}" class="mono">
           <input name="{{ fam }}_name" value="{{ f[fam ~ '_name'] }}" aria-label="{{ fam }} name">

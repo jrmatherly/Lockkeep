@@ -140,7 +140,10 @@ def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
     assert not {"models", "telemetry"} & set(gateway)
     assert document["site"] == {"organization": {
         "display_name": "Example Org", "short_name": "Example", "dns_prefix": "com.example"}}
-    assert {k: document[k] for k in ("policy", "mcp", "fleet")} == starter_sections()
+    assert {k: document[k] for k in ("policy", "mcp", "fleet")} == starter_sections(
+        document["gateway"])
+    assert document["policy"]["gateway_env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == (
+        "claude-haiku-5-5")
 
 
 def test_without_desktop_the_document_has_no_fleet():
