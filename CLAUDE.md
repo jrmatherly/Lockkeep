@@ -5,7 +5,7 @@ A web console for the Claude apps gateway, and the image that runs the gateway. 
 ## The leak rule
 
 **No real organization may be recognizable from this repository.** That covers files, file names, commit
-messages, test data and pull requests.
+messages, branch and tag names, test data and pull requests.
 
 - Use `example.com` hosts, `Example` names, documentation IP ranges, and IDs that start with
   `00000000-0000-4000-8000-`. Never paste a value from a real deployment, not even in a test.

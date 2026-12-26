@@ -66,7 +66,8 @@ python3 scripts/leak_check.py --tree
   correct that sentence.
 - **Python lines of at most 99 characters.**
 - **No new dependency without a question first.** Ask in the issue.
-- **Passing checks.** GitHub runs the tests, flake8, gitleaks and the leak check on each pull request.
+- **Passing checks.** GitHub runs the tests, flake8, gitleaks and the leak check on each pull
+  request, and builds the console image and the Kubernetes manifests.
 
 [CLAUDE.md](CLAUDE.md) lists the modules and the rules that the code depends on. It is written for coding agents,
 and it helps people too.

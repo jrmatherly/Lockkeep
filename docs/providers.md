@@ -20,12 +20,12 @@ The provider gives you the values for the setup:
 | **Client secret** | The secret of that application. The setup stores it in a file, and no page shows it again |
 | **Groups claim** | The place in the token where the provider lists a person's groups or roles. Only **Keycloak** and **Another provider** ask for it |
 | **Scopes** | Only **Another provider** asks for it. Leave it blank for App Roles of Entra ID. In a repair, Pocket ID also appears as **Another provider**: keep the scopes that are there, because they have `groups` |
-| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens. Such a client also needs **Allow UserInfo with lightweight access token** in Keycloak |
+| **Also ask the userinfo endpoint** | Only **Another provider** asks for it. Leave it unticked, except for a Keycloak client with lightweight access tokens. Such a client also needs **Allow UserInfo with lightweight access token** in Keycloak, which Keycloak plans to remove |
 | **Who may change settings**, in step 5 | The admin group, written exactly as the provider sends it |
 | **Who may use Claude**, in step 5 | Optional. Leave it blank until your first sign-in works. Blank means everybody who can sign in at the provider |
 
 On Kubernetes, you don't paste the client secret. It is `OIDC_CLIENT_SECRET` in `gateway-keys`: see
-[Change a key](kubernetes.md#change-a-key).
+[Add the keys](kubernetes.md#4-add-the-keys).
 
 In a repair, the page can also show the box **Leave out what this page doesn't ask for**.
 [Get back in](setup.md#get-back-in) describes it.
@@ -39,7 +39,7 @@ Two places show what went wrong:
 - **The gateway's log.** If the gateway's page says "Sign-in could not be completed.", the console shows "Sign-in
   failed: access_denied". Neither says why. The log does, after `token exchange failed`.
   [Step 8 of the setup](setup.md#8-start-the-gateway-and-sign-in) has the command for Docker, and
-  [Install on Kubernetes](kubernetes.md) has the one for a cluster.
+  [Install on Kubernetes](kubernetes.md#4-add-the-keys) has the one for a cluster.
 
 If you filled in **Who may use Claude** and none of your groups is in it, the gateway refuses the sign-in, and the
 last page of the setup doesn't list your groups. The log then has `user is not a member of an allowed group`.

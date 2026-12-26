@@ -63,8 +63,8 @@ Returns the active version's `fleet` section for the Office service:
 {"id": 7, "sha256": "...", "fleet": {"policy": {}, "mcp": {"catalog": {}, "grants": {}}, "inference": {}}}
 ```
 
-`sha256` is the hash of `gateway.yaml`. It stays the same when only `fleet.mcp`, `fleet.inference` or an **Office
-service only** key changes, so use `id` to see whether there is a new version.
+`sha256` is the hash of `gateway.yaml`. It stays the same when only `fleet.mcp`, `fleet.inference` or a key
+under **Desktop through the Office service only** changes, so use `id` to see whether there is a new version.
 
 ## Status codes
 

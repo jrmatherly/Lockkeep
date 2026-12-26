@@ -71,7 +71,7 @@ If that version has a `policy` section, as every version that the setup makes, p
 block. The console builds that block from the other sections, and refuses an import that has it. Only when no version
 is active, it takes the block, which then replaces the `policy` and `mcp` sections.
 
-A version with `fleet` and no `policy` gets a warning. The gateway then serves the `managed` block that you
+A version with settings in `fleet.policy` and no `policy` section gets a warning. The gateway then serves the `managed` block that you
 imported, not the settings on Fleet lane.
 
 A secret must be a `${NAME}` reference. The gateway fills it in from its environment. The console refuses a
@@ -225,7 +225,8 @@ The gateway moves on to the next provider after a `5xx`, `429`, `401`, `403` or 
 It doesn't move on after another `4xx` answer, because the request itself is wrong. Anthropic lists the
 exceptions under [`upstreams`](https://code.claude.com/docs/en/claude-apps-gateway-config#upstreams).
 
-Claude Code's default models are a separate setting, under **Model pins** on Managed policy. Without a pin, Claude Code
+From version 2.1.352, Claude Code starts on the newest Opus in this list, and takes `sonnet` as the newest Sonnet. Keep
+newer models first, or Claude Code can skip them. To choose other versions, use **Model pins** on Managed policy. Without a pin, Claude Code
 takes `haiku` as Haiku 4.5 if the gateway serves it, as it does with its built-in models, and `fable` as Fable 5. It uses
 `haiku` for small tasks in the background, and shows no error when they fail. So pin the versions that your providers
 have, and check the pins after you add a provider.
@@ -235,10 +236,11 @@ have, and check the pins after you add a provider.
 A version that began as an import, and not in the setup, has no `policy` section. **Start with recommended settings**
 adds one to a draft, and `mcp` and `fleet` with it. **Model pins** for `haiku` and `fable` get the first such model in the
 model list. Without one, they get the newest if every provider is Anthropic's API or a proxy for it, and stay blank
-otherwise. You can change every value. If the document has a hand-written `managed` block, the button replaces it, so
+otherwise. If the document has a hand-written `managed` block, the button replaces it, so
 copy what you want to keep first.
 
-The typed sections cover the common edits. The sections marked **raw** take JSON, for everything else.
+The typed sections cover the common edits. The sections marked **raw** take JSON, for most other
+settings.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
   such as `WebFetch`, also turns that tool off in Claude Desktop.
@@ -272,15 +274,10 @@ If the version has no `fleet` section, the page shows only an import form. Witho
 on the active version. Otherwise, enter `{}` in both boxes to start with an empty section, and publish that draft. The
 gateway then also accepts Claude Desktop.
 
-This page has one section that goes to two places. The badge beside each policy key says which:
-
-| Badge | Who gets the key |
-|---|---|
-| **Both lanes** | Claude Desktop through the gateway, and through the Office service |
-| **Office service only** | Claude Desktop through the Office service. The gateway refuses the key, for the reason shown |
-
+A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:
 
+- **Desktop through the Office service only.** The gateway refuses these policy keys, for the reason shown there.
 - **MCP catalog and grants.** This is another catalog than the one on the MCP catalog page. A user gets the
   servers of all their groups together.
 - **Inference.** The add-in uses `addin_gateway_url`, or `gateway_url` when that is empty. For the add-in,
@@ -302,7 +299,7 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   keys to 3650, wait until every device has the new periods, and then remove the hold.
 - **`chatSessionRetentionDays`** doesn't cover new conversations that are tasks. Set
   `coworkSessionRetentionDays` too, or Desktop never deletes them.
-- **`mcpToolTimeoutSec`** also limits every shell command in Cowork.
+- **`mcpToolTimeoutSec`** below 600 also shortens the time limit of shell commands in Chat and Cowork.
 - **`disableBypassPermissionsMode`** needs gateway 2.1.281 or later.
 
 ## Served config
@@ -335,4 +332,4 @@ the version.
 - **Check which version you edit.** The page shows it under the title. A page opens on the active version, or
   on the newest draft when nothing is published. After a save it stays on the new draft.
 - **Know whether the gateway restarts.** A change to what `gateway.yaml` holds restarts each replica once. A
-  change to `site`, `fleet.mcp`, `fleet.inference` or an **Office service only** key doesn't.
+  change to `site`, `fleet.mcp`, `fleet.inference` or a key under **Desktop through the Office service only** doesn't.

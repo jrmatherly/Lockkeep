@@ -233,14 +233,14 @@ If the gateway signs in to your cloud with a role and has no key, connect that r
 | For | Rule |
 |---|---|
 | Both names | End HTTPS with a certificate that people's computers trust, and pass requests on to port 8080 of the Service |
-| Both names | Lead only to private addresses. Claude Code refuses a gateway with a public address |
+| Both names | Lead only to private addresses. Claude Code refuses a gateway with a public address, except [in a block that you own](https://code.claude.com/docs/en/claude-apps-gateway#allow-a-gateway-on-public-address-space-you-own) |
 | The gateway | Write the address of each connection at the end of the `X-Forwarded-For` header. Don't only pass on what the person's computer sent |
 | The gateway | Use a certificate that lasts for months. Claude Code remembers the exact certificate, so everybody has to enter `/login` again after each renewal. [Use an https address](setup.md#use-an-https-address) says more |
 | The gateway | Don't send a request a second time after the gateway has received it. A repeated question to a model costs twice, and a repeated sign-in code fails. Envoy does this with a retry on `reset` |
 | The gateway | Don't redirect `/oauth/device_authorization` and `/oauth/token`, not even from HTTP to HTTPS. Claude Code doesn't follow a redirect there |
-| The gateway | Keep a silent connection open for longer than 15 seconds, better for 60. While a model thinks, only a short ping passes, about every 15 seconds |
+| The gateway | Keep a silent connection open for at least 60 seconds. While a model thinks, only short pings pass |
 | The gateway | Don't end a long answer while data flows. GKE Ingress ends each one after 30 seconds, unless you raise `timeoutSec` |
-| The gateway | Let requests of up to 32 MB pass. ingress-nginx refuses more than 1 MB, unless you raise `proxy-body-size` |
+| The gateway | Let requests of up to 32 MB pass. Some proxies refuse more than 1 MB, unless you raise their limit |
 | The console | Let only admins reach it. Whoever controls the console can change what runs on people's computers |
 | The console | Refuse every path that starts with `/internal/`. The gateway pods reach it inside the cluster. An [export job](export-api-contract.md) then has to run in the cluster too, with the address `http://console:8080` |
 
