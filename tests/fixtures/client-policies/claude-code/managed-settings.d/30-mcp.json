@@ -1,11 +1,11 @@
 {
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [
-    { "serverUrl": "https://tools.example.com/*" },
-    { "serverUrl": "https://mcp.notion.com/*" },
+    { "serverUrl": "https://mcp.example.com/*" },
+    { "serverUrl": "https://wiki.example.com/*" },
     { "serverUrl": "https://learn.microsoft.com/api/mcp" },
-    { "serverName": "memory" },
-    { "serverName": "playwright" }
+    { "serverName": "notes" },
+    { "serverName": "browser" }
   ],
   "deniedMcpServers": [],
   "strictKnownMarketplaces": [
