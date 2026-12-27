@@ -1,6 +1,6 @@
 {
   "env": {
-    "ANTHROPIC_BASE_URL": "https://models.example.com",
+    "ANTHROPIC_BASE_URL": "https://tools.example.com/llm/claude",
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS": "300000",
     "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5[1m]",
     "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "Opus 5",

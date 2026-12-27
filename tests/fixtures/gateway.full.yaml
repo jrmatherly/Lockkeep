@@ -39,7 +39,7 @@ store:
 
 upstreams:
   - provider: anthropic
-    base_url: https://models.example.com
+    base_url: https://tools.example.com/claude
     auth:
       api_key: ${UPSTREAM_API_KEY}
 
