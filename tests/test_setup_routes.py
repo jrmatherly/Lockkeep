@@ -652,6 +652,77 @@ def test_another_sign_in_provider_starts_with_a_blank_form(first_run):
 
 
 @requires_db
+@pytest.mark.parametrize("old, new, address, stays", [
+    ("other", "pocket_id", "https://id.example.com", True),
+    ("pocket_id", "other", "https://id.example.com", True),
+    ("other", "keycloak", "https://id.example.com/realms/staff", True),
+    ("other", "keycloak", "https://id.example.com", False),    # no Keycloak has this address
+    ("other", "google", "https://id.example.com", False),
+    ("okta_org", "pocket_id", "https://id.example.com", False)])
+def test_another_name_for_the_same_service_keeps_its_address(first_run, old, new, address, stays):
+    """A repair shows Pocket ID as Another provider."""
+    with client() as c:
+        unlock(c)
+        blank = {"scopes": "", "groups_claim": ""} if old == "other" else {}
+        r = save(c, "sign_in", preset=old, issuer=address, paste_client_secret=KEY, **blank)
+        assert r.status_code == 303
+        page = c.get(f"/setup/sign_in?preset={new}").text
+        assert (f'value="{address}"' in page) == stays
+        assert ('value="example-client"' in page) == stays
+        assert ("saved on" in page) == stays     # the same address keeps the saved secret
+
+
+@requires_db
+@pytest.mark.parametrize("old, more, shown", [
+    ("pocket_id", {}, ["openid profile email offline_access groups"]),
+    ("okta_org", {}, ["openid profile email offline_access groups", " checked"]),
+    ("keycloak", {"issuer": "https://id.example.com/realms/staff",
+                  "groups_claim": "/realm_access/roles"}, ["/realm_access/roles"])])
+def test_another_provider_shows_what_the_named_service_had(first_run, old, more, shown):
+    """Without them, the gateway would get no groups and refuse the admin."""
+    with client() as c:
+        unlock(c)
+        r = save(c, "sign_in", **{"preset": old, "issuer": "https://id.example.com", **more})
+        assert r.status_code == 303
+        page = c.get("/setup/sign_in?preset=other").text
+        fields = "".join(re.findall(
+            r'<input[^>]* name="(?:scopes|groups_claim|userinfo_fallback)"[^>]*>', page))
+        assert all(text in fields for text in shown)
+
+
+@requires_db
+@pytest.mark.parametrize("address, stays", [
+    ("https://id.example.com/other", True), ("http://login.example.net", False)])
+def test_a_refused_address_on_another_server_does_not_promise_the_secret(
+        finished, monkeypatch, address, stays):
+    reopen(monkeypatch)
+    kept = "keep the one that the gateway uses now"
+    with client() as c:
+        unlock(c)
+        r = save(c, "sign_in", issuer="https://new.example.com", client_id="")
+        assert r.status_code == 422 and kept not in r.text
+        r = save(c, "sign_in", preset="pocket_id", issuer="https://id.example.com",
+                 paste_client_secret=KEY)
+        assert r.status_code == 303
+        r = save(c, "sign_in", preset="pocket_id", issuer=address, client_id="")
+        assert r.status_code == 422 and ("saved on" in r.text) == stays and kept not in r.text
+
+
+@requires_db
+def test_a_repair_shows_that_another_name_keeps_the_gateways_secret(finished, monkeypatch):
+    changed = newest()
+    changed["gateway"]["oidc"].update(issuer="https://id.example.com", scopes=["openid", "groups"])
+    with client() as c:
+        publish_as_person(c, changed)
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        page = c.get("/setup/sign_in?preset=pocket_id").text
+        assert 'value="https://id.example.com"' in page
+        assert "keep the one that the gateway uses now" in page
+
+
+@requires_db
 @pytest.mark.parametrize("origin, public_url, status", [
     ("http://console.example.com", LOCAL, 403),
     ("http://console.example.com", "http://console.example.com", 422),
@@ -1124,15 +1195,18 @@ def test_the_setup_publishes_its_answers(gateway):
         assert rows("actor, action, version_id", "audit_events") == [("setup", "publish", 1)]
         assert rows("document", "config_versions")[0][0] == build_document(answers())
         assert KEY not in str(rows("*", "config_versions"))
-        assert status(c) == {"state": "no_gateway", "version": 1, "failure": None}
+        assert status(c) == {"state": "no_gateway", "version": 1, "failure": None,
+                             "is_settled": True}
         poll(c, "active")
-        assert status(c) == {"state": "waiting", "version": 1, "failure": None}
+        assert status(c) == {"state": "waiting", "version": 1, "failure": None,
+                             "is_settled": True}
         page = c.get("/setup/finish").text
         assert "data-setup-wait" in page and "Check again" in page
         assert 'action="/signin/start"' not in page and "data-setup-silent hidden" in page
         assert "data-setup-offline hidden" in page
         canary(c)
-        assert status(c) == {"state": "active", "version": 1, "failure": None}
+        assert status(c) == {"state": "active", "version": 1, "failure": None,
+                             "is_settled": True}
         page = c.get("/setup/finish").text
         assert 'action="/signin/start"' in page and "data-setup-wait" not in page
         with psycopg.connect(TEST_DB, autocommit=True) as conn:
@@ -1330,7 +1404,8 @@ def test_a_failed_version_shows_the_reason_and_can_be_corrected(gateway):
         answer_all(c)
         publish(c)
         canary(c, failure)
-        assert status(c) == {"state": "failed", "version": 1, "failure": failure}
+        assert status(c) == {"state": "failed", "version": 1, "failure": failure,
+                             "is_settled": True}
         page = c.get("/setup/finish").text
         assert html.escape(failure) in page and "<script>x" not in page
         assert "sign-in provider" in page and 'action="/setup/publish"' in page
@@ -2015,6 +2090,7 @@ def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
         page = c.get("/setup/finish").text
         assert "confirm yet that every replica runs this version" in page
         assert 'action="/signin/start"' not in page and 'href="/setup/finish">Check' in page
+        assert 'data-setup-wait="active"' in page and status(c)["is_settled"] is False
         if behind in ("at the end", "at the proof"):
             replica_q(c, 2)
         start_sign_in(c)
@@ -2028,7 +2104,9 @@ def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
         assert ("You signed in before" in said) == (behind in ("at the start", "at the end"))
         assert gateway.bearers == [] and setup_row("reopened_with") == (None,)
         replica_q(c, 2)
-        assert 'action="/signin/start"' in c.get("/setup/finish").text
+        assert status(c)["is_settled"] is True
+        page = c.get("/setup/finish").text
+        assert 'action="/signin/start"' in page and "data-setup-wait" not in page
         sign_in(c, "admins")
         assert location(c.get("/setup/proof")) == "/spend/dashboard"
 
@@ -2484,6 +2562,7 @@ def test_after_a_failed_way_back_the_active_version_can_still_end_the_repair(
         page = c.get("/setup/finish").text
         assert 'action="/setup/publish"' not in page          # it would start version 2 again
         assert 'action="/signin/start"' not in page            # the replica may still try the copy
+        assert 'data-setup-wait="failed"' in page
         sign_in(c, "admins")
         assert "confirm yet that every replica" in refused(c.get("/setup/proof"))
         sha = rows("rendered_sha", "config_versions")[1][0]

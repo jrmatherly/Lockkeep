@@ -35,9 +35,9 @@ from app.control_plane.model import ConfigError, _at, check_rendered, render_che
 from app.control_plane.secret_files import SecretFile, SecretFiles, files_used, name_of
 from app.control_plane.setup_checks import address_warning, discovery_problem, redirect_url
 from app.control_plane.setup_document import (
-    PROVIDER_FIELDS, REPAIR_STEPS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _rows,
-    answers_of, build_document, check_step, first_unfinished, kept_secrets, missing_secrets,
-    needed_secrets, step_problem, unasked)
+    PROVIDER_FIELDS, REPAIR_STEPS, SIGN_IN_PRESETS, STEPS, StepError, _as_form, _origin_of,
+    _rows, answers_of, build_document, check_step, first_unfinished, keeps_address, kept_secrets,
+    missing_secrets, needed_secrets, step_problem, unasked)
 from app.control_plane.store import Store, StoreError
 from app.gateway_client import GatewayClient, GatewayError
 
@@ -374,10 +374,20 @@ def _step_page(request: Request, step: str, answers: dict, base: dict | None,
     kept = {needed[name][0] for name in kept_secrets(answers, base) if name in needed}
     old_preset = forms["sign_in"].get("preset")
     preset = (typed or {}).get("preset") or request.query_params.get("preset") or old_preset
-    if step == "sign_in" and preset != old_preset:       # those belong to the other service
-        values = typed or {}
-        saved = {key: file for key, file in saved.items() if key[1] is not None}
-        kept = set()
+    if step == "sign_in":
+        old = forms["sign_in"]
+        same = preset == old_preset or keeps_address(old_preset, preset, old.get("issuer"))
+        if not same:                             # they belong to the other service
+            values = typed or {}
+        elif preset != old_preset and not typed:
+            # `other` also asks for what the named service has fixed, such as the scopes.
+            fixed = _form_of(SIGN_IN_PRESETS.get(old_preset, {}).get("oidc"))
+            values = {**fixed, **{key: value for key, value in old.items() if value}}
+        moved = (typed or {}).get("issuer") and (
+            _origin_of(typed["issuer"].strip()) != _origin_of(old.get("issuer")))
+        if not same or moved:                    # don't promise the secret
+            saved = {key: file for key, file in saved.items() if key[1] is not None}
+            kept = set()
     context = {
         "step": step, "step_names": {s: STEP_NAMES[s] for s in steps}, "unfinished": unfinished,
         "done": steps[:steps.index(unfinished)] if unfinished else steps,
@@ -682,7 +692,7 @@ async def status(request: Request):
     if not (version := await _published(request)):
         raise HTTPException(404, "nothing is published yet")
     return {"state": await _progress(store, version), "version": version["id"],
-            "failure": version["failure"]}
+            "failure": version["failure"], "is_settled": await _is_settled(request)}
 
 
 def _is_older(request: Request, admin: SignedInAdmin, version: dict) -> bool:

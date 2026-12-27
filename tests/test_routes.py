@@ -1800,7 +1800,7 @@ def signs_in(truncate_db, monkeypatch):
 
 def _start(c: TestClient) -> str:
     r = c.post("/signin/start")
-    assert r.status_code == 200 and "ABCD" in r.text
+    assert r.status_code == 200 and "ABCD" in r.text and "Keep this page open" in r.text
     return r.text
 
 

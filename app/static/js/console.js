@@ -48,11 +48,13 @@
   });
 
   // Setup: ask every 2 seconds whether the gateway has tried the answers, then show the result.
+  // With a state in data-setup-wait, wait until every replica runs the active version.
   var setupWait = document.querySelector("[data-setup-wait]");
   if (setupWait) {
     var silent = setupWait.querySelector("[data-setup-silent]");
     var offline = setupWait.querySelector("[data-setup-offline]");
-    var silentSince = silent.hidden ? null : 0;
+    var shown = setupWait.getAttribute("data-setup-wait");
+    var silentSince = !silent || silent.hidden ? null : 0;
     var failures = 0;                             // in a row, and one says nothing
     var askSetup = function () {
       fetch("/setup/status").then(function (r) {
@@ -64,7 +66,8 @@
         return r.json().then(function (now) {
           failures = 0;
           offline.hidden = true;
-          if (now.state === "failed" || now.state === "active") {
+          if (shown ? now.is_settled || now.state !== shown
+                    : now.state === "failed" || now.state === "active") {
             // Only a reload shows the new page when the address stays the same.
             if (location.pathname === "/setup/finish") location.reload();
             else location.href = "/setup/finish#gateway";
@@ -72,7 +75,7 @@
           }
           if (now.state !== "no_gateway") silentSince = null;
           else if (silentSince === null) silentSince = Date.now();
-          silent.hidden = silentSince === null || Date.now() - silentSince < 60000;
+          if (silent) silent.hidden = silentSince === null || Date.now() - silentSince < 60000;
           setTimeout(askSetup, 2000);
         });
       }).catch(function () {
