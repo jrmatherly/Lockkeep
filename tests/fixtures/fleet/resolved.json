@@ -35,12 +35,12 @@
     "url": "https://learn.microsoft.com/api/mcp"
    },
    {
-    "name": "notion",
+    "name": "wiki",
     "oauth": {
      "mode": "dcr"
     },
     "transport": "http",
-    "url": "https://mcp.notion.com/mcp"
+    "url": "https://wiki.example.com/mcp"
    },
    {
     "name": "github",

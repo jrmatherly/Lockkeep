@@ -390,7 +390,7 @@ def test_resolve_combines_the_grants_of_every_group():
     f = fleet_fixture()
     r = resolve(f, ["00000000-0000-4000-8000-000000000004",
                     "00000000-0000-4000-8000-000000000015"])
-    assert r["granted"] == ["github", "learn", "notion"]
+    assert r["granted"] == ["github", "learn", "wiki"]
     twice = resolve(f, ["00000000-0000-4000-8000-000000000019",
                         "00000000-0000-4000-8000-000000000004"])
     assert twice["granted"] == ["github"] and len(twice["cowork"]) == 1
@@ -399,10 +399,10 @@ def test_resolve_combines_the_grants_of_every_group():
         "mode": "byo", "clientId": "00000000-0000-4000-8000-000000000016",
         "tenantId": "00000000-0000-4000-8000-000000000006",
         "scope": "offline_access api://00000000-0000-4000-8000-000000000013/access_as_user"}
-    assert cowork["notion"]["oauth"] == {"mode": "dcr"} and "headers" not in cowork["github"]
+    assert cowork["wiki"]["oauth"] == {"mode": "dcr"} and "headers" not in cowork["github"]
     addin = {s["label"]: s for s in r["addin"]}
     assert addin["GitHub"]["headers"] == {"Authorization": "Bearer {{gateway_token}}"}
-    assert "Notion" not in addin     # dcr + no headers: add-in skips
+    assert "Wiki" not in addin     # dcr + no headers: add-in skips
     assert resolve(f, ["00000000-0000-0000-0000-000000000000"]) == {
         "granted": [], "cowork": [], "addin": []}
 
@@ -605,7 +605,7 @@ def test_broker_sign_in_reaches_the_byo_managed_mcp_oauth_block():
     # dcr entries never get an authFlow: the broker flow needs tenantId/clientId/scope, which
     # DCR discovery does not provide. And nothing reaches the add-in body -- authFlow is not a
     # catalog key at all, so /bootstrap cannot see it.
-    assert next(s for s in got["cowork"] if s["name"] == "notion")["oauth"] == {"mode": "dcr"}
+    assert next(s for s in got["cowork"] if s["name"] == "wiki")["oauth"] == {"mode": "dcr"}
     assert all("authFlow" not in e for e in got["addin"])
     # An EXPLICIT "browser" is emitted, not treated as a no-op.
     f["policy"]["inferenceGatewayOidcAuthFlow"] = "browser"

@@ -103,7 +103,7 @@ def test_typed_edit_creates_an_audited_draft(truncate_db):
         assert "Identical to the active version" in view
         assert "Fragment diff" in view and "managed-settings.base.json" in view
         assert '"requiredMinimumVersion": "2.1.200"' in view
-        assert '"requiredMinimumVersion": "2.1.193"' in view
+        assert '"requiredMinimumVersion": "2.1.190"' in view
 
 
 def test_edit_that_breaks_a_rule_is_a_flash_not_a_version(truncate_db):

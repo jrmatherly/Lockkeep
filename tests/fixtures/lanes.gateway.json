@@ -14,24 +14,24 @@
     ],
     "set": {
       "companyAnnouncements": [
-        "Welcome to Claude Code at Example. This device is connected to the Claude apps gateway — run /login and sign in once with your work account.",
-        "Security: never paste API keys, passwords, or customer PII into prompts, and review every suggested command before you run it.",
-        "Models: Opus / Sonnet / Haiku are pre-pinned (also: claude-fable-5). The model list is curated by policy — ask IT to add others."
+        "Example runs Claude Code through a gateway. Type /login to connect this computer.",
+        "Read each command before you allow it, and keep passwords out of your prompts.",
+        "Do you need another model — or a higher limit? Ask the help desk."
       ],
-      "minimumVersion": "2.1.198",
-      "requiredMinimumVersion": "2.1.198"
+      "minimumVersion": "2.1.205",
+      "requiredMinimumVersion": "2.1.205"
     },
     "set_env": {
       "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
       "DISABLE_LOGIN_COMMAND": "0",
       "DISABLE_LOGOUT_COMMAND": "0",
-      "OTEL_RESOURCE_ATTRIBUTES": "deployment.channel=claude-gateway,deployment.lane=example,policy.version=v1,ai.tool=claude-code,ai.tool.vendor=anthropic"
+      "OTEL_RESOURCE_ATTRIBUTES": "service.namespace=example,deployment.environment=test,sample=yes"
     }
   },
   "desktop": {
     "set": {
       "deploymentDisplayName": "Example Claude Gateway",
-      "deploymentDisplaySubtitle": "Support: #example-support",
+      "deploymentDisplaySubtitle": "Questions? Ask the help desk",
       "disableDeploymentModeChooser": true,
       "isLocalDevMcpEnabled": false,
       "modelDiscoveryEnabled": true
