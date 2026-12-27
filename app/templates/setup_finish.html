@@ -23,6 +23,10 @@
 </form>
 {% endmacro %}
 
+{% macro offline() %}
+<div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
+{% endmacro %}
+
 {% block content %}
 <div class="page-header">
   <h1>{{ "Repair the sign-in" if repair else "Check your answers" }}</h1>
@@ -151,7 +155,7 @@
     {% elif progress in ("waiting", "no_gateway") %}
     <div data-setup-wait>
       <p role="status"><strong>Waiting for the gateway to try version {{ version.id }}{% if is_copy and version.note %} ({{ version.note }}){% endif %}.</strong> It asks the console for its config every few seconds, starts with it, and says whether that worked. This usually takes less than a minute.</p>
-      <div class="alert alert--warning" role="status" data-setup-offline hidden><strong>The console doesn't answer.</strong> This page keeps asking. The console's log says more.</div>
+      {{ offline() }}
       <div data-setup-silent{% if not (progress == "no_gateway" and is_silent) %} hidden{% endif %}>
       <div class="alert alert--warning" role="status"><strong>No gateway asks for its config.</strong> Check that the gateway's container runs. Its <span class="mono">CONTROL_PLANE_URL</span> must be the address of this console, and its <span class="mono">CONTROL_PLANE_TOKEN</span> must be the same as the console's. The gateway's log says more. When the gateway runs again, it tries this version by itself{% if not is_copy %}, or you can start again here{% endif %}.</div>
       {% if is_changed is false and not is_copy %}{{ start() }}{% endif %}
@@ -168,10 +172,16 @@
     <p>The gateway still runs the active version. If that one is right, because you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>
     {{ finish() }}
     {% elif is_copy %}
-    <p>The gateway returns to the active version now. If that one is right, because you corrected the mistake at your provider, you can sign in with it in a moment. <a href="/setup/finish#gateway">Check again</a></p>
+    <div data-setup-wait="{{ progress }}">
+      <p role="status">The gateway returns to the active version now. If that one is right, because you corrected the mistake at your provider, you can sign in with it in a moment. This page then shows the button. <a href="/setup/finish#gateway">Check again</a></p>
+      {{ offline() }}
+    </div>
     {% endif %}
     {% elif is_changed is false and not is_settled %}
-    <p><strong>The console can't confirm yet that every replica runs this version,</strong> so a sign-in proves nothing now. This usually takes less than a minute. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
+    <div data-setup-wait="{{ progress }}">
+      <p role="status"><strong>The console can't confirm yet that every replica runs this version,</strong> so a sign-in proves nothing now. This usually takes less than a minute, and this page then shows the button to sign in. A replica that is gone still counts for 10 minutes. If the button doesn't appear after that, check that the gateway's container runs. <a href="/setup/finish">Check again</a></p>
+      {{ offline() }}
+    </div>
     {% elif is_changed is false %}
     {% if repair %}
     <p><strong>The gateway runs with these settings, as version {{ version.id }}.</strong> If one of them is wrong, change it first. If they are right, or if you corrected the mistake at your provider, sign in as a person who may change settings. When the gateway accepts you, the repair ends, and these pages close.</p>

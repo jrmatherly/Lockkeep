@@ -367,7 +367,8 @@ then open the setup again and repair it. You need nothing but access to the comp
    [go back to an earlier version](#go-back-to-an-earlier-version) instead.
 4. Select **Sign in to finish**, and sign in as in [step 8](#8-start-the-gateway-and-sign-in). When the gateway
    accepts you as an admin, the pages close again, and the console opens **Effective spend**. With several gateway
-   replicas, the button appears when the console knows that each of them runs the version. A replica that is gone still counts for 10 minutes.
+   replicas, the button appears by itself when the console knows that each of them runs the version. A replica that is
+   gone still counts for 10 minutes. Leave the tab with the sign-in code open until it continues by itself.
 
 **A change on Sign-in or People leaves everything else as it is:** your model providers, keys, policies, spend limits
 and old versions. People who are signed in keep working, except that the gateway restarts once. Going back to an
@@ -389,7 +390,8 @@ address, everybody has to sign in once more.
   your provider can then use Claude. After the repair, replace the old group in the policy or the grant, and then
   correct the list.
 - **Pocket ID appears as Another provider,** because its address doesn't show which service it is. The settings are still
-  the same. Keep the scopes, because they have `groups`.
+  the same. Keep the scopes, because they have `groups`. If you choose **Pocket ID** instead, the
+  address and the client ID stay, and the setup sets the scopes. A groups claim of your own is then gone.
 - The used value can stay in `.env`. Only a new value opens the setup again. Until somebody has finished the repair,
   each start opens it. Remove the value before you restore a database from before the repair, or it opens the setup once
   more.

@@ -272,7 +272,15 @@ To prevent it, offer only your own list:
          anthropic: claude-fable-5-2
    ```
 
-   `anthropic` is the `name` of your provider. The example has the two models that the setup pins for Anthropic's API.
+   `anthropic` is the `name` of your provider. The example is short. Its Haiku and Fable are the two models that the
+   setup pins for Anthropic's API. **Also list the older models that your provider has,** such as Opus 4.8 and Opus 5.
+   With Anthropic's own API, Claude Code can
+   [move a flagged request to one of them](https://code.claude.com/docs/en/model-config#automatic-model-fallback).
+   Whether it does so behind a gateway is untested here.
+
+   The provider gets the ID under `upstream_model`. If it knows a model only by its dated ID, write that one there, such
+   as `anthropic: claude-haiku-4-5-20251001`. The `id` can stay `claude-haiku-4-5`. In a test with gateway 2.1.355, it
+   also matched requests for the dated ID.
 4. Select **Save draft**, and publish the new version.
 
 If the list has no Haiku 4.5, Claude Code from version 2.1.354 uses

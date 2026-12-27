@@ -552,6 +552,13 @@ def _set_by(preset: str) -> set[str]:
     return {"issuer", "client_id", "client_secret", *spec["oidc"], *asks}
 
 
+def keeps_address(old: str | None, new: str, issuer) -> bool:
+    """Whether the address and the client ID stay when somebody chooses another service. `other`
+    can be the same service under another name, as Pocket ID in a repair."""
+    return "other" in (old, new) and isinstance(issuer, str) and bool(
+        re.fullmatch(_ISSUERS.get(new, ".+"), issuer))
+
+
 def _fits(preset: str, oidc: dict) -> bool:
     """Whether the form of this service shows all of these settings that any form can show."""
     if not (isinstance(oidc.get("issuer"), str)
@@ -609,10 +616,13 @@ def kept_secrets(answers: dict, base: dict | None) -> set[str]:
 
 
 def unasked(answers: dict, base: dict) -> tuple[list[str], list[str]]:
-    """The settings under `oidc` of the active version that no form asks for: the ones that a
-    repair keeps, and the ones that it drops, because they belong to another server, because a
-    pasted client secret replaces the certificate, or because the person leaves them out."""
-    preset = _get(answers_of(base)["sign_in"], "preset")
+    """The settings under `oidc` of the active version that the form doesn't ask for: the ones that
+    a repair keeps, and the ones that it drops, because they belong to another server, because a
+    pasted client secret replaces the certificate, or because the person leaves them out. The form
+    is that of `other`, or of the old service when a named one replaces what that form set."""
+    preset = _get(_get(answers, "sign_in"), "preset")
+    if preset != "other":
+        preset = _get(answers_of(base)["sign_in"], "preset")
     rest = set(_oidc_of(base)) - _set_by(preset) - {"allowed_groups"}
     kept = rest if _same_server(answers, base) else rest & {"allowed_email_domains"}
     if _leaves_out(answers):

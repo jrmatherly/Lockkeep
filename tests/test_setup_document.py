@@ -650,6 +650,20 @@ def test_another_choice_on_the_same_server_replaces_the_settings_of_the_old_one(
         "client_secret": "${OIDC_CLIENT_SECRET}", "scope_on_refresh": True, **EXTRA}
 
 
+@pytest.mark.parametrize("old, fixed, people", [
+    ("okta_org", {"scopes": " ".join(GROUP_SCOPES), "userinfo_fallback": "on"}, PEOPLE),
+    ("okta_custom", {}, PEOPLE),
+    ("google", {"scopes": "openid profile email"}, GOOGLE_PEOPLE)])
+def test_another_provider_keeps_what_its_form_does_not_ask_for(old, fixed, people):
+    """Such as `scope_on_refresh`, without which Okta's sessions end early."""
+    document = active(old, people)
+    oidc = document["gateway"]["oidc"]
+    form = {**OTHER, "preset": "other", "issuer": oidc["issuer"], "client_id": oidc["client_id"]}
+    answers = check_step("sign_in", {**form, **fixed}, answers_of(document))
+    assert unasked(answers, document)[0] and unasked(answers, document)[1] == []
+    assert build_document(answers, document) == document
+
+
 def test_another_server_starts_clean_apart_from_who_may_sign_in():
     document = active(**EXTRA, client_secret="${MY_OWN_NAME}")
     answers = change(document, preset="pocket_id", issuer="https://new.example.com")
