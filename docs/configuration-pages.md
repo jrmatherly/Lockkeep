@@ -352,7 +352,9 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 
 - **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In a Cowork
   task, `ask` on a tool that works with files may block the tool instead, so test this on your version. This
-  isn't a security boundary, because Claude can often do the same thing through the shell.
+  isn't a security boundary, because Claude can often do the same thing through the shell. To be asked about
+  shell commands too, set `Bash` to `ask`. A rule with an argument, such as `Bash(curl *)`, may not prompt on a
+  device that has its own managed settings for Claude Code, unless they set `parentSettingsBehavior` to `merge`.
 - **`disabledBuiltinTools`**: rules such as `Read(**/.env)` work in the Code tab. In a Cowork task they may
   not stop a read, so test this on your version.
 - **`coworkTabEnabled`, `chatTabEnabled` and `chatAdvancedFileAnalysisEnabled`**: Desktop versions after 4.4212

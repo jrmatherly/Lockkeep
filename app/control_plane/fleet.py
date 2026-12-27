@@ -87,9 +87,10 @@ _GROUP6_KEYS = _GROUP6A_KEYS | _GROUP6B_KEYS
 # has none, so there an unset plugin key lets users add their own plugins.
 # builtinToolPolicy: an `ask` entry prompts on every call in Code sessions, in every permission
 # mode, Auto included, and it turns off the app's remembered "always allow" for that tool. On a
-# FILE tool (Read, Write, Edit, Glob, Grep) in Cowork it has blocked instead of asking, but the
-# vendor's reference no longer says so. It isn't enforcement: the shell is a way around both.
-# `Task` is the one worth asking for: it gates each subagent, not each action.
+# FILE tool (Read, Write, Edit, Glob, Grep) in Cowork it may block instead of asking: `Edit` did
+# on a device, and the vendor's reference doesn't mention it. Neither is enforcement, because the
+# shell is a way around a prompt and a block. `Task` is the one worth asking for: it gates each
+# subagent, not each action.
 # autoUpdaterEnforcementHours: a set value restarts Desktop when the window ends, whatever the user
 # is doing. Unset is 72 hours and waits until the app is idle.
 PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
@@ -197,8 +198,8 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #     Tested on a device for ONE case: builtinToolPolicy `"Read": "allow"` + scoped
     #     `Read(**/...)` entries here. In the Desktop CODE TAB the
     #     deny wins where it matches and plain reads still work; no configuration warning. The
-    #     same rules do NOT bind a COWORK task (it still read the files), against the vendor's
-    #     "denied in Cowork and Code". Every other overlap (an `ask` entry, a bare name in both)
+    #     same rules do NOT bind a COWORK task (it still read the files), although the vendor's
+    #     reference calls them blocked. Every other overlap (an `ask` entry, a bare name in both)
     #     is untested, so don't publish one: nobody can say which answer the device gives.
     #   allowedWorkspaceFolders       maxItems 200; unset == UNRESTRICTED. Before you publish a
     #     list: the client REWRITES bare strings into path objects, honours only a FIXED set of
@@ -206,8 +207,8 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #     host), and that transform breaks byte-equality against a device-reported config.
     #                                                                    Desktop >=1.2581.0
     #   autoModeEnabled               offers Auto mode in the permission selector, letting the
-    #     model self-select which actions need approval. It is "alongside the default policy, not
-    #     a replacement for it" (vendor): an `ask` entry in builtinToolPolicy still prompts. A
+    #     model self-select which actions need approval. It doesn't replace the default policy:
+    #     an `ask` entry in builtinToolPolicy still prompts. A
     #     Claude Code managed-settings permissions.disableAutoMode overrides this key.
     #                                                                    Desktop >=1.10628.0
     "organizationInstructions", "skillCreationEnabled", "disableBundledSkills",
