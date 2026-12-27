@@ -87,9 +87,9 @@ _GROUP6_KEYS = _GROUP6A_KEYS | _GROUP6B_KEYS
 # has none, so there an unset plugin key lets users add their own plugins.
 # builtinToolPolicy: an `ask` entry prompts on every call in Code sessions, in every permission
 # mode, Auto included, and it turns off the app's remembered "always allow" for that tool. On a
-# FILE tool (Read, Write, Edit, Glob, Grep) in Cowork it blocks instead of asking. It isn't
-# enforcement: the shell is a way around both. `Task` is the one worth asking for: it gates each
-# subagent, not each action.
+# FILE tool (Read, Write, Edit, Glob, Grep) in Cowork it has blocked instead of asking, but the
+# vendor's reference no longer says so. It isn't enforcement: the shell is a way around both.
+# `Task` is the one worth asking for: it gates each subagent, not each action.
 # autoUpdaterEnforcementHours: a set value restarts Desktop when the window ends, whatever the user
 # is doing. Unset is 72 hours and waits until the app is idle.
 PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
