@@ -198,9 +198,11 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #     Tested on a device for ONE case: builtinToolPolicy `"Read": "allow"` + scoped
     #     `Read(**/...)` entries here. In the Desktop CODE TAB the
     #     deny wins where it matches and plain reads still work; no configuration warning. The
-    #     same rules do NOT bind a COWORK task (it still read the files), although the vendor's
-    #     reference calls them blocked. Every other overlap (an `ask` entry, a bare name in both)
-    #     is untested, so don't publish one: nobody can say which answer the device gives.
+    #     same rules do NOT bind a COWORK task (it still read the files): by the vendor's
+    #     reference, a relative rule covers only a Code project folder, and a full path starts
+    #     with `//`. `Read(//**/...)` in Cowork is untested. So is every other overlap (an `ask`
+    #     entry, a bare name in both), so don't publish one: nobody can say which answer the
+    #     device gives.
     #   allowedWorkspaceFolders       maxItems 200; unset == UNRESTRICTED. Before you publish a
     #     list: the client REWRITES bare strings into path objects, honours only a FIXED set of
     #     percent-var expansions (others are silently ignored, and ALL are ignored on an SSH
