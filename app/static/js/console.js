@@ -48,7 +48,8 @@
   });
 
   // Setup: ask every 2 seconds whether the gateway has tried the answers, then show the result.
-  // With a state in data-setup-wait, wait until every replica runs the active version.
+  // With a state in data-setup-wait, wait until every replica runs the active version, or until
+  // the state changes.
   var setupWait = document.querySelector("[data-setup-wait]");
   if (setupWait) {
     var silent = setupWait.querySelector("[data-setup-silent]");

@@ -379,15 +379,17 @@ def _step_page(request: Request, step: str, answers: dict, base: dict | None,
         same = preset == old_preset or keeps_address(old_preset, preset, old.get("issuer"))
         if not same:                             # they belong to the other service
             values = typed or {}
-        elif preset != old_preset and not typed:
-            # `other` also asks for what the named service has fixed, such as the scopes.
-            fixed = _form_of(SIGN_IN_PRESETS.get(old_preset, {}).get("oidc"))
-            values = {**fixed, **{key: value for key, value in old.items() if value}}
+        elif preset != old_preset:
+            answers = {**answers, "sign_in": {**answers["sign_in"], "preset": preset}}
+            if not typed:
+                # `other` also asks for what the named service has fixed, such as the scopes.
+                fixed = SIGN_IN_PRESETS.get(old_preset, {}).get("oidc", {})
+                fixed = {k: v for k, v in fixed.items() if k in SIGN_IN_PRESETS["other"]["asks"]}
+                values = {**_form_of(fixed), **{k: v for k, v in old.items() if v}}
         moved = (typed or {}).get("issuer") and (
             _origin_of(typed["issuer"].strip()) != _origin_of(old.get("issuer")))
         if not same or moved:                    # don't promise the secret
-            saved = {key: file for key, file in saved.items() if key[1] is not None}
-            kept = set()
+            saved, kept = {}, set()
     context = {
         "step": step, "step_names": {s: STEP_NAMES[s] for s in steps}, "unfinished": unfinished,
         "done": steps[:steps.index(unfinished)] if unfinished else steps,

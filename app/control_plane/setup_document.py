@@ -616,11 +616,12 @@ def kept_secrets(answers: dict, base: dict | None) -> set[str]:
 
 
 def unasked(answers: dict, base: dict) -> tuple[list[str], list[str]]:
-    """The settings under `oidc` of the active version that no form asks for: the ones that a
-    repair keeps, and the ones that it drops, because they belong to another server, because a
-    pasted client secret replaces the certificate, or because the person leaves them out."""
+    """The settings under `oidc` of the active version that the form doesn't ask for: the ones that
+    a repair keeps, and the ones that it drops, because they belong to another server, because a
+    pasted client secret replaces the certificate, or because the person leaves them out. The form
+    is that of `other`, or of the old service when a named one replaces what that form set."""
     preset = _get(_get(answers, "sign_in"), "preset")
-    if preset != "other":                        # a named service replaces what the old one had
+    if preset != "other":
         preset = _get(answers_of(base)["sign_in"], "preset")
     rest = set(_oidc_of(base)) - _set_by(preset) - {"allowed_groups"}
     kept = rest if _same_server(answers, base) else rest & {"allowed_email_domains"}

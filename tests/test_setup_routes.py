@@ -657,7 +657,6 @@ def test_another_sign_in_provider_starts_with_a_blank_form(first_run):
     ("pocket_id", "other", "https://id.example.com", True),
     ("other", "keycloak", "https://id.example.com/realms/staff", True),
     ("other", "keycloak", "https://id.example.com", False),    # no Keycloak has this address
-    ("other", "google", "https://id.example.com", False),
     ("okta_org", "pocket_id", "https://id.example.com", False)])
 def test_another_name_for_the_same_service_keeps_its_address(first_run, old, new, address, stays):
     """A repair shows Pocket ID as Another provider."""
@@ -677,7 +676,9 @@ def test_another_name_for_the_same_service_keeps_its_address(first_run, old, new
     ("pocket_id", {}, ["openid profile email offline_access groups"]),
     ("okta_org", {}, ["openid profile email offline_access groups", " checked"]),
     ("keycloak", {"issuer": "https://id.example.com/realms/staff",
-                  "groups_claim": "/realm_access/roles"}, ["/realm_access/roles"])])
+                  "groups_claim": "/realm_access/roles"}, ["/realm_access/roles"]),
+    ("google", {"issuer": "https://accounts.google.com", "admin_email": "admin@example.com"},
+     ['"openid profile email"'])])
 def test_another_provider_shows_what_the_named_service_had(first_run, old, more, shown):
     """Without them, the gateway would get no groups and refuse the admin."""
     with client() as c:
@@ -706,6 +707,24 @@ def test_a_refused_address_on_another_server_does_not_promise_the_secret(
         assert r.status_code == 303
         r = save(c, "sign_in", preset="pocket_id", issuer=address, client_id="")
         assert r.status_code == 422 and ("saved on" in r.text) == stays and kept not in r.text
+        r = save(c, "sign_in", preset="other", issuer=address, client_id="",
+                 scopes="openid typed", groups_claim="")
+        assert r.status_code == 422 and "openid typed" in r.text and address in r.text
+
+
+@requires_db
+def test_the_box_to_leave_settings_out_names_those_of_the_chosen_service(finished, monkeypatch):
+    changed = newest()
+    changed["gateway"]["oidc"].update(issuer="https://id.example.com/oauth2/default",
+                                      scope_on_refresh=True)
+    with client() as c:
+        publish_as_person(c, changed)
+    reopen(monkeypatch)
+    with client() as c:
+        unlock(c)
+        assert 'name="leave_out"' not in c.get("/setup/sign_in").text
+        page = c.get("/setup/sign_in?preset=other").text
+        assert 'name="leave_out"' in page and "scope_on_refresh" in page
 
 
 @requires_db
@@ -2091,6 +2110,7 @@ def test_a_repair_needs_a_sign_in_that_every_replica_would_have_taken(
         assert "confirm yet that every replica runs this version" in page
         assert 'action="/signin/start"' not in page and 'href="/setup/finish">Check' in page
         assert 'data-setup-wait="active"' in page and status(c)["is_settled"] is False
+        assert "data-setup-offline" in page      # without it, the script stops asking
         if behind in ("at the end", "at the proof"):
             replica_q(c, 2)
         start_sign_in(c)
@@ -2562,7 +2582,7 @@ def test_after_a_failed_way_back_the_active_version_can_still_end_the_repair(
         page = c.get("/setup/finish").text
         assert 'action="/setup/publish"' not in page          # it would start version 2 again
         assert 'action="/signin/start"' not in page            # the replica may still try the copy
-        assert 'data-setup-wait="failed"' in page
+        assert 'data-setup-wait="failed"' in page and "data-setup-offline" in page
         sign_in(c, "admins")
         assert "confirm yet that every replica" in refused(c.get("/setup/proof"))
         sha = rows("rendered_sha", "config_versions")[1][0]

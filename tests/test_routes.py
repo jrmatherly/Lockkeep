@@ -1800,7 +1800,7 @@ def signs_in(truncate_db, monkeypatch):
 
 def _start(c: TestClient) -> str:
     r = c.post("/signin/start")
-    assert r.status_code == 200 and "ABCD" in r.text and "Keep this page open" in r.text
+    assert r.status_code == 200 and "ABCD" in r.text
     return r.text
 
 
@@ -2112,7 +2112,8 @@ def test_a_failed_test_keeps_the_session_that_can_roll_back(signs_in, why, said)
             signs_in.claims["groups"] = ["others"]
         else:
             signs_in.answer = why
-        assert "You stay signed in" in _start(c)
+        page = _start(c)
+        assert "You stay signed in" in page and "Keep this page open" in page
         there = _finish(c)
         assert there.startswith("/config?error=") and said in there and "oll back" in there
         assert "still signed in" in there and "others" not in there

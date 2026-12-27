@@ -179,7 +179,7 @@
     {% endif %}
     {% elif is_changed is false and not is_settled %}
     <div data-setup-wait="{{ progress }}">
-      <p role="status"><strong>The console can't confirm yet that every replica runs this version,</strong> so a sign-in proves nothing now. This usually takes less than a minute, and this page then shows the button to sign in. A replica that is gone still counts for 10 minutes. <a href="/setup/finish">Check again</a></p>
+      <p role="status"><strong>The console can't confirm yet that every replica runs this version,</strong> so a sign-in proves nothing now. This usually takes less than a minute, and this page then shows the button to sign in. A replica that is gone still counts for 10 minutes. If the button doesn't appear after that, check that the gateway's container runs. <a href="/setup/finish">Check again</a></p>
       {{ offline() }}
     </div>
     {% elif is_changed is false %}
