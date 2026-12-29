@@ -139,6 +139,12 @@ The gateway doesn't call a model provider when it starts, so a wrong key shows o
 the gateway with your own token, and shows the first 80 characters of the answer. If the model gives no text, for
 example because it used the few tokens to think, the page says so. That is an answer too.
 
+**Test every model** sends the same message to each model in the list, four at a time. The table then shows which
+models answered and why the others failed. A model that gives no answer within 20 seconds counts as failed, so test
+that one alone. After 50 seconds the test stops, and a model that got no message shows **Not tested**. Do this
+after the setup and after you add a provider, because Claude Code shows no error when a model fails that it uses in
+the background.
+
 Each test costs a few tokens and counts toward your own spend. If you have reached your cap, or the model can't
 answer, the page shows the gateway's own message.
 
