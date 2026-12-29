@@ -702,7 +702,7 @@ async def models_test(request: Request, model: str = Form("")):
     )
 
 
-TEST_ALL_SECONDS = 50        # many proxies cut a request after 60
+TEST_ALL_SECONDS = 45        # many proxies cut a request after 60, and the list takes up to 10
 TEST_ONE_SECONDS = 20        # so that a few models that hang don't use up the time of the others
 TESTS_AT_A_TIME = 4
 
@@ -710,13 +710,11 @@ TESTS_AT_A_TIME = 4
 async def _test_all(client: GatewayClient, models: list[str]) -> dict[str, tuple[str, str]]:
     """What came of the test of each model, and why."""
     results = dict.fromkeys(
-        models, ("Not tested", "The others took too long. Test this model alone."))
+        models, ("Not tested", "The time ran out before this model answered. Test it alone."))
     turns = asyncio.Semaphore(TESTS_AT_A_TIME)
 
     async def test(model: str) -> None:
         async with turns:
-            results[model] = ("Failed", f"There was no answer within {TEST_ONE_SECONDS} seconds. "
-                              "Test this model alone.")
             try:
                 async with asyncio.timeout(TEST_ONE_SECONDS):
                     await client.send_test_message(model)
@@ -724,7 +722,8 @@ async def _test_all(client: GatewayClient, models: list[str]) -> dict[str, tuple
             except GatewayError as e:
                 results[model] = ("Failed", _why(e))
             except TimeoutError:
-                pass
+                results[model] = ("Failed", "There was no answer within "
+                                  f"{TEST_ONE_SECONDS} seconds. Test this model alone.")
 
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(TEST_ALL_SECONDS), asyncio.TaskGroup() as group:
@@ -753,9 +752,8 @@ async def models_test_all(request: Request):
         if not results:
             error = "The gateway serves no models, so there is nothing to test."
         elif failed or untested:
-            error = (f"{failed} of {len(results)} models failed the test"
-                     f"{f', and {untested} got no message' if untested else ''}. Their rows say "
-                     "why.")
+            skipped = f", and {untested} got no result" if untested else ""
+            error = f"{failed} of {len(results)} models failed{skipped}. Their rows say why."
         else:
             success = "All models answered."
 

@@ -248,6 +248,7 @@ If the gateway signs in to your cloud with a role and has no key, connect that r
 | The gateway | Keep a silent connection open for at least 60 seconds. While a model thinks, only short pings pass |
 | The gateway | Don't end a long answer while data flows. GKE Ingress ends each one after 30 seconds, unless you raise `timeoutSec` |
 | The gateway | Let requests of up to 32 MB pass. Some proxies refuse more than 1 MB, unless you raise their limit |
+| The console | Wait at least 60 seconds for an answer. A test on **Served models** can take that long, and GKE Ingress stops after 30 seconds, unless you raise `timeoutSec` |
 | The console | Let only admins reach it. Whoever controls the console can change what runs on people's computers |
 | The console | Refuse every path that starts with `/internal/`. The gateway pods reach it inside the cluster. An [export job](export-api-contract.md) then has to run in the cluster too, with the address `http://console:8080` |
 

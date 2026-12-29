@@ -221,7 +221,9 @@ now. On **Served models**, choose a model and select **Send a test message**. It
 the start of the answer, or the gateway's own error. If a key is wrong, replace it on
 [Keys](configuration-pages.md#keys). [Test a model](console.md#test-a-model) says more. Then select **Test every
 model**, because Claude Code shows no error when the Haiku model that it uses in the background fails. If people use
-the Claude desktop app, `claude-haiku-4-5` has to answer too.
+the Claude desktop app, `claude-haiku-4-5` and `claude-fable-5` should answer too. For models that your provider
+doesn't have, a failed test is normal. You can then
+[offer only the models that it has](configuration-pages.md#offer-only-the-models-that-your-provider-has).
 
 **Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
 

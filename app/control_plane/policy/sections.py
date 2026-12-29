@@ -28,11 +28,12 @@ SECTIONS: dict[str, Section] = {
                     "versions. A blank field removes the setting",
                     None),
     "model_pins": Section("Model pins", "typed",
-                          "Which model Claude Code takes for a name such as haiku. Claude Code "
-                          "in Claude Desktop ignores these pins. A name or description may not "
+                          "Which model Claude Code takes for a name such as haiku. The row "
+                          "custom adds one more model to its list. Claude Code in Claude Desktop "
+                          "ignores these pins. Except in custom, a name or description may not "
                           "name another version than the model. Leave a row blank to remove it. "
-                          "Without the ending [1m], every row except haiku needs 2.1.323 or "
-                          "later as the oldest version that may start",
+                          "Without the ending [1m], Claude Code before 2.1.323 can use a smaller "
+                          "context window for every row except haiku",
                           None),
     "permissions": Section("Permissions", "typed",
                            "What Claude Code asks about first, and what it never does. In Claude "
@@ -42,7 +43,8 @@ SECTIONS: dict[str, Section] = {
                            None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
                              "The MCP servers that people may use in Claude Code. Write "
-                             "`url <pattern>` or `name <serverName>`", None),
+                             "`url <pattern>` or `name <serverName>`. People can't add others "
+                             "while allowManagedMcpServersOnly is on", None),
     "claude_md": Section("Org CLAUDE.md", "typed",
                          "Instructions that Claude Code gets in every session, in any language, "
                          "best kept to 40 lines. Comments in <!-- --> are left out",
@@ -67,8 +69,9 @@ SECTIONS: dict[str, Section] = {
     "mcp": Section("30-mcp (raw)", "json",
                    "Plugin marketplaces and the full MCP allowlist", "mcp"),
     "otel": Section("40-otel (raw)", "json", "", "otel"),
-    "lanes": Section("Lanes (raw)", "json", "Everything of Gateway lane, and Desktop keys",
-                     "lanes"),
+    "lanes": Section("Lanes (raw)", "json",
+                     "Everything of Gateway lane, the settings that the gateway leaves out, and "
+                     "Desktop keys", "lanes"),
 }
 
 

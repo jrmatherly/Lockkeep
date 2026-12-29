@@ -1682,12 +1682,15 @@ def test_a_test_of_every_model_shows_which_ones_fail(model_gateway, monkeypatch)
         return "" if model == "c" else "Hello!"
     monkeypatch.setattr(GatewayClient, "send_test_message", answer)
     with signed_in() as c:
-        assert 'data-label="Test"' not in c.get("/models").text and not asked
+        assert 'data-label="Test"' not in c.get("/models/test-all").text and not asked
         page = _test_every_model(c)
     assert _results(page) == {
         "a": "Answered", "c": "Answered", "b": "Failed unknown provider for <b>model</b> b"}
-    assert _alert(page, "error") == "1 of 3 models failed the test. Their rows say why."
+    assert _alert(page, "error") == "1 of 3 models failed. Their rows say why."
     assert sorted(asked) == ["a", "b", "c"]
+    assert re.findall(r'badge--(\w+)">(\w+)', page) == [
+        ("success", "Answered"), ("error", "Failed"), ("success", "Answered"),
+        ("success", "Answered")]
 
 
 def test_a_test_of_every_model_when_all_answer(model_gateway):
@@ -1711,12 +1714,12 @@ def test_models_that_hang_do_not_hold_up_the_others(model_gateway, monkeypatch):
         assert results.pop("quick") == "Answered"
         assert set(results) == set(hang)
         assert all(r.startswith("Failed There was no answer within") for r in results.values())
-        # when even that takes too long, a model that got no message says so
+        # the end of the whole test says nothing about a model that it cuts off
         monkeypatch.setattr(main, "TEST_ALL_SECONDS", 0.02)
         page = _test_every_model(c)
-    assert _results(page)["quick"].startswith("Not tested")
-    assert _alert(page, "error") == ("4 of 5 models failed the test, and 1 got no message. Their "
-                                     "rows say why.")
+    assert all(r.startswith("Not tested") for r in _results(page).values())
+    assert _alert(page, "error") == ("0 of 5 models failed, and 5 got no result. Their rows say "
+                                     "why.")
 
 
 def test_a_test_of_every_model_sends_a_few_messages_at_a_time(model_gateway, monkeypatch):
@@ -1759,7 +1762,8 @@ def test_a_test_is_sent_once_for_two_clicks(model_gateway):
     script = (Path(__file__).parent.parent / "app/static/js/console.js").read_text()
     with signed_in() as c:
         page = c.get("/models").text
-    assert '<form method="post" action="/models/test" data-submit-once>' in page
+    for path in ("/models/test", "/models/test-all"):
+        assert f'<form method="post" action="{path}" data-submit-once>' in page
     assert "form[data-submit-once]" in script
 
 
