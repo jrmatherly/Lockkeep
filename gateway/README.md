@@ -179,6 +179,7 @@ docker run --rm --read-only --tmpfs /tmp:rw gateway-supervisor:local
 #   KeyError: 'CONTROL_PLANE_URL'
 ```
 
-To use another release, change `CLAUDE_VERSION` in the Dockerfile. The build checks the release's signed
+To use another release, change `CLAUDE_VERSION` in the Dockerfile, and repeat the tests that the comment
+above it lists. The build checks the release's signed
 manifest against the pinned key fingerprint, and the program against the manifest. `dev/README.md`
 describes a local stack.

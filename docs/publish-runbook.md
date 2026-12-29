@@ -121,7 +121,8 @@ Being ready means that the gateway started. Check these yourself after a publish
 
 **Update the software before you publish a setting that needs it.** If a replica's gateway doesn't know a key,
 the version fails. Update the Office service first too. For the same reason, don't go back to an older image
-while the active version needs the newer one.
+while the active version needs the newer one. After an update, an older image may also not work with the database:
+[Update to a new version](setup.md#update-to-a-new-version) says how to go back.
 
 ## When something is down
 
