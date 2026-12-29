@@ -55,10 +55,10 @@
     <form method="post" action="/config/policy/{{ name }}{% if base %}?version={{ base.id }}{% endif %}" data-confirm="Save '{{ s.title }}' as a new draft version?">
       {% set f = forms[name] %}
       {% if name == 'base' %}
-        <div class="form-field"><label for="b-rmv">requiredMinimumVersion</label><input id="b-rmv" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
-        <div class="form-field"><label for="b-mv">minimumVersion</label><input id="b-mv" name="minimum_version" value="{{ f.minimum_version }}"></div>
-        <div class="form-field"><label for="b-ch">autoUpdatesChannel</label><input id="b-ch" name="auto_updates_channel" value="{{ f.auto_updates_channel }}"></div>
-        <div class="form-field"><label for="b-ann">companyAnnouncements (one per line)</label><textarea id="b-ann" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
+        <div class="form-field"><label for="b-rmv">Oldest version that may start <span class="mono text-secondary">requiredMinimumVersion</span></label><input id="b-rmv" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
+        <div class="form-field"><label for="b-mv">Oldest version that an update may install <span class="mono text-secondary">minimumVersion</span></label><input id="b-mv" name="minimum_version" value="{{ f.minimum_version }}"></div>
+        <div class="form-field"><label for="b-ch">Update channel, stable or latest <span class="mono text-secondary">autoUpdatesChannel</span></label><input id="b-ch" name="auto_updates_channel" value="{{ f.auto_updates_channel }}"></div>
+        <div class="form-field"><label for="b-ann">Announcements, one per line <span class="mono text-secondary">companyAnnouncements</span></label><textarea id="b-ann" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
       {% elif name == 'model_pins' %}
         {% for fam in ['opus', 'sonnet', 'haiku', 'fable', 'custom'] %}
         <div class="form-field form-field--wide"><label for="mp-{{ fam }}">{{ fam }} &mdash; model / name / description</label>
@@ -67,21 +67,21 @@
           <input name="{{ fam }}_description" value="{{ f[fam ~ '_description'] }}" aria-label="{{ fam }} description"></div>
         {% endfor %}
       {% elif name == 'permissions' %}
-        <div class="form-field"><label for="p-ask">ask (one per line)</label><textarea id="p-ask" name="ask" rows="8" class="mono">{{ f.ask }}</textarea></div>
-        <div class="form-field"><label for="p-deny">deny (one per line)</label><textarea id="p-deny" name="deny" rows="8" class="mono">{{ f.deny }}</textarea></div>
+        <div class="form-field"><label for="p-ask">Ask first, one rule per line <span class="mono text-secondary">ask</span></label><textarea id="p-ask" name="ask" rows="8" class="mono">{{ f.ask }}</textarea></div>
+        <div class="form-field"><label for="p-deny">Never allow, one rule per line <span class="mono text-secondary">deny</span></label><textarea id="p-deny" name="deny" rows="8" class="mono">{{ f.deny }}</textarea></div>
       {% elif name == 'mcp_allowlist' %}
-        <div class="form-field"><label for="m-e">entries</label><textarea id="m-e" name="entries" rows="10" class="mono">{{ f.entries }}</textarea></div>
+        <div class="form-field"><label for="m-e">Servers, one per line</label><textarea id="m-e" name="entries" rows="10" class="mono">{{ f.entries }}</textarea></div>
       {% elif name == 'claude_md' %}
-        <div class="form-field"><label for="c-t">CLAUDE.md source (comments are stripped when shipped)</label><textarea id="c-t" name="text" rows="24" class="mono">{{ f.text }}</textarea></div>
+        <div class="form-field"><label for="c-t">Text of the CLAUDE.md</label><textarea id="c-t" name="text" rows="24" class="mono">{{ f.text }}</textarea></div>
       {% elif name == 'lane' %}
-        <div class="form-field"><label for="l-f">served version floor (requiredMinimumVersion = minimumVersion)</label><input id="l-f" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
-        <div class="form-field"><label for="l-a">served companyAnnouncements (one per line)</label><textarea id="l-a" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
-        <div class="form-field form-field--wide"><label for="l-r">served OTEL_RESOURCE_ATTRIBUTES</label><input id="l-r" name="resource_attributes" value="{{ f.resource_attributes }}" class="mono"></div>
+        <div class="form-field"><label for="l-f">Oldest version that may start or be installed <span class="mono text-secondary">requiredMinimumVersion, minimumVersion</span></label><input id="l-f" name="required_minimum_version" value="{{ f.required_minimum_version }}"></div>
+        <div class="form-field"><label for="l-a">Announcements, one per line <span class="mono text-secondary">companyAnnouncements</span></label><textarea id="l-a" name="company_announcements" rows="4">{{ f.company_announcements }}</textarea></div>
+        <div class="form-field form-field--wide"><label for="l-r">Labels for the telemetry <span class="mono text-secondary">OTEL_RESOURCE_ATTRIBUTES</span></label><input id="l-r" name="resource_attributes" value="{{ f.resource_attributes }}" class="mono"></div>
         <div class="form-field__hint">Dropped from the served block (read-only, edit under Lanes (raw)): keys <span class="mono">{{ f.drop_keys }}</span>; env <span class="mono">{{ f.drop_env }}</span></div>
       {% else %}
         <div class="form-field"><label for="j-{{ name }}">JSON</label><textarea id="j-{{ name }}" name="json" rows="16" class="mono">{{ f.json }}</textarea></div>
       {% endif %}
-      <button class="btn btn--primary" type="submit">Save as draft</button>
+      <button class="btn btn--primary" type="submit" aria-label="Save as draft: {{ s.title }}">Save as draft</button>
     </form>
   </div>
 </div>

@@ -95,15 +95,15 @@
             <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
                 <input type="hidden" name="key" value="{{ key }}">
-                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
-                <button type="submit" class="btn btn--small">Save</button>
+                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" aria-label="Value of {{ key }}" required>
+                <button type="submit" class="btn btn--small" aria-label="Save {{ key }}">Save</button>
               </form>
             </td>
             <td>
               {%- if key in policy_json %}
               <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
                 <input type="hidden" name="key" value="{{ key }}">
-                <button type="submit" class="btn btn--danger btn--small">Remove</button>
+                <button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ key }}">Remove</button>
               </form>
               {% endif -%}
             </td>
@@ -124,6 +124,7 @@
         <li><span class="mono">updateViaUpdatesHost</span> reads the update feed from <span class="mono">releases.claude.com</span> instead of <span class="mono">api.anthropic.com</span>, for networks that block that host.</li>
         <li><strong>An <span class="mono">ask</span> entry in <span class="mono">builtinToolPolicy</span></strong> prompts in every permission mode on the device, <span class="mono">autoModeEnabled</span> included. On a file tool, it may <em>block</em> instead of prompting in the Cowork tab, so test this on your version. It is a hard interruption, but not enforcement: the model can route around a blocked tool through the shell.</li>
         <li><strong>A tool in both <span class="mono">disabledBuiltinTools</span> and <span class="mono">builtinToolPolicy</span></strong> is not refused here. With <span class="mono">"Read": "allow"</span> and scoped <span class="mono">Read(**/&hellip;)</span> entries in <span class="mono">disabledBuiltinTools</span>, the deny wins in the Desktop Code tab where it matches, and other reads still work. The same entries may <strong>not</strong> stop a read in a Cowork task. Every other overlap (an <span class="mono">ask</span> entry, a bare tool name in both) is <em>untested</em>, so do not add one.</li>
+        <li><strong>A file rule in <span class="mono">disabledBuiltinTools</span></strong>, such as <span class="mono">Read(**/.env)</span>, covers only the project folder in the Code tab. For Cowork tasks too, start the path with <span class="mono">//</span>, as in <span class="mono">Read(//**/.env)</span>, and test this on your version.</li>
         <li><span class="mono">inferenceModelPricing*</span> turns on a cost <em>estimate</em> on the Desktop Usage page. It is never an invoice and never a spend control. The gateway's own spend limits are the control.</li>
       </ul>
       <p>The console offers a fixed set of keys.</p>
@@ -148,7 +149,7 @@
           <td>
             <form method="post" action="/config/fleet/catalog/remove{{ v }}" data-confirm="Remove {{ name }} from the fleet catalog?">
               <input type="hidden" name="name" value="{{ name }}">
-              <button type="submit" class="btn btn--danger btn--small">Remove</button>
+              <button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ name }}">Remove</button>
             </form>
           </td>
         </tr>
@@ -234,15 +235,15 @@
           <td data-label="Group">
             <div>{{ group_name(gid) }}</div>
             <span class="mono text-secondary">{{ gid }}</span>
-            <button class="copy-btn" type="button" data-copy="{{ gid }}" title="Copy group ID" aria-label="Copy group ID"></button>
+            <button class="copy-btn" type="button" data-copy="{{ gid }}" title="Copy group ID" aria-label="Copy group ID {{ gid }}"></button>
           </td>
           <td colspan="2" data-label="Granted entries">
-            <form method="post" action="/config/fleet/grants{{ v }}" class="flex-row">
+            <form method="post" action="/config/fleet/grants{{ v }}" class="flex-row" aria-label="Grants of {{ group_name(gid) }}">
               <input type="hidden" name="group" value="{{ gid }}">
               {% for name in fleet.mcp.catalog %}
               <label><input type="checkbox" name="names" value="{{ name }}"{% if name in names %} checked{% endif %}> <span class="mono">{{ name }}</span></label>
               {% endfor %}
-              <button type="submit" class="btn btn--small">Save</button>
+              <button type="submit" class="btn btn--small" aria-label="Save the grants of {{ group_name(gid) }}">Save</button>
             </form>
           </td>
         </tr>
@@ -329,15 +330,15 @@
             <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
                 <input type="hidden" name="key" value="{{ key }}">
-                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" required>
-                <button type="submit" class="btn btn--small">Save</button>
+                <input type="text" name="value" value="{{ policy_json[key] }}" class="mono" aria-label="Value of {{ key }}" required>
+                <button type="submit" class="btn btn--small" aria-label="Save {{ key }}">Save</button>
               </form>
             </td>
             <td>
               {%- if key in policy_json %}
               <form method="post" action="/config/fleet/policy/remove{{ v }}" data-confirm="Remove {{ key }} from the next draft? Devices fall back to their default.">
                 <input type="hidden" name="key" value="{{ key }}">
-                <button type="submit" class="btn btn--danger btn--small">Remove</button>
+                <button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ key }}">Remove</button>
               </form>
               {% endif -%}
             </td>

@@ -180,7 +180,7 @@
         <div>{{ loop.index }}. <strong class="mono">{{ p.name }}</strong><br><span class="text-secondary">{{ provider_names[p.provider] }}. {{ auth_choices.get((p.provider, p.auth), "") }}.{% if p.provider == "anthropic" %} {% if p.base_url %}Address: <span class="mono">{{ p.base_url }}</span>{% else %}Anthropic's own API.{% endif %}{% endif %}</span></div>
         <div class="setup-actions">
           {% if not loop.first %}
-          <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--small" aria-label="Move {{ p.name }} up">Move up</button></form>
+          <form method="post" action="/setup/providers"><input type="hidden" name="action" value="up"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--small" aria-label="Move up: {{ p.name }}">Move up</button></form>
           {% endif %}
           <a class="btn btn--small" href="/setup/providers?edit={{ p.name|urlencode }}#provider-form" aria-label="Change {{ p.name }}">Change</a>
           <form method="post" action="/setup/providers" data-confirm="Remove {{ p.name }} and its keys from the setup?"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ p.name }}"><button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ p.name }}">Remove</button></form>

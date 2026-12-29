@@ -31,8 +31,8 @@
           <td data-label="Label">
             <form method="post" action="/config/models/relabel{{ v }}" class="flex-row">
               <input type="hidden" name="model_id" value="{{ r.id }}">
-              <input type="text" name="label" value="{{ r.label }}" required>
-              <button type="submit" class="btn btn--small">Relabel</button>
+              <input type="text" name="label" value="{{ r.label }}" aria-label="Label of {{ r.id }}" required>
+              <button type="submit" class="btn btn--small" aria-label="Relabel {{ r.id }}">Relabel</button>
             </form>
           </td>
           <td data-label="ID at each provider">
@@ -47,7 +47,7 @@
                 <input type="text" id="map-{{ row }}-{{ loop.index }}" name="upstream_id" value="{{ r.upstream_model.get(name) or '' }}" class="mono">
               </div>
               {% endfor %}
-              <button type="submit" class="btn btn--small">Save IDs</button>
+              <button type="submit" class="btn btn--small" aria-label="Save IDs of {{ r.id }}">Save IDs</button>
             </form>
             {% endif %}
           </td>
@@ -55,14 +55,14 @@
             {%- if not loop.first %}
             <form method="post" action="/config/models/promote{{ v }}">
               <input type="hidden" name="model_id" value="{{ r.id }}">
-              <button type="submit" class="btn btn--small">Make default</button>
+              <button type="submit" class="btn btn--small" aria-label="Make default: {{ r.id }}">Make default</button>
             </form>
             {% endif -%}
           </td>
           <td>
             <form method="post" action="/config/models/remove{{ v }}" data-confirm="Remove {{ r.id }} from the catalog?">
               <input type="hidden" name="model_id" value="{{ r.id }}">
-              <button type="submit" class="btn btn--danger btn--small">Remove</button>
+              <button type="submit" class="btn btn--danger btn--small" aria-label="Remove {{ r.id }}">Remove</button>
             </form>
           </td>
         </tr>

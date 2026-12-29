@@ -23,48 +23,52 @@ class Section(NamedTuple):
 
 SECTIONS: dict[str, Section] = {
     "base": Section("Announcements & floors", "typed",
-                    "companyAnnouncements (one per line), version floors and the update channel. "
-                    "Gateway lane can replace the first two for what the gateway serves. A blank "
-                    "field removes the setting",
+                    "What Claude Code shows when it starts, which versions people may use, and "
+                    "the update channel. Gateway lane can replace the announcements and the "
+                    "versions. A blank field removes the setting",
                     None),
     "model_pins": Section("Model pins", "typed",
-                          "One row per family; _NAME and _DESCRIPTION may not name "
-                          "another version than _MODEL. Leave a row blank to remove it. "
-                          "Without a [1m] suffix, OPUS/SONNET/FABLE/CUSTOM need a served version "
-                          "floor of 2.1.323 or later",
+                          "Which model Claude Code takes for a name such as haiku. Claude Code "
+                          "in Claude Desktop ignores these pins. A name or description may not "
+                          "name another version than the model. Leave a row blank to remove it. "
+                          "Without the ending [1m], every row except haiku needs 2.1.323 or "
+                          "later as the oldest version that may start",
                           None),
     "permissions": Section("Permissions", "typed",
-                           "ask / deny patterns, one per line, for the Claude Code CLI. A deny "
-                           "rule that is only a tool's name also turns the tool off in Desktop. "
-                           "The Desktop Code tab does not fetch them: its deny "
-                           "rules come from managed settings on the device "
-                           "(disabledBuiltinTools on /config/fleet also "
-                           "binds it). The Cowork tab reads no other rule here (its gate is "
-                           "builtinToolPolicy on /config/fleet)", None),
+                           "What Claude Code asks about first, and what it never does. In Claude "
+                           "Desktop, only a deny rule that is just a tool's name works, and turns "
+                           "the tool off. For other rules there, use disabledBuiltinTools and "
+                           "builtinToolPolicy on Fleet lane",
+                           None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
-                             "one per line: `url <pattern>` or `name <serverName>`", None),
+                             "The MCP servers that people may use in Claude Code. Write "
+                             "`url <pattern>` or `name <serverName>`", None),
     "claude_md": Section("Org CLAUDE.md", "typed",
-                         "policy prose in any language, best kept to 40 lines; shipped without "
-                         "<!-- --> comments", None),
+                         "Instructions that Claude Code gets in every session, in any language, "
+                         "best kept to 40 lines. Comments in <!-- --> are left out",
+                         None),
     "lane": Section("Gateway lane", "typed",
-                    "what the SERVED block changes vs the fragments (floor, announcements, "
-                    "OTEL_RESOURCE_ATTRIBUTES). A blank floor or attributes field removes the "
-                    "override. fleet.policy decides the desktop block, and "
-                    "desktop rows need a fleet section", None),
+                    "What the gateway serves in place of the values above. A blank version or "
+                    "telemetry field removes the replacement. The settings for Claude Desktop "
+                    "are on Fleet lane, and Desktop keys under Lanes (raw) need a fleet section",
+                    None),
     "base_raw": Section("Base settings (raw)", "json",
-                        "every key of Announcements & floors, and the ones without a field there: "
+                        "Every key of Announcements & floors, and the ones without a field there: "
                         "parentSettingsBehavior, requiredMaximumVersion and "
                         "wslInheritsWindowsSettings, which counts only in the exported files",
                         "base"),
     "gateway_env": Section("10-gateway env (raw)", "json",
-                           "the shared env of the per-OS fragments", "gateway_env"),
+                           "Environment variables for Claude Code, the same on each operating "
+                           "system", "gateway_env"),
     "api_key_helper": Section("apiKeyHelper per OS (raw)", "json",
-                              "optional: linux, macos and windows, each with a path in the user's "
+                              "Optional: linux, macos and windows, each with a path in the user's "
                               "home folder", "api_key_helper"),
     "security": Section("20-security (raw)", "json", "", "security"),
-    "mcp": Section("30-mcp (raw)", "json", "marketplaces and the full allowlist", "mcp"),
+    "mcp": Section("30-mcp (raw)", "json",
+                   "Plugin marketplaces and the full MCP allowlist", "mcp"),
     "otel": Section("40-otel (raw)", "json", "", "otel"),
-    "lanes": Section("Lanes (raw)", "json", "gateway + future lanes", "lanes"),
+    "lanes": Section("Lanes (raw)", "json", "Everything of Gateway lane, and Desktop keys",
+                     "lanes"),
 }
 
 
