@@ -249,6 +249,7 @@ If the gateway signs in to your cloud with a role and has no key, connect that r
 | The gateway | Don't end a long answer while data flows. GKE Ingress ends each one after 30 seconds, unless you raise `timeoutSec` |
 | The gateway | Let requests of up to 32 MB pass. Some proxies refuse more than 1 MB, unless you raise their limit |
 | The console | Wait at least 60 seconds for an answer. A test on **Served models** can take that long, and GKE Ingress stops after 30 seconds, unless you raise `timeoutSec` |
+| The console | Don't send a request a second time after the console has received it. A repeated **Test every model** sends every test message again, and each one costs tokens |
 | The console | Let only admins reach it. Whoever controls the console can change what runs on people's computers |
 | The console | Refuse every path that starts with `/internal/`. The gateway pods reach it inside the cluster. An [export job](export-api-contract.md) then has to run in the cluster too, with the address `http://console:8080` |
 
@@ -301,9 +302,9 @@ publish a version in that time, a [test of the sign-in](publish-runbook.md#chang
 
 ## Update it
 
-1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older one may not work with
-   it afterwards. The next backup replaces this one, so keep a copy of it. Copy the folder `lockkeep-config` too, because
-   step 4 changes it. Also write down the version that you have now, which `git describe --tags --always` prints.
+1. [Back it up](#back-it-up). A new console or gateway can change the database when it starts, and an older one may not
+   work with it afterwards. The next backup replaces this one, so keep a copy of it. Copy the folder `lockkeep-config`
+   too, because step 4 changes it. Also write down the version that you have now, which `git describe --tags --always` prints.
 2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours. Then get the
    new code. Write the newest version in place of `v0.2.0`:
 

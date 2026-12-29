@@ -519,8 +519,8 @@ If you lost the database and have no backup, see [Recovery](../gateway/README.md
 An update keeps `.env`, your keys and your data. `./install.sh` never changes a `.env` that exists. The database, the
 folder with the keys and the gateway's last config are in Docker volumes, which an update doesn't delete.
 
-1. [Back it up](#back-it-up). A new console can change the database when it starts, and an older console may not work
-   with the database afterwards. Then rename the folder to `lockkeep-backup-before-update`, so that a later backup
+1. [Back it up](#back-it-up). A new console or gateway can change the database when it starts, and an older one may not
+   work with it afterwards. Then rename the folder to `lockkeep-backup-before-update`, so that a later backup
    doesn't replace it. Also write down the version that you have now, which `git describe --tags --always` prints.
 2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours.
 3. In the folder `Lockkeep`, get the new code, and build and start it. Write the newest version in place of `v0.2.0`:
