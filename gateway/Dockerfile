@@ -10,7 +10,10 @@
 #   * which desktop: keys the gateway accepts -- boot a config carrying every key you serve;
 #   * which models it serves without a row in `models`: BUILTIN_MODELS in
 #     app/control_plane/validate_gateway_config.py, where BUILTIN_MODELS_OF names the version;
-#   * the boot and SIGTERM facts in gateway/README.md.
+#   * the boot and SIGTERM facts in gateway/README.md;
+#   * the gateway's own database migrations, which it runs at boot, apart from the console's: boot the
+#     old version, the new one beside it, then the old one again, on one database. If the old one
+#     doesn't boot, the release notes must say that going back needs a backup.
 # Every one of those needs a LIVE Postgres: the binary validates the managed block AFTER the
 # store connect, so a dead-Postgres throwaway silently passes a block it would refuse.
 ARG CLAUDE_VERSION=2.1.358
