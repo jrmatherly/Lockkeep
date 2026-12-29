@@ -13,7 +13,7 @@
 #   * the boot and SIGTERM facts in gateway/README.md.
 # Every one of those needs a LIVE Postgres: the binary validates the managed block AFTER the
 # store connect, so a dead-Postgres throwaway silently passes a block it would refuse.
-ARG CLAUDE_VERSION=2.1.355
+ARG CLAUDE_VERSION=2.1.358
 
 # ---------------------------------------------------------------------------
 # Stage 1 — fetch + verify. Kept separate so no GPG keyring, no curl, and no
