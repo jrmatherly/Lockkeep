@@ -34,13 +34,13 @@
   <div class="container__header">
     <h2>Users with recorded spend</h2>
     <form method="get" action="/spend/dashboard" class="flex-row">
-      <input type="text" name="q" placeholder="Search email, name, or user ID" value="{{ q or '' }}">
-      <select name="period">
+      <input type="text" name="q" aria-label="Search users" placeholder="Search email, name, or user ID" value="{{ q or '' }}">
+      <select name="period" aria-label="Period">
         <option value="daily" {% if period == 'daily' %}selected{% endif %}>Daily</option>
         <option value="weekly" {% if period == 'weekly' %}selected{% endif %}>Weekly</option>
         <option value="monthly" {% if period == 'monthly' %}selected{% endif %}>Monthly</option>
       </select>
-      <select name="sort">
+      <select name="sort" aria-label="Order">
         <option value="" {% if not sort %}selected{% endif %}>Default order</option>
         <option value="spend_desc" {% if sort == 'spend_desc' %}selected{% endif %}>Highest spend first</option>
       </select>
@@ -68,7 +68,7 @@
             <div>{% set actor = row.actor or {} %}{{ actor.name or actor.email_address or 'Unknown' }}</div>
             <div class="text-secondary mono" style="font-size:12px;">
               {{ row_id or '—' }}
-              {% if row_id %}<button class="copy-btn" type="button" data-copy="{{ row_id }}" title="Copy ID" aria-label="Copy ID"></button>{% endif %}
+              {% if row_id %}<button class="copy-btn" type="button" data-copy="{{ row_id }}" title="Copy ID" aria-label="Copy ID {{ row_id }}"></button>{% endif %}
             </div>
           </td>
           <td>

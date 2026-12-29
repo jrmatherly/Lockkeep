@@ -127,7 +127,7 @@ on **Keys** and in the setup.
 | **Spend limits** | The first 200 caps. You can add and delete caps here |
 | **Audit log** | The last 100 changes to caps, with the ID of the person or the API key that made each one. Reading a page isn't recorded |
 | **Groups** | The groups that appear in a cap or in a user's token, with their members and spend. It reads the first 200 caps and 100 users, so a group that is missing may still exist |
-| **Served models** | The models that the gateway serves now. You can [send a test message](#test-a-model) to one |
+| **Served models** | The models that the gateway serves now. You can [send a test message](#test-a-model) to one or to all of them |
 
 If the gateway can't be reached, or refuses a request, the page says so at the top. A `$0.00` under such a
 message means that nothing was read.
@@ -138,6 +138,16 @@ The gateway doesn't call a model provider when it starts, so a wrong key shows o
 **Served models**, choose a model and select **Send a test message**. The console sends one short message through
 the gateway with your own token, and shows the first 80 characters of the answer. If the model gives no text, for
 example because it used the few tokens to think, the page says so. That is an answer too.
+
+**Test every model** sends the same message to each model in the list, four at a time. The table then shows which
+models answered and why the others failed. A model that gives no answer within 20 seconds counts as failed, so test
+that one alone. After 45 seconds the test stops, and a model without a result shows **Not tested**. Test every
+model after the setup and after you add a provider, because Claude Code shows no error when a model fails that it uses
+in the background.
+
+The list also holds the gateway's built-in models. The test of one that your provider doesn't have fails, although your
+key is right. You can then
+[offer only the models that your provider has](configuration-pages.md#offer-only-the-models-that-your-provider-has).
 
 Each test costs a few tokens and counts toward your own spend. If you have reached your cap, or the model can't
 answer, the page shows the gateway's own message.

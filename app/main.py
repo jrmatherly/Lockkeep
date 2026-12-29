@@ -633,6 +633,10 @@ def _start_of(text: str, length: int) -> str:
     return line.encode(errors="replace").decode()    # half of a character pair has no bytes
 
 
+def _why(e: GatewayError) -> str:
+    return _start_of(e.message, 300) or f"the gateway gave no reason (HTTP {e.status_code})"
+
+
 @app.get("/models", response_class=HTMLResponse)
 async def models_page(request: Request, success: str = ""):
     admin = require_admin(request)
@@ -657,6 +661,7 @@ async def models_page(request: Request, success: str = ""):
     )
 
 
+@app.get("/models/test-all")
 @app.get("/models/test")
 async def models_test_address():
     """The address bar shows this address after a test."""
@@ -684,8 +689,7 @@ async def models_test(request: Request, model: str = Form("")):
                        "only a few tokens and it used them all to think.")
     except GatewayError as e:
         what = f"The test of {model}" if catalog else "The test"    # else `model` is typed text
-        why = _start_of(e.message, 300) or f"the gateway gave no reason (HTTP {e.status_code})"
-        error = f"{what} failed: {why}"
+        error = f"{what} failed: {_why(e)}"
 
     return render(
         request,
@@ -693,6 +697,72 @@ async def models_test(request: Request, model: str = Form("")):
         active_nav="models",
         catalog=catalog,
         chosen=model,
+        error=error,
+        success=success,
+    )
+
+
+TEST_ALL_SECONDS = 45        # many proxies cut a request after 60, and the list takes up to 10
+TEST_ONE_SECONDS = 20        # so that a few models that hang don't use up the time of the others
+TESTS_AT_A_TIME = 4
+
+
+async def _test_all(client: GatewayClient, models: list[str]) -> dict[str, tuple[str, str]]:
+    """What came of the test of each model, and why."""
+    results = dict.fromkeys(
+        models, ("Not tested", "The time ran out before this model answered. Test it alone."))
+    turns = asyncio.Semaphore(TESTS_AT_A_TIME)
+
+    async def test(model: str) -> None:
+        async with turns:
+            try:
+                async with asyncio.timeout(TEST_ONE_SECONDS):
+                    await client.send_test_message(model)
+                results[model] = ("Answered", "")
+            except GatewayError as e:
+                results[model] = ("Failed", _why(e))
+            except TimeoutError:
+                results[model] = ("Failed", "There was no answer within "
+                                  f"{TEST_ONE_SECONDS} seconds. Test this model alone.")
+
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(TEST_ALL_SECONDS), asyncio.TaskGroup() as group:
+            for model in results:
+                group.create_task(test(model))
+    return results
+
+
+@app.post("/models/test-all", response_class=HTMLResponse)
+async def models_test_all(request: Request):
+    """The page itself and no redirect, as for the test of one model."""
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+
+    client = GatewayClient(bearer_token=admin.token)
+    catalog, results, error, success = [], {}, None, None
+    try:
+        catalog = await client.list_models()
+    except GatewayError as e:
+        error = f"The test failed: {_why(e)}"
+    else:
+        results = await _test_all(client, [m["id"] for m in catalog])
+        states = [state for state, _ in results.values()]
+        failed, untested = states.count("Failed"), states.count("Not tested")
+        if not results:
+            error = "The gateway serves no models, so there is nothing to test."
+        elif failed or untested:
+            skipped = f", and {untested} got no result" if untested else ""
+            error = f"{failed} of {len(results)} models failed{skipped}. Their rows say why."
+        else:
+            success = "All models answered."
+
+    return render(
+        request,
+        "models.html",
+        active_nav="models",
+        catalog=catalog,
+        results=results,
         error=error,
         success=success,
     )

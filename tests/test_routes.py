@@ -1,3 +1,4 @@
+import asyncio
 import html
 import json
 import re
@@ -11,6 +12,7 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from app import main
 from app.auth import set_admin_groups
 from app.config import settings
 from app.control_plane.secret_files import SecretFiles
@@ -604,7 +606,7 @@ def test_the_page_has_a_field_for_each_provider_and_explains_the_order(truncate_
     # five models and the add form
     assert one.count('name="upstream_id"') == one.count('name="upstream"') == 6
     assert three.count('name="upstream_id"') == three.count('name="upstream"') == 18
-    assert one.count("Save IDs") == three.count("Save IDs") == 5
+    assert one.count(">Save IDs<") == three.count(">Save IDs<") == 5
     note = "The gateway tries the providers from left to right"
     assert note in three and note not in one
 
@@ -1461,11 +1463,15 @@ def model_gateway(monkeypatch):
 OWN_PAGE = {"Origin": "http://localhost:8080"}
 
 
-def _test_model(c: TestClient, model: str = SERVED) -> str:
-    """The page that the test of a model gives. No address holds the result."""
-    r = c.post("/models/test", data={"model": model}, headers=OWN_PAGE, follow_redirects=False)
+def _result_page(c: TestClient, path: str, **form: str) -> str:
+    """The page that a test gives. No address holds the result."""
+    r = c.post(path, data=form, headers=OWN_PAGE, follow_redirects=False)
     assert r.status_code == 200 and "location" not in r.headers
-    return html.unescape(r.text)
+    return r.text
+
+
+def _test_model(c: TestClient, model: str = SERVED) -> str:
+    return html.unescape(_result_page(c, "/models/test", model=model))
 
 
 def _alert(page: str, kind: str) -> str:
@@ -1505,13 +1511,14 @@ def test_a_click_sends_one_short_message_with_the_persons_own_token(model_gatewa
     assert request.extensions["timeout"]["read"] == 60
 
 
+@pytest.mark.parametrize("path", ["/models/test", "/models/test-all"])
 @pytest.mark.parametrize("claims", [None, {"sub": "u", "groups": ["other"]}])
-def test_only_an_admin_can_send_a_test_message(model_gateway, claims):
+def test_only_an_admin_can_send_a_test_message(model_gateway, claims, path):
     with client() as c:
         set_admin_groups([ADMIN_GROUP])
         if claims:
             c.cookies.set("session", session_cookie(claims), domain="testserver.local")
-        r = c.post("/models/test", data={"model": SERVED}, follow_redirects=False)
+        r = c.post(path, data={"model": SERVED}, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/signin"
     assert model_gateway.sent == []
 
@@ -1653,6 +1660,94 @@ def test_a_blank_text_needs_no_check_for_keys(model_gateway, tmp_path, monkeypat
     assert "gave no reason (HTTP 401)" in error and "without text" in success
 
 
+def _test_every_model(c: TestClient) -> str:
+    return _result_page(c, "/models/test-all")
+
+
+def _results(page: str) -> dict[str, str]:
+    """What the row of each model says about its test."""
+    cells = re.findall(r'data-copy="([^"]*)".*?<td data-label="Test">(.*?)</td>', page, re.S)
+    return {model: html.unescape(" ".join(re.sub("<[^>]*>", " ", cell).split()))
+            for model, cell in cells}
+
+
+def test_a_test_of_every_model_shows_which_ones_fail(model_gateway, monkeypatch):
+    model_gateway.models = _json(200, {"data": [{"id": m} for m in ("a", "b", "c", "a")]})
+    asked = []
+
+    async def answer(self, model):
+        asked.append(model)
+        if model == "b":
+            raise GatewayError(400, "x", "unknown provider for\n<b>model</b> b", None)
+        return "" if model == "c" else "Hello!"
+    monkeypatch.setattr(GatewayClient, "send_test_message", answer)
+    with signed_in() as c:
+        assert 'data-label="Test"' not in c.get("/models/test-all").text and not asked
+        page = _test_every_model(c)
+    assert _results(page) == {
+        "a": "Answered", "c": "Answered", "b": "Failed unknown provider for <b>model</b> b"}
+    assert _alert(page, "error") == "1 of 3 models failed. Their rows say why."
+    assert sorted(asked) == ["a", "b", "c"]
+    assert re.findall(r'badge--(\w+)">(\w+)', page) == [
+        ("success", "Answered"), ("error", "Failed"), ("success", "Answered"),
+        ("success", "Answered")]
+
+
+def test_a_test_of_every_model_when_all_answer(model_gateway):
+    with signed_in() as c:
+        page = _test_every_model(c)
+    assert _alert(page, "success") == "All models answered."
+    assert _results(page) == {SERVED: "Answered"} and len(model_gateway.sent) == 1
+
+
+def test_models_that_hang_do_not_hold_up_the_others(model_gateway, monkeypatch):
+    hang = [f"hangs-{n}" for n in range(main.TESTS_AT_A_TIME)]
+    model_gateway.models = _json(200, {"data": [{"id": m} for m in (*hang, "quick")]})
+    monkeypatch.setattr(main, "TEST_ONE_SECONDS", 0.05)
+
+    async def answer(self, model):
+        await asyncio.sleep(30 if model in hang else 0)
+        return "Hello!"
+    monkeypatch.setattr(GatewayClient, "send_test_message", answer)
+    with signed_in() as c:
+        results = _results(_test_every_model(c))
+        assert results.pop("quick") == "Answered"
+        assert set(results) == set(hang)
+        assert all(r.startswith("Failed There was no answer within") for r in results.values())
+        # the end of the whole test says nothing about a model that it cuts off
+        monkeypatch.setattr(main, "TEST_ALL_SECONDS", 0.02)
+        page = _test_every_model(c)
+    assert all(r.startswith("Not tested") for r in _results(page).values())
+    assert _alert(page, "error") == ("0 of 5 models failed, and 5 got no result. Their rows say "
+                                     "why.")
+
+
+def test_a_test_of_every_model_sends_a_few_messages_at_a_time(model_gateway, monkeypatch):
+    model_gateway.models = _json(200, {"data": [{"id": str(n)} for n in range(12)]})
+    running, most = 0, 0
+
+    async def answer(self, model):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return "Hello!"
+    monkeypatch.setattr(GatewayClient, "send_test_message", answer)
+    with signed_in() as c:
+        assert len(_results(_test_every_model(c))) == 12
+    assert 1 < most <= 4
+
+
+def test_a_test_of_every_model_without_a_list_says_why(model_gateway):
+    model_gateway.models = httpx.Response(403, json={"error": {"message": "not an admin"}})
+    with signed_in() as c:
+        assert "not an admin" in _alert(_test_every_model(c), "error")
+        model_gateway.models = httpx.Response(200, json={"data": []})
+        assert "no models" in _alert(_test_every_model(c), "error")
+    assert model_gateway.sent == []
+
+
 def test_the_tested_model_stays_selected(model_gateway):
     model_gateway.models = httpx.Response(200, json={"data": [{"id": "a"}, {"id": SERVED}]})
     with signed_in() as c:
@@ -1667,7 +1762,8 @@ def test_a_test_is_sent_once_for_two_clicks(model_gateway):
     script = (Path(__file__).parent.parent / "app/static/js/console.js").read_text()
     with signed_in() as c:
         page = c.get("/models").text
-    assert '<form method="post" action="/models/test" data-submit-once>' in page
+    for path in ("/models/test", "/models/test-all"):
+        assert f'<form method="post" action="{path}" data-submit-once>' in page
     assert "form[data-submit-once]" in script
 
 

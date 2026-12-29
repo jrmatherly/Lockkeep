@@ -58,17 +58,17 @@
             <div class="row-actions">
             {% if v.state in ('draft', 'failed') %}
             <form method="post" action="/config/versions/{{ v.id }}/publish" data-confirm="Publish v{{ v.id }}? One gateway replica tries it first, and restarts if gateway.yaml changed.{% if v.warnings %} This version has {{ count }}, listed on its page.{% endif %}">
-              <button class="btn btn--primary btn--small" type="submit">Publish</button>
+              <button class="btn btn--primary btn--small" type="submit" aria-label="Publish v{{ v.id }}">Publish</button>
             </form>
             {% endif %}
             {% if v.state == 'candidate' %}
             <form method="post" action="/config/versions/{{ v.id }}/cancel" data-confirm="Stop trying v{{ v.id }}? It becomes a draft again.">
-              <button class="btn btn--small" type="submit">Stop the try</button>
+              <button class="btn btn--small" type="submit" aria-label="Stop the try of v{{ v.id }}">Stop the try</button>
             </form>
             {% endif %}
             {% if v.state in ('active', 'superseded') %}
             <form method="post" action="/config/versions/{{ v.id }}/rollback" data-confirm="Roll back to v{{ v.id }}? A copy becomes the candidate.{{ v.older_keys }}{% if not v.document.policy %} This version has no policy section — /config/policy control is dropped until a policy version is active again.{% endif %}{% if v.warnings %} This version has {{ count }}, listed on its page.{% endif %}">
-              <button class="btn btn--small" type="submit">Roll back to this</button>
+              <button class="btn btn--small" type="submit" aria-label="Roll back to this version, v{{ v.id }}">Roll back to this</button>
             </form>
             {% endif %}
             {% if v.warnings and v.state != 'candidate' %}<a href="/config/versions/{{ v.id }}#warnings">{{ count }}</a>{% endif %}

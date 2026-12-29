@@ -158,3 +158,41 @@ def test_a_table_with_an_action_stacks():
         for table in re.findall(r"<table.*?</table>", t.read_text(), re.S):
             if re.search(r'class="btn\b', table):
                 assert "data-table--stack" in table, t.name
+
+
+def test_every_field_has_a_name():
+    """A screen reader reads the name. A placeholder goes away when somebody types."""
+    seen, unnamed = 0, []
+    for t in TEMPLATES:
+        text = t.read_text()
+        labels = set(re.findall(r'<label for="([^"]*)"', text))
+        wrapped = "".join(re.findall(r"<label>.*?</label>", text, re.S))
+        for tag in re.findall(r"<(?:input|select|textarea)\b[^>]*>", text):
+            if 'type="hidden"' in tag:
+                continue
+            seen += 1
+            field_id = re.search(r' id="([^"]*)"', tag)
+            if not ("aria-label" in tag or field_id and field_id[1] in labels or tag in wrapped):
+                unnamed.append((t.name, tag))
+    assert seen >= 60 and not unnamed
+
+
+def test_a_button_in_a_loop_says_what_it_acts_on():
+    """Else a screen reader lists the same name once for each row. The name starts with the text
+    on the button, because people who speak to the browser say that text."""
+    seen, same = 0, []
+    for t in TEMPLATES:
+        depth = 0
+        for part in re.findall(r"""\{% for\b|\{% endfor\b|<button\b.*?</button>|"""
+                               r"""<a class="btn\b.*?</a>""", t.read_text(), re.S):
+            if part.startswith("{%"):
+                depth += 1 if part.split()[1] == "for" else -1
+            elif depth:
+                seen += 1
+                opening, text = re.fullmatch("(<[^>]*>)(.*)</[a-z]+>", part, re.S).groups()
+                text = text.strip()
+                label = re.search(r'aria-label="([^"]*)"', opening)
+                name = label[1] if label else text
+                if "{{" not in name or not name.startswith(text):
+                    same.append((t.name, part))
+    assert seen >= 20 and not same
