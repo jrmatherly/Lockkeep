@@ -44,7 +44,7 @@ You need these things:
 So nobody can give you a finished image, and you build it from Anthropic's download:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.1.1 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 IMAGE=registry.example.com/gateway-supervisor:$(git rev-parse --short HEAD)
 docker build --platform linux/amd64 --label org.opencontainers.image.source= -t "$IMAGE" gateway
