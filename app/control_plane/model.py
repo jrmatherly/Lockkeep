@@ -197,7 +197,7 @@ def _at(node, *path):
 
 def _disables_desktop_tools(cli) -> bool:
     """Whether the gateway derives `disabledBuiltinTools` from these settings. Measured on
-    2.1.355: it takes every bare name in `deny`, and no scoped rule or MCP name."""
+    2.1.358: it takes every bare name in `deny`, and no scoped rule or MCP name."""
     deny = _at(cli, "permissions", "deny")
     return isinstance(deny, list) and any(
         isinstance(rule, str) and "(" not in rule and not rule.startswith("mcp__")

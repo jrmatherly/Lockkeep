@@ -124,7 +124,7 @@ arrive. With one replica, nobody can start a request meanwhile.
 
 ### TLS
 
-Gateway 2.1.355 warns at start when an upstream, a telemetry host or PostgreSQL "need[s] X25519 or P-256,
+Gateway 2.1.358 warns at start when an upstream, a telemetry host or PostgreSQL "need[s] X25519 or P-256,
 which a later release of the gateway may no longer offer". It still connects. If a server or proxy closes these
 connections, set `CLAUDE_GATEWAY_KEY_EXCHANGES=X25519MLKEM768:X25519:P-256:P-384:MLKEM1024`, which is the
 gateway's own advice. It changes a PostgreSQL connection only with `sslmode=verify-ca` or `sslmode=verify-full`. The
@@ -174,7 +174,7 @@ restarts. With three, two can restart at the same time.
 ```bash
 docker build -t gateway-supervisor:local gateway
 docker run --rm --read-only --tmpfs /tmp:rw --entrypoint /usr/local/bin/claude \
-	gateway-supervisor:local --version          # 2.1.355 (Claude Code)
+	gateway-supervisor:local --version          # 2.1.358 (Claude Code)
 docker run --rm --read-only --tmpfs /tmp:rw gateway-supervisor:local
 #   KeyError: 'CONTROL_PLANE_URL'
 ```

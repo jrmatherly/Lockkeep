@@ -65,7 +65,7 @@ MCP_REFUSED_TRANSPORTS = ("stdio",)
 MCP_REFUSED_KEYS = frozenset({"headers", "headersHelper", "envHelper", "command"})
 AUTO_MODE_MODEL = "claude-sonnet-5"
 # The models that this version of the gateway serves without a row in `models`, each one measured.
-BUILTIN_MODELS_OF = "2.1.355"
+BUILTIN_MODELS_OF = "2.1.358"
 BUILTIN_MODELS = frozenset("""
     claude-opus-4 claude-opus-4-1 claude-opus-4-5 claude-opus-4-6 claude-opus-4-7 claude-opus-4-8
     claude-opus-5 claude-opus-5-5 claude-sonnet-4 claude-sonnet-4-5 claude-sonnet-4-6
