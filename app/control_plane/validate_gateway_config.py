@@ -680,6 +680,13 @@ def _base_settings(d: dict) -> tuple[str, dict]:
     return "cli", {}
 
 
+def reaches_code_tab(d: dict) -> bool:
+    """Whether the gateway offers these Claude Code settings to Claude Desktop's own sessions."""
+    name, settings = _base_settings(d)
+    return (name == "code" and bool(settings)
+            and isinstance(d["managed"]["policies"][-1].get("desktop"), dict))
+
+
 def _managed(d: dict, refuse, warn) -> None:
     if "managed" not in d:
         warn(NO_DESKTOP)
@@ -782,6 +789,12 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
                    "Claude Code")
     name, settings = _base_settings(d)
     here = f"{here} {name}"
+
+    if reaches_code_tab(d):
+        warn(f"{here} reaches Claude Desktop's Code tab only on a device whose own settings name "
+             "this gateway. On any other device, Claude Desktop's Code tab doesn't start, or "
+             "starts without these settings. WebSearch turns off in Claude Desktop. Give the "
+             "devices their files first (Site page)")
 
     if programs := _program_settings(settings):
         warn(f"{here} holds settings that can run programs on people's computers: "

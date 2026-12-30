@@ -23,7 +23,7 @@ from app.control_plane.policy.keys import (
     PERMISSION_KEYS,
     REFUSED_ENV,
 )
-from app.control_plane.policy.merge import render_managed_block
+from app.control_plane.policy.merge import render_managed_block, settings_under
 from app.control_plane.validate_gateway_config import (ADDRESSES, DEFAULT_MODES, FORBIDDEN_KEYS,
                                                        SEMVER, URL_RULE, _yaml, plain_url,
                                                        secret_advice)
@@ -232,6 +232,7 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
     lane = policy["lanes"].get("gateway") if isinstance(policy["lanes"], dict) else None
     if not isinstance(lane, dict):
         _fail("lanes.gateway is required")
+    _check_choice("lanes.gateway", lane, "settings_under", "cli", "code")
     lane_cli, lane_desktop = lane.get("cli", {}), lane.get("desktop", {})
     for section, part in (("cli", lane_cli), ("desktop", lane_desktop)):
         if not isinstance(part, dict):
@@ -276,7 +277,7 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
     served = render_managed_block(policy, fleet_policy)["policies"][0]
     if "desktop" in served:
         _check_served_desktop(served["desktop"])
-    cli = served["cli"]
+    cli = served[settings_under(lane)]
     served_env = cli.get("env", {})
     if "apiKeyHelper" in cli:
         _fail("the served block must never carry apiKeyHelper (lanes.gateway drops it; "
