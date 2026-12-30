@@ -164,6 +164,13 @@ def test_a_neighbor_value_survives(run):
         assert values(DESKTOP)["disableAutoUpdates"] == (1, winreg.REG_DWORD)
 
 
+def test_another_owners_mode_stays(run):
+    write(DESKTOP, "deploymentMode", "1p")
+    for script in ("Set", "Remove"):
+        assert passes(run(script))
+        assert values(DESKTOP)["deploymentMode"] == ("1p", winreg.REG_SZ)
+
+
 def test_a_run_that_stopped_can_start_again(run):
     assert passes(run("Set"))
     before = everything()

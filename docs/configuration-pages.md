@@ -52,7 +52,8 @@ beside the new one until you remove the old one from your device manager. The sh
 **Download the device files** gives a zip for Intune or another device manager: a profile for Macs, scripts for
 Windows and a settings file for Linux. With them, Claude Code requires the sign-in of your gateway, and Claude
 Desktop offers it. The files come from the active version, never from a draft. Download them again only after you
-publish a change of the gateway's address, the display name or the DNS prefix. The page refuses an address that
+publish a change of the gateway's address, the display name or the DNS prefix.
+[Connect devices to the gateway](devices.md) says where each file goes. The page refuses an address that
 devices can't use: it must start with `https://` and be plain ASCII, without a `${NAME}` reference, a `?` or a `#`.
 
 **Download site.yaml** gives a file with these details, the gateway's address (`listen.public_url`) and the

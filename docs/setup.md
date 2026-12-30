@@ -263,7 +263,8 @@ message.
 
 To use the gateway every day, put the two settings into `~/.claude/settings.json`. Open a new terminal, start Claude
 Code, and enter `/login`, because each folder has its own sign-in. Anthropic describes how to
-[set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url).
+[set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url). With an `https://`
+address, the console makes the files for that: see [Connect devices to the gateway](devices.md).
 
 **Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add
 `claude-opus-5-6` and `claude-sonnet-5-6`. If your provider has its own IDs, as Bedrock and Foundry do, fill those in. If

@@ -95,6 +95,8 @@ def test_the_checks_are_complete():
     scripts = JOBS["checks.yml", "device-scripts"]
     assert scripts["runs-on"] == "windows-latest"
     assert scripts["env"]["LOCKKEEP_TEST_REGISTRY"] == "1"      # else every test is skipped
+    assert "uv run --locked pytest -q tests/test_device_scripts.py" in [
+        step.get("run") for step in scripts["steps"]]
     for job in ("leaks", "gitleaks"):       # else they read one commit
         assert JOBS["checks.yml", job]["steps"][0]["with"]["fetch-depth"] == 0
 

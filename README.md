@@ -19,6 +19,8 @@ cap](docs/images/effective-spend.png)
   that is less strict than the recommended one or no longer works, and leaves the choice to you.
 - **Spend.** It shows what each person has spent, and sets caps for one user, each member of a group, or
   everybody.
+- **Device settings.** It makes the files that connect Claude Code and Claude Desktop to your gateway, for Intune
+  or another device manager.
 - **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
@@ -54,6 +56,8 @@ has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv
 
 ## What isn't there yet
 
+- A try of the device settings on a managed device. [Connect devices to the gateway](docs/devices.md) says what was
+  tried.
 - An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
 - A Helm chart. `kubernetes/` has plain manifests.
 - The Office service, which configures the Claude add-in for Microsoft 365. The console's Fleet lane page
@@ -74,6 +78,7 @@ The guides:
 - [Set up a new install](docs/setup.md)
 - [Set up Microsoft Entra ID, Keycloak or Pocket ID](docs/providers.md)
 - [Install on Kubernetes](docs/kubernetes.md)
+- [Connect devices to the gateway](docs/devices.md)
 - [Sign in and manage spend](docs/console.md)
 - [Which configuration page to use](docs/configuration-pages.md)
 - [Publish a configuration](docs/publish-runbook.md)
