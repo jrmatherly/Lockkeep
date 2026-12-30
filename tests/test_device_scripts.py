@@ -116,7 +116,7 @@ def test_a_new_address_replaces_our_own_values(run):
     assert passes(run("Set"))
     for path in (DESKTOP, RECORD):
         write(path, "deploymentMode", "3p")
-    assert run("Detect", NEW_URL).returncode == 1
+    assert run("Detect").returncode == run("Detect", NEW_URL).returncode == 1
     assert passes(run("Set", NEW_URL)) and passes(run("Detect", NEW_URL))
     assert json.loads(values(CODE)["Settings"][0])["forceLoginGatewayUrl"] == NEW_URL
     assert values(DESKTOP) == {"bootstrapUrl": (NEW_URL + "/user/bootstrap", winreg.REG_SZ)}
@@ -138,7 +138,30 @@ def test_another_owners_policy_stays(run, path, name):
     assert rf"HKLM:\{path}alreadyhasavalue{name}" in error and "other.example.com" not in error
 
 
-@pytest.mark.parametrize("name", ["bootstrapOidc", "inferenceProvider"])
+def test_a_value_changed_after_us_is_found_and_stays(run):
+    assert passes(run("Set"))
+    write(DESKTOP, "bootstrapUrl", "https://other.example.com")
+    before = everything()
+    assert run("Detect").returncode == 1
+    refused(run("Set"))
+    assert everything() == before
+
+
+def test_a_deleted_value_is_repaired(run):
+    assert passes(run("Set"))
+    before = everything()
+    delete_key(DESKTOP)
+    assert run("Detect").returncode == 1
+    assert passes(run("Set")) and everything() == before
+
+
+def test_a_blank_value_counts_as_none(run):
+    write(DESKTOP, "bootstrapUrl", " ")
+    assert passes(run("Set")) and passes(run("Detect"))
+
+
+@pytest.mark.parametrize("name", ["bootstrapOidc", "inferenceProvider",
+                                  "inferenceGatewayBaseUrl"])
 def test_another_desktop_policy_stays(run, name):
     write(DESKTOP, name, "other-value")
     before = everything()
@@ -159,16 +182,22 @@ def test_a_policy_file_for_claude_code_stays(run, name):
 
 def test_a_neighbor_value_survives(run):
     write(DESKTOP, "disableAutoUpdates", 1, winreg.REG_DWORD)
+    for name in ("releaseChannel", "disableDeploymentModeChooser"):
+        write(DESKTOP, name, "example")
     for script in ("Set", "Remove"):
         assert passes(run(script))
-        assert values(DESKTOP)["disableAutoUpdates"] == (1, winreg.REG_DWORD)
+        found = values(DESKTOP)
+        assert found["disableAutoUpdates"] == (1, winreg.REG_DWORD)
+        assert {"releaseChannel", "disableDeploymentModeChooser"} < set(found)
 
 
 def test_another_owners_mode_stays(run):
     write(DESKTOP, "deploymentMode", "1p")
     for script in ("Set", "Remove"):
-        assert passes(run(script))
+        result = run(script)
+        assert passes(result)
         assert values(DESKTOP)["deploymentMode"] == ("1p", winreg.REG_SZ)
+        assert ("Claude Desktop ignores it" in result.stdout) == (script == "Set")
 
 
 def test_a_run_that_stopped_can_start_again(run):
@@ -183,8 +212,17 @@ def test_a_run_that_stopped_can_start_again(run):
 def test_remove_takes_only_what_we_wrote(run):
     assert passes(run("Set"))
     write(CODE, "Settings", "{}")
-    assert passes(run("Remove"))
+    result = run("Remove")
+    assert passes(result) and result.stdout.strip().endswith("Set.ps1 did not write it: Settings")
     assert everything() == {CODE: {"Settings": ("{}", winreg.REG_SZ)}, DESKTOP: {}, RECORD: {}}
+
+
+def test_remove_when_our_value_is_gone(run):
+    assert passes(run("Set"))
+    delete_key(DESKTOP)
+    result = run("Remove")
+    assert passes(result) and "are removed" in result.stdout
+    assert everything() == {CODE: {}, DESKTOP: {}, RECORD: {}}
 
 
 def test_32_bit_powershell_is_refused(run):

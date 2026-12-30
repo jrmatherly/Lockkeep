@@ -64,7 +64,8 @@ def _mac_profile(organization: dict, login: dict, desktop: dict) -> dict:
 
 
 def _payload(kind: str, identifier: str, name: str, values: dict) -> dict:
-    # A Mac replaces a profile only when these IDs stay the same, so they come from the name.
+    # A Mac replaces a profile only when these IDs stay the same, so they
+    # come from the identifier, not from the display name or the address.
     return {"PayloadType": kind, "PayloadIdentifier": identifier, "PayloadVersion": 1,
             "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_URL, identifier)).upper(),
             "PayloadDisplayName": name, **values}
@@ -74,7 +75,7 @@ def _windows_scripts(login: dict, desktop: dict) -> dict[str, bytes]:
     settings = json.dumps({**login, "wslInheritsWindowsSettings": True}, separators=(",", ":"))
     rows = [("ClaudeCode", "Settings", settings),
             ("Claude", "bootstrapUrl", desktop["bootstrapUrl"]),
-            ("Claude", "deploymentMode", None)]     # removes only what an earlier Set.ps1 wrote
+            ("Claude", "deploymentMode", None)]     # removed only if our record has it
     slots = "\n".join(f"  @{{ Path = 'HKLM:\\SOFTWARE\\Policies\\{product}'; Name = '{name}'; "
                       f"Want = {_quoted(want)} }}" for product, name, want in rows)
     common = _script("common").replace("@SLOTS@", slots)

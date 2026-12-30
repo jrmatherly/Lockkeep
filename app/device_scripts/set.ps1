@@ -4,7 +4,8 @@ foreach ($s in $slots) {
     throw "$($s.Path) already has a value $($s.Name) that these files did not write. Nothing was changed."
   }
 }
-# These don't connect Claude Desktop to anything, so they may stay beside the gateway's values:
+# These don't connect Claude Desktop to anything, so they don't stop the script. Claude Desktop
+# then ignores the ones that the gateway can send:
 # https://claude.com/docs/third-party/claude-desktop/mdm#update-keys-and-managed-precedence
 $harmless = -split 'disableAutoUpdates releaseChannel autoUpdaterEnforcementHours autoUpdaterIdleRestartHours
   installedUpdateEnforcementHours installedUpdateEnforcementEnabled relaunchEnforcementHours
@@ -24,6 +25,7 @@ foreach ($file in 'managed-settings.json', 'managed-settings.d') {
 }
 foreach ($s in $slots) {
   if ($s.Want) {
+    # The value before its record: a run that stops between them can start again.
     Write-Value $s.Path $s.Name $s.Want
     Write-Value $record $s.Name $s.Want
   } else {
@@ -31,3 +33,6 @@ foreach ($s in $slots) {
   }
 }
 Write-Output 'Claude is set to use the gateway'
+if ((Read-Value 'HKLM:\SOFTWARE\Policies\Claude' 'deploymentMode') -eq '1p') {
+  Write-Output 'Claude Desktop ignores it, because another policy sets deploymentMode to 1p'
+}

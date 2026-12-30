@@ -28,7 +28,8 @@ Claude Desktop where to get its settings. `parentSettingsBehavior` lets Claude D
 on to the Claude Code sessions that it starts.
 
 The files hold no secret. Your rules for Claude Code, the models and the MCP servers aren't in them: people get those from
-the gateway after they sign in, so a change in the console needs no new files.
+the gateway after they sign in, so a change in the console needs no new files. Most permission rules
+[don't reach Claude Desktop](configuration-pages.md#managed-policy).
 
 **The files don't stop other ways to use Claude.** A person can still choose claude.ai in Claude Desktop. In Claude Code,
 a person can still use their own account at a cloud provider, such as Amazon Bedrock.
@@ -40,8 +41,9 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
 - They sign in twice, once in Claude Code and once in Claude Desktop. In Claude Code, they also have to accept the
   gateway's certificate. [Send them its fingerprint first](https://code.claude.com/docs/en/claude-apps-gateway#connect-developers).
 - Claude Code needs the gateway from then on. Outside your network or VPN, it exits at its start.
-- Claude Code stops at once for everybody who uses an API key of their own, until they remove it. Leave out computers that
-  run Claude Code without a person, such as CI runners.
+- Claude Code no longer starts for anybody who uses an API key of their own, until they remove it. A key that an earlier
+  Claude Console sign-in saved counts too. A claude.ai sign-in no longer works in Claude Code either. Leave out computers
+  that run Claude Code without a person, such as CI runners.
 
 **Check the gateway:**
 
@@ -49,7 +51,8 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
   [Use an https address](setup.md#use-an-https-address) says more. If your internal network uses public addresses that you
   own, Claude Code also needs
   [`gatewayInternalNetworks`](https://code.claude.com/docs/en/claude-apps-gateway#allow-a-gateway-on-public-address-space-you-own)
-  on each device. These files don't have it.
+  on each device. These files don't have it, so such a device needs
+  [its own policy](#a-device-with-its-own-policy) with this key.
 - It has to let people use Claude Desktop. If you left that choice on in the setup, it does. Otherwise, add a section on
   [Fleet lane](configuration-pages.md#fleet-lane). In a config of your own, the policy with `match: {}` needs at least
   [`desktop: {}`](https://code.claude.com/docs/en/claude-apps-gateway-config#claude-desktop-overlay).
@@ -59,31 +62,40 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
   describes under [Large rollouts](https://code.claude.com/docs/en/claude-apps-gateway-deploy#large-rollouts).
 
 **Check the versions.** Use Claude Code 2.1.282 or later and Claude Desktop 1.10628.0 or later. An older Claude Code can go
-on with a sign-in that it saved before, or ignores the setting for WSL.
+on with a sign-in that it saved before.
 
 **Look for a policy that is there already:**
 
-- On Windows, `Set.ps1` stops without a change when the computer has another policy for Claude Code, or a policy that
-  connects Claude Desktop to something. Settings for updates may stay. Go on with
+- On Windows, `Set.ps1` stops without a change when the computer has another policy for Claude Code, or a setting for
+  Claude Desktop that isn't about updates, the network proxy and a few others. The error names it. Go on with
   [A device with its own policy](#a-device-with-its-own-policy).
+- **Settings for updates stay, but stop working.** Once Claude Desktop uses the gateway, it ignores the device's value of
+  [every setting that the gateway can send](https://claude.com/docs/third-party/claude-desktop/configuration-format#which-configuration-source-applies-on-a-device),
+  also when the gateway doesn't send it. Examples are `disableAutoUpdates` and `disableDeploymentModeChooser`. Set what
+  you need on [Fleet lane](configuration-pages.md#fleet-lane), and publish, before you run the script.
 - `Set.ps1` can't see a policy that is set for each user (`HKCU`). Such a policy stops applying as soon as the script
   has run.
-- A value that is already the same as ours counts as ours, so `Remove.ps1` deletes it too. A blank value counts as none.
+- A value that is already the same as ours counts as ours, so `Remove.ps1` deletes it too. A blank `Settings` or
+  `bootstrapUrl` counts as none.
 - On a Mac, nothing checks for you. Look in your device manager for a profile with `com.anthropic.claudecode` or
   `com.anthropic.claudefordesktop`, and don't assign a second one. With our profile, Claude Code also ignores most of a
   `managed-settings.json` file on the Mac.
 
 ### A device with its own policy
 
-After the sign-in, the gateway's settings replace most of a policy for Claude Code on the device. Its rules, such as
-`deny`, then stop, and [no warning appears](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources).
+In a terminal, after the sign-in, the gateway's settings replace most of a policy for Claude Code on the device. Its
+rules, such as `deny`, then stop, and [no warning appears](https://code.claude.com/docs/en/managed-settings#how-claude-code-combines-managed-sources).
 
-1. Put the rules that you want to keep on **Managed policy**, and publish.
+Claude Desktop does the same with every setting that the gateway can send.
+
+1. Put the rules for Claude Code on **Managed policy** and the settings for Claude Desktop on **Fleet lane**, and publish.
+   Keep the rules in the device's policy too, because the sessions inside Claude Desktop still read them there.
 2. Add the three settings from `linux/managed-settings.json` to the policy on the device. For WSL, also add
    `"wslInheritsWindowsSettings": true`.
 3. For Claude Desktop on Windows, set the text value (`REG_SZ`) `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude` to the
    gateway's address with `/user/bootstrap` at the end. On a Mac, add `bootstrapUrl` to the profile for
-   `com.anthropic.claudefordesktop`.
+   `com.anthropic.claudefordesktop`. Remove `bootstrapOidc`, `bootstrapHeaders`, `bootstrapHeadersHelper` and
+   `bootstrapEnabled`, because they change the sign-in or turn it off.
 4. Don't assign our files to this device.
 
 ## Windows with Intune
@@ -93,7 +105,8 @@ Choose one of two ways:
 | | Platform script | Remediation |
 |---|---|---|
 | Runs | Once, again for each new user of the computer, and after you change it. After a failure, up to three more times | On a schedule |
-| Repairs a value that somebody changed | No | Yes |
+| Repairs a value that somebody deleted | No | Yes |
+| When somebody changed a value | Nothing happens | It fails, and changes nothing |
 | Licence | Any with Intune | Windows Enterprise E3 or E5, Education A3 or A5, or VDA. [Details](https://learn.microsoft.com/intune/device-management/tools/deploy-remediations#licensing) |
 
 For a **platform script**, in the Microsoft Intune admin center:
@@ -119,13 +132,14 @@ and [Remediations](https://learn.microsoft.com/intune/device-management/tools/de
 
 ## Mac with Intune
 
-1. Select **Devices** > **Configuration** > **Create** > **New policy**.
+1. Select **Devices** > **Manage devices** > **Configuration** > **Create** > **New policy**.
 2. Choose the platform **macOS**, the profile type **Templates** and the template **Custom**.
 3. Enter a name. As the **Deployment channel**, choose **Device channel**. You can't change it later.
 4. As the **Configuration profile file**, choose `claude.mobileconfig`.
 5. Assign it to a group with one test device, and create it.
 
-Microsoft's page has the details:
+Microsoft's pages have the details:
+[custom profiles](https://learn.microsoft.com/intune/device-configuration/templates/configure-custom-settings) and
 [custom settings for Apple devices](https://learn.microsoft.com/intune/device-configuration/templates/configure-custom-settings-apple).
 
 ## Linux
@@ -154,8 +168,9 @@ Use Anthropic's own installers:
 1. Start `claude` in a terminal. It leads to the sign-in of your gateway. If you see the usual prompt instead, enter `/login`.
    Sign in, and ask Claude something.
 2. Enter `/status`. The line **Setting sources** shows `(remote)`: these settings come from the gateway. The line
-   **Skipped sources** shows the device's own source: `(HKLM)` on Windows, `(plist)` on a Mac or `(file)` on Linux. If it
-   is missing, the files didn't arrive.
+   **Skipped sources** shows the device's own source: `HKLM` on Windows, `plist` on a Mac or `file` on Linux. If the
+   gateway sends no settings for Claude Code, **Setting sources** shows the device's source instead. If neither line
+   shows it, the files didn't arrive.
 3. Open Claude Desktop. Its first page offers the sign-in of your gateway.
 
 ## When it doesn't work
@@ -170,7 +185,7 @@ Use Anthropic's own installers:
 | `Set.ps1`: `already has a value … that these files did not write` | Another policy owns that value. See [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Desktop already has a policy` | The text names the settings that are there. Remove them at their source, or see [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Code already has a policy in …` | A file has the rules for Claude Code. See [A device with its own policy](#a-device-with-its-own-policy) |
-| `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` leaves the value alone |
+| `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` says so and leaves the value alone |
 | Claude Desktop refuses sessions in WSL | On a managed device it does, until `disableWslSessions` is `false` in the [registry](https://claude.com/docs/third-party/claude-desktop/configuration#disablewslsessions). `Set.ps1` leaves this value alone |
 
 Intune shows a script that stopped as failed. To read the reason, open PowerShell (64-bit) on the device as an administrator,
@@ -197,17 +212,17 @@ again.
 
 ## Take the settings away
 
-First ask people to sign out: `/logout` in Claude Code, and the same in Claude Desktop. A saved sign-in can outlive the
+First ask people to sign out: `/logout` in Claude Code, and **Log out** in the account menu of Claude Desktop. A saved sign-in can outlive the
 files.
 
 **Windows:**
 
-1. Unassign `Set.ps1` or the Remediation. This alone changes nothing on the device, but a Remediation would write the
-   settings again.
+1. Unassign `Set.ps1` or the Remediation. This alone changes nothing on the device, but a script that stays
+   assigned can write the settings again.
 2. Wait until the devices have checked in with Intune.
 3. Assign `Remove.ps1` as a platform script, with the same three options as `Set.ps1`.
 
-`Remove.ps1` keeps a value that somebody changed after us. To find one, look at `Settings` under
+`Remove.ps1` keeps a value that somebody changed after us, and its output names it. You can also look at `Settings` under
 `HKLM\SOFTWARE\Policies\ClaudeCode` and at `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude`. To connect the devices again
 later, unassign `Remove.ps1` and add `Set.ps1` as a new script.
 

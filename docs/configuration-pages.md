@@ -14,6 +14,7 @@ of the document they edit, and so in who gets the change.
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
 | The gateway itself | `gateway.yaml` | Gateway config, Model catalog, Keys |
+| A managed Mac, Windows or Linux device | The [device files](devices.md) | Site: the display name and the DNS prefix. Gateway config: the address |
 | Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
