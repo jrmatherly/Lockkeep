@@ -40,16 +40,19 @@ def test_kubernetes_runs_the_same_version():
 
 
 @pytest.mark.parametrize("guide", ["README.md", "docs/setup.md", "docs/kubernetes.md"])
-def test_the_guides_install_this_version(guide):
+def test_the_guides_install_the_same_version(guide):
     clones = re.findall(r"git clone .*", (ROOT / guide).read_text())
     assert clones == [
         f"git clone --branch v{INSTALLED} https://github.com/jrmatherly/Lockkeep.git"]
 
 
 def test_the_guides_install_a_final_version():
-    """Everybody follows the guides on main, so a candidate leaves them at the version before."""
-    assert re.fullmatch(r"\d+\.\d+\.\d+", INSTALLED)
-    assert INSTALLED == VERSION or not re.fullmatch(r"[0-9.]+", VERSION)
+    """Everybody follows the guides on main, so a candidate leaves them at the version before.
+    The tag of the version that it is for doesn't exist yet."""
+    final = r"\d+\.\d+\.\d+"
+    assert re.fullmatch(final, INSTALLED)
+    target = re.match(final, VERSION)[0]
+    assert (INSTALLED == target) == (VERSION == target)
 
 
 def test_the_readme_names_this_version_and_does_not_warn_people_off():
