@@ -1,5 +1,7 @@
 # Connect devices to the gateway
 
+**You need Lockkeep 0.2 or later.** Earlier versions don't have the download.
+
 You will download a few small files from the console and give them to Intune or another device manager. Claude Code
 on those devices then requires the sign-in of your gateway, and Claude Desktop offers it. For one computer,
 [connect Claude Code by hand](setup.md#what-to-do-next) instead.

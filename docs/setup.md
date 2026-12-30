@@ -264,7 +264,7 @@ message.
 To use the gateway every day, put the two settings into `~/.claude/settings.json`. Open a new terminal, start Claude
 Code, and enter `/login`, because each folder has its own sign-in. Anthropic describes how to
 [set this for everybody](https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url). With an `https://`
-address, the console makes the files for that: see [Connect devices to the gateway](devices.md).
+address, the console makes the files for that from version 0.2 on: see [Connect devices to the gateway](devices.md).
 
 **Offer Opus 5.6 and Sonnet 5.6.** The gateway refuses both until the model list has them. On **Model catalog**, add
 `claude-opus-5-6` and `claude-sonnet-5-6`. If your provider has its own IDs, as Bedrock and Foundry do, fill those in. If
@@ -526,7 +526,8 @@ folder with the keys and the gateway's last config are in Docker volumes, which 
    work with it afterwards. Then rename the folder to `lockkeep-backup-before-update`, so that a later backup
    doesn't replace it. Also write down the version that you have now, which `git describe --tags --always` prints.
 2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours.
-3. In the folder `Lockkeep`, get the new code, and build and start it. Write the newest version in place of `v0.2.0`:
+3. In the folder `Lockkeep`, get the new code, and build and start it. Write the newest version that isn't a
+   pre-release in place of `v0.2.0`:
 
    ```bash
    git fetch --tags

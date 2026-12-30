@@ -306,7 +306,7 @@ publish a version in that time, a [test of the sign-in](publish-runbook.md#chang
    work with it afterwards. The next backup replaces this one, so keep a copy of it. Copy the folder `lockkeep-config`
    too, because step 4 changes it. Also write down the version that you have now, which `git describe --tags --always` prints.
 2. Read the [release notes](https://github.com/jrmatherly/Lockkeep/releases) of each version after yours. Then get the
-   new code. Write the newest version in place of `v0.2.0`:
+   new code. Write the newest version that isn't a pre-release in place of `v0.2.0`:
 
    ```bash
    git fetch --tags

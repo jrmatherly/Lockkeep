@@ -20,7 +20,7 @@ cap](docs/images/effective-spend.png)
 - **Spend.** It shows what each person has spent, and sets caps for one user, each member of a group, or
   everybody.
 - **Device settings.** It makes the files that connect Claude Code and Claude Desktop to your gateway, for Intune
-  or another device manager.
+  or another device manager. This needs version 0.2 or later.
 - **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
