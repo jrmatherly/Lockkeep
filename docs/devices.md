@@ -28,11 +28,12 @@ Claude Desktop where to get its settings. `parentSettingsBehavior` lets Claude D
 on to the Claude Code sessions that it starts.
 
 The files hold no secret. Your rules for Claude Code, the models and the MCP servers aren't in them: people get those from
-the gateway after they sign in, so a change in the console needs no new files. Most permission rules
-[don't reach Claude Desktop](configuration-pages.md#managed-policy).
+the gateway after they sign in, so a change in the console needs no new files. Most permission rules don't reach Claude
+Desktop, until you [let them reach its Code tab](#let-your-rules-reach-the-code-tab).
 
 **The files don't stop other ways to use Claude.** A person can still choose claude.ai in Claude Desktop. In Claude Code,
-a person can still use their own account at a cloud provider, such as Amazon Bedrock.
+a person can still use their own account at a cloud provider, such as Amazon Bedrock. Another download
+[stops both](#allow-only-this-gateway).
 
 ## Before you start
 
@@ -89,14 +90,19 @@ rules, such as `deny`, then stop, and [no warning appears](https://code.claude.c
 Claude Desktop does the same with every setting that the gateway can send.
 
 1. Put the rules for Claude Code on **Managed policy** and the settings for Claude Desktop on **Fleet lane**, and publish.
-   Keep the rules in the device's policy too, because the sessions inside Claude Desktop still read them there.
+   Keep the rules in the device's policy too, because the sessions inside Claude Desktop still read them there. Only the
+   Code tab stops doing so, once you [let your rules reach it](#let-your-rules-reach-the-code-tab).
 2. Add the three settings from `linux/managed-settings.json` to the policy on the device. For WSL, also add
    `"wslInheritsWindowsSettings": true`.
 3. For Claude Desktop on Windows, set the text value (`REG_SZ`) `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude` to the
    gateway's address with `/user/bootstrap` at the end. On a Mac, add `bootstrapUrl` to the profile for
    `com.anthropic.claudefordesktop`. Remove `bootstrapOidc`, `bootstrapHeaders`, `bootstrapHeadersHelper` and
    `bootstrapEnabled`, because they change the sign-in or turn it off.
-4. Don't assign our files to this device.
+4. To [allow only this gateway](#allow-only-this-gateway), first
+   [let your rules reach the Code tab](#let-your-rules-reach-the-code-tab), or the sessions inside Claude Desktop stop.
+   Then also add `"allowedProviders": ["gateway"]` for Claude Code, and
+   `deploymentMode` with the text value `3p` beside `bootstrapUrl`.
+5. Don't assign our files to this device.
 
 ## Windows with Intune
 
@@ -145,7 +151,7 @@ Microsoft's pages have the details:
 ## Linux
 
 Copy `managed-settings.json` to `/etc/claude-code/managed-settings.json`. The owner is root and the mode is `644`. If a
-file is there already, add the three settings to it instead.
+file is there already, add the settings from ours to it instead.
 
 Claude Desktop on Linux reads another file, `/etc/claude-desktop/managed-settings.json`. There, `bootstrapUrl` is the
 gateway's address with `/user/bootstrap` at the end. We didn't try it, and the download has no file for it. Anthropic
@@ -178,6 +184,7 @@ Use Anthropic's own installers:
 | What you see | What to do |
 |---|---|
 | Claude Code: `Administrator policy requires a Cloud gateway sign-in on this machine` | The person has an API key of their own. Remove the variable `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, remove `apiKeyHelper` from their settings, or run `claude auth logout` |
+| Claude Code: `Your organization's managed settings allow Claude Code to use:` | The device allows [only this gateway](#allow-only-this-gateway), and the person uses another provider. Remove its settings, such as `CLAUDE_CODE_USE_BEDROCK`, and enter `/login` |
 | Claude Code: `Not signed in to the Cloud gateway — run /login` | Enter `/login` |
 | Claude Code: `Gateway hosts must be on your organization's private network` | The gateway's name leads to a public address on this device. Connect to your VPN, or correct the name in your internal DNS |
 | Claude Code: `The gateway is limiting sign-in attempts right now` | See "Check the gateway" [above](#before-you-start) |
@@ -195,10 +202,76 @@ and run the script. If nothing stops it now, it writes the settings:
 powershell.exe -ExecutionPolicy Bypass -File .\Set.ps1
 ```
 
+## Let your rules reach the Code tab
+
+On **Managed policy**, your rules for Claude Code apply in a terminal and in an editor. A rule such as `Read(./.env)`
+under **Permissions** doesn't stop anybody in the Code tab of Claude Desktop. You can change that after every device has
+its files:
+
+1. Check that the devices [have the files](#check-a-device) and Claude Desktop 2.9939.2 or later. Rules that are only in
+   a device's own policy have to be on **Managed policy** first, because the Code tab then takes them from the gateway. A person who works on another computer over SSH in the Code
+   tab needs the file on that computer too.
+2. On **Managed policy**, under **Gateway lane**, set **Where these settings apply** to **Terminal, editors and Claude
+   Desktop's Code tab**. Save, read the warnings on the version's page, and publish.
+3. Test it on one device of each kind. Add a rule under **Never allow**, such as `Read(./.env)`, and publish. Then
+   start a new session in the Code tab, and ask Claude to read a made-up `.env`. A Code tab that starts proves nothing, because it can start without your rules.
+
+This also turns off WebSearch in all of Claude Desktop. The model and the provider in Claude Desktop don't come from
+**Managed policy**, so **Model pins** don't choose the model there.
+
+Anthropic names
+[four conditions](https://code.claude.com/docs/en/claude-apps-gateway-config#apply-code-settings-in-the-code-tab):
+
+- The gateway lets people use Claude Desktop, as under "Check the gateway" [above](#before-you-start).
+- Claude Desktop is 2.9939.2 or later.
+- The device that runs the session has the settings for Claude Code from our files.
+- That device reaches the gateway over HTTPS on a private network.
+
+With an older Claude Desktop, don't count on your rules. If one of the last two is missing, the Code tab doesn't start, and the answer to the first prompt says why. In these cases
+it starts without your rules instead, and says nothing:
+
+- Claude Desktop brings a Claude Code before 2.1.296.
+- The gateway's address is a plain `http://` one.
+- A proxy in front of the gateway answers `/managed/settings` with its own 404. This happens also when all four
+  conditions are met.
+
+The gateway itself has to be 2.1.296 or later. An older one refuses such a version. To go back, choose **Terminal and
+editors** and publish. If devices have the files for [only this gateway](#allow-only-this-gateway), give them the first
+files before that. We didn't try the Code tab yet.
+
+## Allow only this gateway
+
+**Site** has a second download, **Download for devices that may use only this gateway**. It appears when the active
+version [lets your rules reach the Code tab](#let-your-rules-reach-the-code-tab). Without that, Claude Code's list of
+providers would also stop the Cowork and Code sessions of Claude Desktop.
+
+The files have the same names and go to the same places. They add one setting for each product:
+
+| Product | Setting | What stops | Oldest version that obeys |
+|---|---|---|---|
+| Claude Code | `allowedProviders: ["gateway"]` | Every other provider: the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry or another proxy. Claude Code refuses to start with one | 2.1.285 |
+| Claude Desktop | `deploymentMode` with the value `3p` | The choice of claude.ai at the sign-in | 4.16336.0 |
+
+An older version ignores its setting and says nothing, so update the apps first.
+
+- **Leave out the computer that runs the gateway,** if it isn't in a container: `claude gateway` refuses to start with this
+  list.
+- **Everything else stays the same.** To change devices that have the first files, replace the script, the profile or the
+  file with the new one. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. To go back, use the first files again. They take the two settings away. In a file
+  or a policy of your own, remove the two yourself.
+- **Before you set the rules back to Terminal and editors,** or roll back to a version that has them there, give the
+  devices the first files. Otherwise, the Cowork and Code sessions of Claude Desktop stop. Without the section on
+  **Fleet lane**, Claude Desktop can't use the gateway at all.
+- **When `deploymentMode` already has another value on Windows,** `Set.ps1` stops without a change and names it.
+- **Linux** gets only the setting for Claude Code.
+
+We tried this with Claude Code 2.1.358 and Amazon Bedrock in a container, and with the scripts on Windows Server. We didn't
+try it with Claude Desktop.
+
 ## Change the address
 
 Download the files again after you publish a change of the gateway's address, or of the display name or the DNS prefix on
-**Site**. Nothing else in the console changes them.
+**Site**. Take the same download as before: the first files allow other ways to use Claude again. Nothing else in the console changes them.
 
 Devices use the old address until they have the new files, so keep it working until then. Afterwards, everybody signs in
 again.
@@ -223,9 +296,9 @@ files.
 3. Assign `Remove.ps1` as a platform script, with the same three options as `Set.ps1`.
 
 `Remove.ps1` keeps a value that somebody changed after us, and its output names it. You can also look at `Settings` under
-`HKLM\SOFTWARE\Policies\ClaudeCode` and at `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude`. To connect the devices again
+`HKLM\SOFTWARE\Policies\ClaudeCode` and at `bootstrapUrl` and `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. To connect the devices again
 later, unassign `Remove.ps1` and add `Set.ps1` as a new script.
 
 **Mac:** unassign the profile. The Mac then loses it.
 
-**Linux:** delete the file, or the three settings in it.
+**Linux:** delete the file, or every setting in it that came from ours, also `allowedProviders`.

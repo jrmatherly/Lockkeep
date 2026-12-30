@@ -1,4 +1,5 @@
 import copy
+import itertools
 
 import pytest
 
@@ -102,6 +103,8 @@ def mutate(path: str, value):
     ("lanes.gateway.desktop.drop", ["chatTabEnabled"], "takes only `set`"),
     ("lanes.gateway.cli.drop_keys", "apiKeyHelper", "list of key names"),
     ("lanes.gateway.desktop.set", ["x"], "must be a mapping"),
+    *[("lanes.gateway.settings_under", bad, "lanes.gateway.settings_under may only be cli or code")
+      for bad in ("settings", "", 3)],
     # Wrong-typed leaves through the raw JSON editors: a named path, never an AttributeError.
     ("gateway_env.ANTHROPIC_DEFAULT_OPUS_MODEL", 5, "must be a string"),
     ("otel.env", "oops", "otel.env must be a mapping"),
@@ -199,8 +202,9 @@ def test_lane_cannot_smuggle_past_served_block_invariants():
         (lambda lane: lane["cli"]["drop_keys"].append("claudeMd"), "block lost claudeMd"),
         (lambda lane: lane["cli"]["drop_keys"].append("env"), "block lost env"),
     ]
-    for mutate_lane, match in cases:
+    for (mutate_lane, match), key in itertools.product(cases, ("cli", "code")):
         p = policy_with_lane()
+        p["lanes"]["gateway"]["settings_under"] = key
         mutate_lane(p["lanes"]["gateway"])
         with pytest.raises(PolicyError, match=match):
             validate_policy(p)

@@ -125,6 +125,17 @@ def test_a_blank_lane_field_removes_the_setting():
     assert apply_section(out, "lane", defaultdict(str, section_form(out, "lane"))) == out
 
 
+def test_the_lane_form_sets_where_the_settings_apply():
+    p = policy_with_lane()
+    form = section_form(p, "lane")
+    assert form["settings_under"] == "cli"
+    out = apply_section(p, "lane", {**form, "settings_under": "code"})
+    validate_policy(out)
+    assert out["lanes"]["gateway"]["settings_under"] == section_form(out, "lane")["settings_under"]
+    assert section_form(out, "lane")["settings_under"] == "code"
+    assert apply_section(out, "lane", {**form, "settings_under": "cli"}) == p
+
+
 def test_the_raw_base_section_sets_what_no_form_has():
     import json
 

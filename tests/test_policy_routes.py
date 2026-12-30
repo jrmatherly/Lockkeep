@@ -20,6 +20,7 @@ from app.main import app
 from tests.conftest import TEST_DB, admin_claims, requires_db, session_cookie
 from tests.test_policy_merge import fleet_section, policy_with_lane
 from tests.test_policy_model import FIXTURE
+from tests.test_routes import _store_run
 
 pytestmark = requires_db
 
@@ -261,14 +262,39 @@ def test_blank_lane_and_model_fields_remove_the_settings(truncate_db):
                                               ("Gateway lane", "lane")), 1):
             form = page.split(f"<h2>{title}</h2>")[1].split("</form>")[0]
             assert not re.search(r"<input[^>]* required[ >]", form), title    # the browser's check
-            fields = re.findall(r'<(?:input|textarea)[^>]* name="(\w+)"', form)
+            fields = re.findall(r'<(?:input|textarea|select)[^>]* name="(\w+)"', form)
             url = f"/config/policy/{section}?version={v}"
             r = c.post(url, data=dict.fromkeys(fields[1:], ""), follow_redirects=False)
             assert f"has no {fields[0]}" in unquote(r.headers["location"])
-            r = c.post(url, data=dict.fromkeys(fields, ""), follow_redirects=False)
+            blank = dict.fromkeys(fields, "")
+            if section == "lane":
+                blank["settings_under"] = "cli"        # a choice, so it is never blank
+            r = c.post(url, data=blank, follow_redirects=False)
             assert "success=" in r.headers["location"], unquote(r.headers["location"])
         page = html.unescape(c.get("/config/policy?version=4").text)
         assert "ANTHROPIC_DEFAULT_OPUS_MODEL" not in page
+
+
+def test_the_settings_can_reach_the_code_tab(truncate_db):
+    vid = seed_active_with_fleet()
+    chosen = '<option value="{}" selected>'
+    form = {"required_minimum_version": "2.1.330", "company_announcements": "",
+            "resource_attributes": ""}
+    with signed_in() as c:
+        assert chosen.format("cli") in c.get("/config/policy").text
+        r = c.post("/config/policy/lane", data={**form, "settings_under": "settings"},
+                   follow_redirects=False)
+        assert "settings_under may only be cli or code" in unquote(r.headers["location"])
+        r = c.post("/config/policy/lane", data={**form, "settings_under": "code"},
+                   follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+        assert chosen.format("code") in c.get(f"/config/policy?version={vid + 1}").text
+        view = html.unescape(c.get(f"/config/versions/{vid + 1}").text)
+    assert "Claude Desktop's Code tab doesn't start" in view
+
+    rendered = _store_run(lambda s: s.get_version(vid + 1))["rendered"]
+    policy = yaml.safe_load(rendered)["managed"]["policies"][-1]
+    assert set(policy) == {"match", "code", "desktop"}
 
 
 def test_a_floor_that_is_not_a_version_is_refused(truncate_db):

@@ -2,17 +2,21 @@
 import io
 import json
 import plistlib
+import re
 import uuid
 import zipfile
 from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Json
 
-from app.control_plane.device_files import SCRIPTS, device_files, zip_bytes
-from app.control_plane.model import ConfigError
+from app.control_plane.device_files import (SCRIPTS, allows_gateway_only, device_files,
+                                            zip_bytes)
+from app.control_plane.model import ConfigError, attach_policy
 from app.main import app
 from tests.conftest import requires_db
+from tests.test_policy_merge import fleet_section, policy_with_lane
 from tests.test_routes import _store_run, signed_in
 from tests.test_site import ORG, plain_doc, seed
 
@@ -27,8 +31,17 @@ def doc(url=URL, **org):
     return d
 
 
-def profile(document):
-    return plistlib.loads(device_files(document)["macos/claude.mobileconfig"])
+def code_doc():
+    """Its Claude Code settings also reach Claude Desktop, as `gateway_only` needs."""
+    d = doc()
+    d["gateway"]["managed"] = {"policies": [
+        {"match": {"groups": ["authors"]}, "desktop": {"managedMcpServers": []}},
+        {"match": {}, "code": {"permissions": {}}, "desktop": {}}]}
+    return d
+
+
+def profile(document, **choice):
+    return plistlib.loads(device_files(document, **choice)["macos/claude.mobileconfig"])
 
 
 def test_linux_gets_only_the_sign_in():
@@ -130,6 +143,55 @@ def test_the_same_files_give_the_same_zip():
     assert {i.date_time for i in archive.infolist()} == {(1980, 1, 1, 0, 0, 0)}
 
 
+def windows_rows(files):
+    script = files["windows/Set.ps1"].decode("ascii")
+    return dict(re.findall(r"^  @{ .* Name = '(\w+)'; Want = (.*) }$", script, re.M))
+
+
+def test_gateway_only_adds_the_two_keys_that_stop_other_ways():
+    files, only = device_files(code_doc()), {**LOGIN, "allowedProviders": ["gateway"]}
+    strict = device_files(code_doc(), gateway_only=True)
+    assert files == device_files(doc()) and files.keys() == strict.keys()
+    assert json.loads(strict["linux/managed-settings.json"]) == only
+    rows = windows_rows(strict)
+    assert json.loads(rows["Settings"].strip("'")) == {**only, "wslInheritsWindowsSettings": True}
+    assert rows["deploymentMode"] == "'3p'" and windows_rows(files)["deploymentMode"] == "$null"
+    p = profile(code_doc(), gateway_only=True)
+    code, desktop = p["PayloadContent"]
+    assert {k: code[k] for k in only} == only and desktop["deploymentMode"] == "3p"
+    assert ids(p) == ids(profile(code_doc()))
+
+
+def test_gateway_only_needs_settings_that_reach_claude_desktop():
+    """Otherwise allowedProviders refuses Claude Desktop's own sessions too."""
+    under_cli, no_desktop, empty, group = (code_doc() for _ in range(4))
+    last = under_cli["gateway"]["managed"]["policies"][-1]
+    last["cli"] = last.pop("code")
+    del no_desktop["gateway"]["managed"]["policies"][-1]["desktop"]
+    empty["gateway"]["managed"]["policies"][-1]["code"] = {}
+    group["gateway"]["managed"]["policies"].reverse()
+    for d in (under_cli, no_desktop, empty, group, doc()):
+        with pytest.raises(ConfigError, match="Gateway lane"):
+            device_files(d, gateway_only=True)
+        assert device_files(d) == device_files(doc())
+
+
+@pytest.mark.parametrize("change", [
+    {"gateway": {"managed": None}}, {"gateway": {"managed": ["x"]}}, {"gateway": None},
+    {"policy": {}}, {"policy": {"lanes": None}}])
+def test_a_malformed_document_is_not_mistaken_for_one_under_cli(change):
+    with pytest.raises(ConfigError, match=r"the settings can't be read \(\w+\)$"):
+        allows_gateway_only({**doc(), **change})
+
+
+def test_gateway_only_reads_what_the_policy_section_renders():
+    d = attach_policy(doc(), policy_with_lane(), fleet=fleet_section())
+    with pytest.raises(ConfigError, match="Gateway lane"):
+        device_files(d, gateway_only=True)
+    d["policy"]["lanes"]["gateway"]["settings_under"] = "code"
+    assert device_files(d, gateway_only=True) == device_files(code_doc(), gateway_only=True)
+
+
 # ---- the download -----------------------------------------------------------------------------
 
 DOWNLOAD = "/config/device-files.zip"
@@ -146,6 +208,47 @@ def test_the_download_is_the_active_version(truncate_db):
     assert r.headers["content-type"] == "application/zip"
     assert r.headers["content-disposition"] == (
         f'attachment; filename="claude-device-files-v{active}.zip"')
+
+
+@requires_db
+def test_the_download_for_devices_that_may_use_only_this_gateway(truncate_db):
+    active = seed(code_doc())
+    with signed_in() as c:
+        assert f'href="{DOWNLOAD}?gateway_only=1"' in c.get("/config/site").text
+        r = c.get(f"{DOWNLOAD}?gateway_only=1")
+    assert r.content == zip_bytes(device_files(code_doc(), gateway_only=True))
+    assert r.headers["content-disposition"] == (
+        f'attachment; filename="claude-device-files-v{active}-gateway-only.zip"')
+
+
+@requires_db
+def test_a_malformed_active_version_still_opens_the_site_page(truncate_db):
+    seed(doc())
+    broken = {**doc(), "policy": {"lanes": None}}
+
+    async def damage(s):
+        async with s._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.config_versions SET document = %s",
+                               (Json(broken),))
+    _store_run(damage)
+    with signed_in() as c:
+        page = c.get("/config/site")
+        r = c.get(f"{DOWNLOAD}?gateway_only=1", follow_redirects=False)
+    assert page.status_code == 200 and "the settings can&#39;t be read" in page.text
+    assert "gateway_only" not in page.text and "Where these settings apply" not in page.text
+    assert "the settings can't be read" in unquote(r.headers["location"])
+
+
+@requires_db
+def test_the_page_names_the_setting_that_gateway_only_needs(truncate_db):
+    seed(doc())
+    draft = seed(code_doc(), active=False)      # the files come from the active version
+    with signed_in() as c:
+        page = c.get(f"/config/site?version={draft}").text
+        r = c.get(f"{DOWNLOAD}?gateway_only=1", follow_redirects=False)
+    assert "gateway_only" not in page and "Where these settings apply" in page
+    location = unquote(r.headers["location"])
+    assert location.startswith("/config/site?error=") and "Gateway lane" in location
 
 
 @requires_db

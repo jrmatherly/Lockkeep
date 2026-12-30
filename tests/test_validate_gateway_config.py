@@ -706,9 +706,30 @@ def test_settings_that_run_programs_get_one_warning_that_names_them(block, setti
     text = changed(FULL, respell(block), *[
         put("managed", "policies", -1, block, key, value) for key, value in settings.items()])
     assert v.validate_text(text) == []
-    [warning] = v.warn_text(text)
+    [warning] = programs(text)
     assert warning.startswith(f"managed.policies[0]: {block} {RUNS_PROGRAMS}{named}. ")
     assert "without asking" in warning and TYPED not in warning
+
+
+def code_tab(*changes):
+    text = changed(FULL, *changes)
+    assert v.validate_text(text) == []
+    return [w for w in v.warn_text(text) if "Code tab doesn't start" in w]
+
+
+def test_settings_under_code_warn_about_devices_without_their_files():
+    [warning] = code_tab(respell("code"))
+    assert warning.startswith("managed.policies[0]: code reaches ")
+    assert "WebSearch" in warning and "Site page" in warning
+    assert code_tab(respell("code"), first_policy(grant([STD])))
+
+
+@pytest.mark.parametrize("changes", [
+    (), (respell("settings"),), (respell("code"), drop(*DESKTOP)),
+    # Without settings, the gateway changes nothing in Claude Desktop.
+    (drop(*CLI), put("managed", "policies", -1, "code", {}))])
+def test_other_settings_do_not_reach_the_code_tab(changes):
+    assert code_tab(*changes) == []
 
 
 @pytest.mark.parametrize("key", v.MARKETPLACE_KEYS)

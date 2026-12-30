@@ -29,6 +29,14 @@ def doc(url):
         "display_name": "Example", "short_name": "Example", "dns_prefix": "com.example"}}}
 
 
+def code_doc(url):
+    """What `gateway_only` needs: Claude Code settings that also reach Claude Desktop."""
+    d = doc(url)
+    d["gateway"]["managed"] = {"policies": [
+        {"match": {}, "code": {"permissions": {}}, "desktop": {}}]}
+    return d
+
+
 def delete_key(path):
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
@@ -73,9 +81,10 @@ def _clean_computer():
 
 @pytest.fixture
 def run(tmp_path):
-    def go(name, url=URL, system="System32"):
+    def go(name, url=URL, system="System32", gateway_only=False):
         script = tmp_path / f"{name}.ps1"
-        script.write_bytes(device_files(doc(url))[f"windows/{name}.ps1"])
+        files = device_files(code_doc(url), gateway_only=gateway_only)
+        script.write_bytes(files[f"windows/{name}.ps1"])
         shell = Path(os.environ["SystemRoot"], system, r"WindowsPowerShell\v1.0\powershell.exe")
         return subprocess.run(
             [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
@@ -198,6 +207,29 @@ def test_another_owners_mode_stays(run):
         assert passes(result)
         assert values(DESKTOP)["deploymentMode"] == ("1p", winreg.REG_SZ)
         assert ("Claude Desktop ignores it" in result.stdout) == (script == "Set")
+
+
+def test_only_this_gateway_can_be_set_and_taken_back(run):
+    assert passes(run("Set", gateway_only=True)) and passes(run("Detect", gateway_only=True))
+    assert values(DESKTOP)["deploymentMode"] == ("3p", winreg.REG_SZ)
+    assert json.loads(values(CODE)["Settings"][0])["allowedProviders"] == ["gateway"]
+    assert run("Detect").returncode == 1
+    assert passes(run("Set")) and passes(run("Detect"))
+    assert set(values(DESKTOP)) == {"bootstrapUrl"}
+    assert "allowedProviders" not in json.loads(values(CODE)["Settings"][0])
+
+
+def test_another_owners_mode_stops_only_this_gateway(run):
+    write(DESKTOP, "deploymentMode", "1p")
+    before = everything()
+    error = refused(run("Set", gateway_only=True))
+    assert everything() == before and before[RECORD] == {}
+    assert rf"HKLM:\{DESKTOP}alreadyhasavaluedeploymentMode" in error
+
+
+def test_remove_takes_only_this_gateway_away(run):
+    assert passes(run("Set", gateway_only=True)) and passes(run("Remove"))
+    assert everything() == {CODE: {}, DESKTOP: {}, RECORD: {}}
 
 
 def test_a_run_that_stopped_can_start_again(run):

@@ -264,7 +264,7 @@ def test_every_form_keeps_the_version_that_the_page_showed(truncate_db):
         c.post("/config/policy/start?version=1")
         c.post("/config/policy/lane?version=2", data={
             "required_minimum_version": "", "company_announcements": "Shown",
-            "resource_attributes": ""})
+            "resource_attributes": "", "settings_under": "cli"})
         pages = {name: html.unescape(c.get(f"/config/{name}").text) for name in EDITORS}
         _import(c, MINIMAL)                              # v4, without a policy
         for name, page in pages.items():

@@ -25,7 +25,7 @@ from psycopg_pool import PoolTimeout
 from app.auth import lockout_problem, require_admin
 from app.config import settings
 from app.control_plane import strict_json
-from app.control_plane.device_files import device_files, zip_bytes
+from app.control_plane.device_files import allows_gateway_only, device_files, zip_bytes
 from app.control_plane.fleet import (
     PERMITTED_POLICY_KEYS,
     POLICY_KEY_ALIASES,
@@ -1066,10 +1066,17 @@ async def site_page(request: Request, version: int | None = None,
             validate_site(base["document"]["site"])
         except ConfigError as e:
             error = f"Site: {e}"
+    gateway_only = None
+    if active:
+        try:
+            gateway_only = allows_gateway_only(active["document"])
+        except ConfigError as e:
+            error = error or f"Version {active['id']}: {e}"
     organization = (site or {}).get("organization")
     return _page(
         request, "config_site.html", admin, nav="site", base=base, active=active, site=site,
         organization=organization if isinstance(organization, dict) else {},
+        gateway_only=gateway_only,
         error=error or None, success=success or None,
     )
 
@@ -1086,7 +1093,7 @@ async def site_organization(request: Request, version: int | None = None):
 
 
 @router.get("/config/device-files.zip")
-async def config_device_files(request: Request):
+async def config_device_files(request: Request, gateway_only: bool = False):
     """From the active version only: a draft can name an address that no gateway serves yet."""
     admin = require_admin(request)
     if not admin:
@@ -1102,10 +1109,10 @@ async def config_device_files(request: Request):
         return _redirect_to("/config/site", error="The device files need an active version. "
                                                   "Publish a version first")
     try:
-        content = zip_bytes(device_files(active["document"]))
+        content = zip_bytes(device_files(active["document"], gateway_only))
     except ConfigError as e:
         return _redirect_to("/config/site",
                             error=f"Device files from version {active['id']}: {e}")
-    name = f"claude-device-files-v{active['id']}.zip"
+    name = f"claude-device-files-v{active['id']}{'-gateway-only' if gateway_only else ''}.zip"
     return Response(content, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

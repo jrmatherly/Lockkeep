@@ -292,16 +292,22 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
     return cli, desktop
 
 
-def render_gateway_yaml(document: dict) -> str:
-    """Deterministic YAML the `claude gateway` binary reads verbatim. Key order is
-    the document's own (sort_keys=False) so a diff against the imported source
-    reads as it was written. ${REF} and [1m] scalars stay unquoted. With a policy section,
-    `managed:` is DERIVED from it and appended last."""
+def served_gateway(document: dict) -> dict:
+    """The gateway section as it is served. With a policy section, `managed:` is DERIVED from it
+    and appended last."""
     gateway = document["gateway"]
     if document_has_policy(document):
         gateway = {**{k: v for k, v in gateway.items() if k != "managed"},
                    "managed": render_served_block(document)}
-    return yaml.safe_dump(gateway, sort_keys=False, allow_unicode=True, width=1000)
+    return gateway
+
+
+def render_gateway_yaml(document: dict) -> str:
+    """Deterministic YAML the `claude gateway` binary reads verbatim. Key order is
+    the document's own (sort_keys=False) so a diff against the imported source
+    reads as it was written. ${REF} and [1m] scalars stay unquoted."""
+    return yaml.safe_dump(served_gateway(document), sort_keys=False, allow_unicode=True,
+                          width=1000)
 
 
 def check_rendered(rendered: str) -> None:

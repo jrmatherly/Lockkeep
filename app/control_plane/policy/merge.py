@@ -64,6 +64,12 @@ def apply_lane(cli_merged: dict, desktop: dict, lane: dict) -> tuple[dict, dict]
     return cli, copy.deepcopy({**desktop, **d.get("set", {})})
 
 
+def settings_under(lane: dict) -> str:
+    """The name that the gateway gets the Claude Code settings under. Only `code` also reaches
+    Claude Desktop's Code tab."""
+    return lane.get("settings_under", "cli")
+
+
 def render_managed_block(policy: dict, fleet_policy: dict | None) -> dict:
     """`fleet_policy` is the document's fleet.policy, or None when it has no fleet section. It is
     the only source of the desktop block, filtered to the keys the gateway accepts; without it no
@@ -74,7 +80,7 @@ def render_managed_block(policy: dict, fleet_policy: dict | None) -> dict:
         raise PolicyError("policy.lanes.gateway is required to render the served block")
     merged = merge_fragments(policy, "linux")   # per-OS differences are all in apiKeyHelper
     cli, desktop = apply_lane(merged, project_desktop(fleet_policy or {}), lane)
-    block = {"match": {}, "cli": cli}
+    block = {"match": {}, settings_under(lane): cli}
     if fleet_policy is not None:
         block["desktop"] = desktop
     return {"policies": [block]}

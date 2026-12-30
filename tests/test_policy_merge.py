@@ -62,6 +62,14 @@ def test_render_managed_block_equals_the_fixture_block():
     assert got == SERVED, "print(json.dumps(got, indent=1)) and diff against SERVED — a lane drift"
 
 
+def test_the_settings_can_be_served_under_code_instead():
+    p = policy_with_desktop_rows()
+    p["lanes"]["gateway"]["settings_under"] = "code"
+    [block] = render_managed_block(p, fleet_policy_fixture())["policies"]
+    [before] = SERVED["policies"]
+    assert block == {"match": {}, "code": before["cli"], "desktop": before["desktop"]}
+
+
 def test_no_fleet_section_renders_no_desktop_block():
     assert "desktop" not in render_managed_block(policy_with_lane(), None)["policies"][0]
 

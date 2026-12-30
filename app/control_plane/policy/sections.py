@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from app.control_plane import strict_json
 from app.control_plane.policy.fragments import PolicyError
+from app.control_plane.policy.merge import settings_under
 
 FAMILIES = ("opus", "sonnet", "haiku", "fable")
 
@@ -38,7 +39,8 @@ SECTIONS: dict[str, Section] = {
     "permissions": Section("Permissions", "typed",
                            "What Claude Code asks about first, and what it never does. In Claude "
                            "Desktop, only a deny rule that is just a tool's name works, and turns "
-                           "the tool off. For other rules there, use disabledBuiltinTools and "
+                           "the tool off. Gateway lane can send the other rules to its Code tab "
+                           "too. For the rest of Desktop, use disabledBuiltinTools and "
                            "builtinToolPolicy on Fleet lane",
                            None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
@@ -84,7 +86,8 @@ FIELDS = {
     "permissions": ("ask", "deny"),
     "mcp_allowlist": ("entries",),
     "claude_md": ("text",),
-    "lane": ("required_minimum_version", "company_announcements", "resource_attributes"),
+    "lane": ("required_minimum_version", "company_announcements", "resource_attributes",
+             "settings_under"),
 }
 
 
@@ -183,6 +186,9 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
             cli["set"]["companyAnnouncements"] = ann
         _set_or_remove(cli["set_env"],
                        {"OTEL_RESOURCE_ATTRIBUTES": form["resource_attributes"]})
+        lane["settings_under"] = form["settings_under"]
+        if form["settings_under"] == "cli":
+            del lane["settings_under"]                # a missing key means cli
     return p
 
 
@@ -217,9 +223,11 @@ def section_form(policy: dict, section: str) -> dict:
     if section == "claude_md":
         return {"text": policy["claude_md"]}
     if section == "lane":
-        cli = policy.get("lanes", {}).get("gateway", {}).get("cli", {})
+        lane = policy.get("lanes", {}).get("gateway", {})
+        cli = lane.get("cli", {})
         s = cli.get("set", {})
-        return {"required_minimum_version": s.get("requiredMinimumVersion", ""),
+        return {"settings_under": settings_under(lane),
+                "required_minimum_version": s.get("requiredMinimumVersion", ""),
                 "company_announcements": "\n".join(s.get("companyAnnouncements", [])),
                 "resource_attributes": cli.get("set_env", {}).get("OTEL_RESOURCE_ATTRIBUTES", ""),
                 "drop_keys": ", ".join(cli.get("drop_keys", [])),
