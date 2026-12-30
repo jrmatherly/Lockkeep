@@ -304,6 +304,29 @@ def test_a_version_page_says_when_the_site_differs(truncate_db):
 
 
 @requires_db
+def test_a_version_with_other_office_settings_is_not_called_identical(truncate_db):
+    seed(plain_doc(fleet=fleet_section()))
+    same = seed(plain_doc(fleet=fleet_section()), active=False)
+    changed = fleet_section()
+    changed["inference"]["gateway_url"] = "https://new.example.com"
+    other = seed(plain_doc(fleet=changed), active=False)
+    both = plain_doc(fleet=changed)
+    both["gateway"]["listen"]["public_url"] = "https://moved.example.com"
+    both = seed(both, active=False)
+    bare = seed(plain_doc(), active=False)
+    with signed_in() as c:
+        assert "Fleet lane settings differ" not in c.get(f"/config/versions/{same}").text
+        assert "Fleet lane settings differ" in c.get(f"/config/versions/{bare}").text
+        page = c.get(f"/config/versions/{both}").text
+        assert "https://moved.example.com" in page and "Fleet lane settings differ" in page
+        assert f'href="/config/fleet?version={both}"' in page
+        page = c.get(f"/config/versions/{other}").text
+    assert "Fleet lane settings differ" in page
+    assert "Identical to the active version" not in page
+    assert "config is the same as in the active version" in page
+
+
+@requires_db
 def test_the_download_is_site_yaml(truncate_db):
     doc = plain_doc(site=SITE)
     vid, without = seed(doc), seed(plain_doc(), active=False)

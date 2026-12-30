@@ -12,7 +12,7 @@
   <details class="page-help">
     <summary>Which apps read which part</summary>
     <ul>
-      <li><strong>(A) Claude Desktop through the gateway</strong> (Code and Cowork tabs) reads only the policy keys with the badge <span class="badge badge--success">Both lanes</span>, from <span class="mono">/user/bootstrap</span>. The MCP and Inference cards never reach it: its MCP servers are on <a href="/config/mcp">MCP catalog</a>, and its models on <a href="/config/models">Model catalog</a>.</li>
+      <li><strong>(A) Claude Desktop through the gateway</strong> reads only the policy keys with the badge <span class="badge badge--success">Both lanes</span>, from <span class="mono">/user/bootstrap</span>. The MCP and Inference cards never reach it: its MCP servers are on <a href="/config/mcp">MCP catalog</a>, and its models on <a href="/config/models">Model catalog</a>.</li>
       <li><strong>(B) The M365 add-in</strong> reads the MCP catalog and grants, and the inference <span class="mono">gateway_url</span> (or <span class="mono">addin_gateway_url</span> when set), from the Office service's <span class="mono">/bootstrap</span>. Nothing else on this page reaches it.</li>
       <li><strong>(C) Claude Desktop through the Office service</strong> is for devices whose bootstrap URL is <span class="mono">/cowork-bootstrap</span> of that service instead of the gateway. It reads everything here except <span class="mono">addin_gateway_url</span>. Only this client reads the last section and the OIDC fields under Inference.</li>
     </ul>
@@ -72,7 +72,7 @@
 </div>
 
 <div class="container">
-  <div class="container__header"><h2>Desktop bootstrap policy</h2><span class="text-secondary">the keys the gateway serves to Claude Desktop (Code and Cowork tabs); the M365 add-in reads none of them. Only the Office service serves the {{ permitted_keys | reject('in', both_keys) | list | length }} keys that the gateway refuses, which are in the last section</span></div>
+  <div class="container__header"><h2>Desktop bootstrap policy</h2><span class="text-secondary">the keys the gateway serves to Claude Desktop; the M365 add-in reads none of them. Only the Office service serves the {{ permitted_keys | reject('in', both_keys) | list | length }} keys that the gateway refuses, which are in the last section</span></div>
   <div class="container__body">
     <input class="table-filter" type="search" placeholder="Filter keys" data-table-filter="[data-policy-table]" aria-label="Filter Desktop policy keys">
     <p class="text-secondary" data-table-filter-empty hidden>No key matches. Keys the gateway refuses are in <a href="#office-service-only">the last section</a>.</p>
@@ -89,7 +89,7 @@
           <tr>
             <td class="mono" data-label="Key">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
             <td data-label="Lane">
-              <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop (Code and Cowork tabs)">Both lanes</span>
+              <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop">Both lanes</span>
               {% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}
             </td>
             <td data-label="Value (JSON)">
@@ -122,10 +122,10 @@
         <li><span class="mono">disableDeploymentModeChooser</span> can also be set on <a href="/config/policy">Managed policy</a>, under <em>Lanes (raw)</em>. If it is set there, a save here is refused.</li>
         <li><span class="mono">autoModeRules</span>: start each list with <span class="mono">"$defaults"</span>. A list without it can replace the built-in rules.</li>
         <li><span class="mono">updateViaUpdatesHost</span> reads the update feed from <span class="mono">releases.claude.com</span> instead of <span class="mono">api.anthropic.com</span>, for networks that block that host.</li>
-        <li><strong>An <span class="mono">ask</span> entry in <span class="mono">builtinToolPolicy</span></strong> prompts in every permission mode on the device, <span class="mono">autoModeEnabled</span> included. On a file tool, it may <em>block</em> instead of prompting in the Cowork tab, so test this on your version. It is a hard interruption, but not enforcement: the model can route around a blocked tool through the shell.</li>
+        <li><strong>An <span class="mono">ask</span> entry in <span class="mono">builtinToolPolicy</span></strong> prompts in every permission mode on the device, <span class="mono">autoModeEnabled</span> included. On a file tool, it may <em>block</em> instead of prompting in a Cowork task, so test this on your version. It is a hard interruption, but not enforcement: the model can route around a blocked tool through the shell.</li>
         <li><strong>A tool in both <span class="mono">disabledBuiltinTools</span> and <span class="mono">builtinToolPolicy</span></strong> is not refused here. With <span class="mono">"Read": "allow"</span> and scoped <span class="mono">Read(**/&hellip;)</span> entries in <span class="mono">disabledBuiltinTools</span>, the deny wins in the Desktop Code tab where it matches, and other reads still work. The same entries may <strong>not</strong> stop a read in a Cowork task. Every other overlap (an <span class="mono">ask</span> entry, a bare tool name in both) is <em>untested</em>, so do not add one.</li>
         <li><strong>A file rule in <span class="mono">disabledBuiltinTools</span></strong>, such as <span class="mono">Read(**/.env)</span>, covers only the project folder in the Code tab. For Cowork tasks too, start the path with <span class="mono">//</span>, as in <span class="mono">Read(//**/.env)</span>, and test this on your version.</li>
-        <li><span class="mono">inferenceModelPricing*</span> turns on a cost <em>estimate</em> on the Desktop Usage page. It is never an invoice and never a spend control. The gateway's own spend limits are the control.</li>
+        <li><span class="mono">inferenceModelPricingEnabled</span> turns on a cost <em>estimate</em> on the Desktop Usage page. The other two pricing keys do nothing without it. The estimate is never an invoice and never a spend control. The gateway's own spend limits are the control.</li>
       </ul>
       <p>The console offers a fixed set of keys.</p>
     </details>

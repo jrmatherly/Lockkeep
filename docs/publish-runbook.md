@@ -9,7 +9,8 @@ new version first. The others take it only if that replica becomes ready.
    helps you choose. For several changes at once, stay on the new draft and save again.
 2. **Read the diff.** On **Gateway config**, open the version. The page compares it with the active version and
    lists its warnings. A change to `fleet.mcp`, `fleet.inference` or a key under
-   **Desktop through the Office service only** doesn't show in the diff. The page says when the details on **Site** differ, but not how.
+   **Desktop through the Office service only** doesn't show in the diff. The page says when the settings
+   on **Fleet lane** or the details on **Site** differ, but not how.
    One warning names [settings that can run programs on people's computers](configuration-pages.md#refusals-and-warnings).
    Check those programs before you publish.
 3. **Select Publish.** Each replica restarts its gateway once, unless `gateway.yaml` stays the same.
@@ -120,7 +121,7 @@ Being ready means that the gateway started. Check these yourself after a publish
 ## Order of changes
 
 **Update the software before you publish a setting that needs it.** If a replica's gateway doesn't know a key,
-the version fails. Update the Office service first too. For the same reason, don't go back to an older image
+the version can fail. Update the Office service first too. For the same reason, don't go back to an older image
 while the active version needs the newer one. After an update, an older image may also not work with the database:
 [Update to a new version](setup.md#update-to-a-new-version) says how to go back.
 

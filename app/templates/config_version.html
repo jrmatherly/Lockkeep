@@ -40,12 +40,15 @@
     {% elif active and active.id == v.id %}
     <div class="empty-state">This is the active version.</div>
     {% elif active %}
-    <div class="empty-state">{% if site_differs %}The gateway's config is the same as in the active version (v{{ active.id }}).{% else %}Identical to the active version (v{{ active.id }}).{% endif %}</div>
+    <div class="empty-state">{% if v.document != active.document %}The gateway's config is the same as in the active version (v{{ active.id }}).{% else %}Identical to the active version (v{{ active.id }}).{% endif %}</div>
     {% else %}
     <div class="empty-state">No active version to diff against.</div>
     {% endif %}
     {% if site_differs %}
     <div class="alert alert--info">The site details differ from the active version's. The gateway doesn't read them, so the diff doesn't show them. See <a href="/config/site?version={{ v.id }}">Site</a>.</div>
+    {% endif %}
+    {% if active and v.document.fleet != active.document.fleet %}
+    <div class="alert alert--info">The Fleet lane settings differ from the active version's. The diff shows only the ones that the gateway serves. See <a href="/config/fleet?version={{ v.id }}">Fleet lane</a>.</div>
     {% endif %}
   </div>
 </div>
