@@ -22,6 +22,7 @@ messages, branch and tag names, test data and pull requests.
 | `app/control_plane/` | The versioned config: `routes.py` (pages), `internal_api.py` (supervisor and export), `store.py` (PostgreSQL) |
 | `app/control_plane/model.py` | Import, render and check of a whole document |
 | `app/control_plane/{catalog,mcp,fleet,site}.py`, `policy/` | One section of the document each |
+| `app/control_plane/device_files.py`, `app/device_scripts/` | The files that connect devices to the gateway, made from the active version. `docs/devices.md` is their guide |
 | `app/control_plane/setup_routes.py` | The pages of the first setup, up to the sign-in that ends it, and of a repair that `SETUP_REOPEN` opens. The setup code opens them, because no admin can sign in |
 | `app/control_plane/secret_files.py` | Pasted keys in `SECRETS_DIR`. A document holds only `${file:/secrets/…}` |
 | `app/control_plane/secrets_routes.py` | The page that replaces a pasted key or deletes an old file |
@@ -48,7 +49,8 @@ python3 scripts/leak_check.py --tree
 
 **Only one pytest run at a time may use a database.** The tests empty its tables. A second run stops with a
 message. To run several at once, give each its own database. Without the variable, pytest skips the database
-tests, so read the count of skipped tests before you say that the suite passes.
+tests, so read the count of skipped tests before you say that the suite passes. `tests/test_device_scripts.py` is
+always skipped, except in CI on Windows: with `LOCKKEEP_TEST_REGISTRY=1` it changes the computer's policies.
 
 `dev/README.md` describes the whole stack. After a change to the setup, run `dev/check_setup.py` against it, with an
 empty database.
