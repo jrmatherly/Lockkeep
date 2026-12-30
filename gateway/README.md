@@ -146,13 +146,16 @@ install had a config before:
    the gateway, so that it makes its own tables again. A gateway with a last-good config keeps serving it
    meanwhile. The console opens its setup. The code is in its log or in `SETUP_TOKEN`. Enter the old addresses,
    the old admin group and the keys. If you have an export with `fleet.json`, untick **Also set up Claude Desktop**,
-   because **Fleet lane** imports files only into a version without its settings. Finish the setup by signing in.
+   because **Fleet lane** imports files only into a version without its settings. Claude Desktop then can't use the
+   gateway until you publish that import in step 4. Finish the setup by signing in.
    Spend limits and recorded spend are lost.
 4. **Import an export.** If you have the git repository that `scripts/export-job.sh` writes, bring back the rest.
    It has one commit and one tag for each published version. Take the files from the last commit.
    1. If the folder in `SECRETS_DIR` was lost too, the `${file:/secrets/...}` names in `gateway.yaml` lead to no
       file. Replace them with the names in the version that the setup made.
-   2. On **Gateway config**, paste `gateway.yaml` without its `managed:` block. Select **Save draft**, then
+   2. If `gateway.yaml` has `auto_include_builtin_models: false`, first clear **Model pins** on **Managed policy** and
+      publish that version, because the setup can pin models that your list doesn't have.
+      On **Gateway config**, paste `gateway.yaml` without its `managed:` block. Select **Save draft**, then
       **Publish**.
    3. If the commit has `fleet.json`, split it into two files. `mcp.json` has `catalog` and `grants` from its `mcp`
       part, and `inference`. `policy.json` is its `policy` part. When the version from the step before is

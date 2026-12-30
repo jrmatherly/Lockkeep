@@ -377,8 +377,8 @@ async def policy_save(request: Request, section: str, version: int | None = None
 # NOTE: this covers the GATEWAY lane only -- the fragment tree and the derived `managed:` block.
 # It does NOT diff the document's `fleet` section. An edit to a gateway-accepted
 # `fleet.policy` key shows up in the served-block diff (the desktop block is derived from it), but
-# a `fleet.mcp` / `fleet.inference` edit or a refused key shows no signal here -- including a
-# rollback that drops an optional policy key.
+# a `fleet.mcp` / `fleet.inference` edit or a refused key isn't in these diffs -- including a
+# rollback that drops an optional policy key. The page then only says that Fleet lane differs.
 def _policy_diffs(active: dict | None, v: dict) -> tuple[str | None, str | None]:
     """Fragment-tree diff and served-block diff between the active version and v."""
     def tree(doc):

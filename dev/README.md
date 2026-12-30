@@ -117,8 +117,8 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8091/user/bootstrap      # Clau
 ## Watch a bad version fail
 
 The console can't know every setting, so the gateway has the last word. This prints the config with a setting
-that doesn't exist, with the built-in models that the setup chose for Claude Code, and without the `managed` block,
-which **Managed policy** has its own settings for:
+that doesn't exist, with the built-in models turned on, because the setup pinned two that this file doesn't list, and
+without the `managed` block, which **Managed policy** has its own settings for:
 
 ```bash
 sed 's/ttl_hours: 8/ttl_hours: 8\n  not_a_setting: 1/; s/builtin_models: false/builtin_models: true/; /^managed:/,$d' dev/gateway.dev.yaml

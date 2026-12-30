@@ -12,7 +12,7 @@ different on Kubernetes. To try Lockkeep on one computer, use that guide alone.
   and an update of the console and of both gateways. With both copies of the gateway running: a publish, a rollback,
   a sign-in test and a repair. Claude Code got answers from a real model, through a proxy that works like Anthropic's API.
 
-**Not tried:** running on a restored database in the real cluster, an update to a version that changes the
+**Not tried:** a complete restore in the real cluster, an update to a version that changes the
 database, the ingress of a cloud, and a key file from Google.
 
 ## Before you start
