@@ -89,9 +89,12 @@ def test_nothing_is_pushed_before_the_checks():
 
 def test_the_checks_are_complete():
     assert {job for name, job in JOBS if name == "checks.yml"} == {
-        "leaks", "gitleaks", "console", "image"}
+        "leaks", "gitleaks", "console", "device-scripts", "image"}
     assert "uv run --locked pytest -q" in [
         step.get("run") for step in JOBS["checks.yml", "console"]["steps"]]
+    scripts = JOBS["checks.yml", "device-scripts"]
+    assert scripts["runs-on"] == "windows-latest"
+    assert scripts["env"]["LOCKKEEP_TEST_REGISTRY"] == "1"      # else every test is skipped
     for job in ("leaks", "gitleaks"):       # else they read one commit
         assert JOBS["checks.yml", job]["steps"][0]["with"]["fetch-depth"] == 0
 
