@@ -187,8 +187,8 @@ A stored version may also have a row with the same ID and `[1m]` at the end. The
 an edit changes them together with their model.
 
 If you remove `claude-sonnet-5` while `auto_include_builtin_models` is `false`, the version gets a warning.
-Claude Desktop's Auto mode uses that model for its safety check until 2027-02-16. Otherwise the gateway
-serves its built-in models too.
+Until 2027-02-16, Claude Desktop's Auto mode can fall back to a built-in safety check, which uses that model by
+default. Without `auto_include_builtin_models: false`, the gateway serves its built-in models too.
 
 ### An example with two providers
 
@@ -296,9 +296,9 @@ The gateway no longer adds a new model by itself. Add a row when you want to off
 
 A version that began as an import, and not in the setup, has no `policy` section. **Start with recommended settings**
 adds one to a draft, and `mcp` and `fleet` with it. **Model pins** for `haiku` and `fable` get the first such model in the
-model list. Without one, they get the newest if every provider is Anthropic's API or a proxy for it, and stay blank
-otherwise. If the document has a hand-written `managed` block, the button replaces it, so
-copy what you want to keep first.
+model list. Without one, they get the newest if the built-in models are on and every provider is Anthropic's API or a
+proxy for it, without a `models` list of its own. Otherwise they stay blank. If the document has a
+hand-written `managed` block, the button replaces it, so copy what you want to keep first.
 
 The typed sections cover the common edits. The sections marked **raw** take JSON, for the other
 settings that the console accepts.
@@ -368,7 +368,7 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   keys to 3650, wait until every device has the new periods, and then remove the hold.
 - **`chatSessionRetentionDays`** doesn't cover new conversations that are tasks. Set
   `coworkSessionRetentionDays` too, or Desktop never deletes them.
-- **`mcpToolTimeoutSec`** below 600 also shortens the time limit of shell commands in Chat and Cowork.
+- **`mcpToolTimeoutSec`** below 600 also shortens the time limit of shell commands in the Claude tab.
 - **`disableBypassPermissionsMode`** needs gateway 2.1.281 or later.
 
 ## Served config

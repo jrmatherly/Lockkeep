@@ -186,7 +186,7 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #     wins on a device, so set one of them.
     #   mcpToolTimeoutSec             per-tool timeout for the managed MCP servers, 60..3600
     #     SIDE EFFECT the vendor's docs state: "a command can run for up to 600 seconds, or this
-    #     value if lower" -- so 120 also caps every shell command in Chat and Cowork at two
+    #     value if lower" -- so 120 also caps every shell command in the Claude tab at two
     #     minutes.                                                       Desktop >=1.37937.0
     #   mcpPersistentAlwaysAllowEnabled  whether an always-allow choice survives the session.
     #                                                                    Desktop >=1.24012.9
@@ -217,7 +217,7 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     "mcpToolTimeoutSec", "mcpPersistentAlwaysAllowEnabled", "claudeInChromeEnabled",
     "disabledBuiltinTools", "allowedWorkspaceFolders", "autoModeEnabled",
 }) | frozenset({
-    # Group 4, cost visibility. EACH ONE turns the Usage-page estimate on by itself.
+    # Group 4, cost visibility. The other two do nothing without inferenceModelPricingEnabled.
     # ** These are ESTIMATES FOR VISIBILITY. Never an invoice, never a spend control. The
     # gateway's own spend limits are the control. Do not describe the Usage-page number as
     # authoritative in any comment, banner or doc. **

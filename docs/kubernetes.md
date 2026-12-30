@@ -9,11 +9,11 @@ different on Kubernetes. To try Lockkeep on one computer, use that guide alone.
 - In a local cluster (kind) with a small proxy in front: the setup, a new key, a rollout of rebuilt images of the same
   version, a repair and a restore.
 - In a real cluster, with HTTPS, a private registry, and manifests adapted from these and applied from Git: the setup,
-  and an update of the console alone. With both copies of the gateway running: a publish, a rollback, a sign-in test
-  and a repair. Claude Code got answers from a real model, through a proxy that works like Anthropic's API.
+  and an update of the console and of both gateways. With both copies of the gateway running: a publish, a rollback,
+  a sign-in test and a repair. Claude Code got answers from a real model, through a proxy that works like Anthropic's API.
 
-**Not tried:** a restore in the real cluster, an update to a version that changes the database or the
-gateway, the ingress of a cloud, and a key file from Google.
+**Not tried:** running on a restored database in the real cluster, an update to a version that changes the
+database, the ingress of a cloud, and a key file from Google.
 
 ## Before you start
 

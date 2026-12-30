@@ -100,7 +100,7 @@ def test_typed_edit_creates_an_audited_draft(truncate_db):
         # A `base` edit changes the FRAGMENT only: the gateway lane overrides floors and
         # announcements, so the served block -- and therefore gateway.yaml -- is unchanged.
         # (Also proves the json column: a reordered gateway section would show up as a diff.)
-        assert "Identical to the active version" in view
+        assert "config is the same as in the active version" in view
         assert "Fragment diff" in view and "managed-settings.base.json" in view
         assert '"requiredMinimumVersion": "2.1.200"' in view
         assert '"requiredMinimumVersion": "2.1.190"' in view

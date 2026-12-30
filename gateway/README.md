@@ -145,7 +145,9 @@ install had a config before:
 3. **Go through the setup again.** Without a backup, start the console with a new, empty database, and restart
    the gateway, so that it makes its own tables again. A gateway with a last-good config keeps serving it
    meanwhile. The console opens its setup. The code is in its log or in `SETUP_TOKEN`. Enter the old addresses,
-   the old admin group and the keys, and finish the setup by signing in. Spend limits and recorded spend are lost.
+   the old admin group and the keys. If you have an export with `fleet.json`, untick **Also set up Claude Desktop**,
+   because **Fleet lane** imports files only into a version without its settings. Finish the setup by signing in.
+   Spend limits and recorded spend are lost.
 4. **Import an export.** If you have the git repository that `scripts/export-job.sh` writes, bring back the rest.
    It has one commit and one tag for each published version. Take the files from the last commit.
    1. If the folder in `SECRETS_DIR` was lost too, the `${file:/secrets/...}` names in `gateway.yaml` lead to no

@@ -604,8 +604,8 @@ def _models(d: dict, refuse, warn) -> None:
         else:
             rows[row["id"]] = row
     if not builtin and AUTO_MODE_MODEL not in rows:
-        warn(f"models: {AUTO_MODE_MODEL} is missing. Claude Desktop's Auto mode runs its safety "
-             "check on it until 2027-02-16")
+        warn(f"models: {AUTO_MODE_MODEL} is missing. Until 2027-02-16, Claude Desktop's Auto "
+             "mode can fall back to a built-in safety check that uses it by default")
     for i, row in enumerate(models):
         if not isinstance(row, dict) or not _is_text(row.get("id")) or SUFFIX not in row["id"]:
             continue

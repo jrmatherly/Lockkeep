@@ -603,7 +603,7 @@ WARNINGS = [
     (9, drop("enforcement"), "enforcement: fail_closed_on_error is not true"),
     (12, put("auto_include_builtin_models", True), "models: auto_include_builtin_models is not"),
     (12, drop("auto_include_builtin_models"), "models: auto_include_builtin_models is not false"),
-    (13, without_sonnet_5, "models: claude-sonnet-5 is missing. Claude Desktop's Auto mode"),
+    (13, without_sonnet_5, "models: claude-sonnet-5 is missing. Until 2027-02-16, "),
     (23, put("admin", "admin_groups", ["authors", "x-${ADMINS}"]),
      "admin: 1 of 2 admin_groups hold a ${NAME} reference. The console ignores"),
     (23, put("admin", "admin_groups", ["${ADMINS}"]), "nobody can use the console"),

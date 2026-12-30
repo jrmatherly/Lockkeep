@@ -38,6 +38,7 @@ Open `http://localhost:8090`. The database is new, so every page leads to the se
 | People | The admin group is `authors`. Leave the second list blank |
 | Model providers | **Anthropic**, with the address `https://models.example.com` and any key of 8 characters or more |
 | Extras | Keep them as they are |
+| Keys | Nothing is missing. Select **Continue** |
 
 After **Sign-in**, the page says that the console couldn't connect to the provider. That is right for this
 stack: `localhost` is another place for the console's container. The gateway shares Dex's network, so it can
@@ -116,10 +117,11 @@ curl -H "Authorization: Bearer $TOKEN" localhost:8091/user/bootstrap      # Clau
 ## Watch a bad version fail
 
 The console can't know every setting, so the gateway has the last word. This prints the config with a setting
-that doesn't exist, and without the `managed` block, which **Managed policy** has its own settings for:
+that doesn't exist, with the built-in models that the setup chose for Claude Code, and without the `managed` block,
+which **Managed policy** has its own settings for:
 
 ```bash
-sed 's/ttl_hours: 8/ttl_hours: 8\n  not_a_setting: 1/; /^managed:/,$d' dev/gateway.dev.yaml
+sed 's/ttl_hours: 8/ttl_hours: 8\n  not_a_setting: 1/; s/builtin_models: false/builtin_models: true/; /^managed:/,$d' dev/gateway.dev.yaml
 ```
 
 On **Gateway config**, paste the output, select **Save draft**, and then **Publish** next to the new version.
