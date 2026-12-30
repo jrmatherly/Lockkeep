@@ -10,11 +10,12 @@ of the document they edit, and so in who gets the change.
 |---|---|---|
 | Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy |
 | Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Model catalog, and the desktop rows of Managed policy |
+| The Code tab of Claude Desktop, on a device with the [device files](devices.md) | Also `/managed/settings`, if you choose it under **Gateway lane** | Managed policy |
 | Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
 | The gateway itself | `gateway.yaml` | Gateway config, Model catalog, Keys |
-| A managed Mac, Windows or Linux device | The [device files](devices.md) | Site: the display name and the DNS prefix. Gateway config: the address |
+| A managed Mac, Windows or Linux device | The [device files](devices.md) | Site: the display name, the DNS prefix and the choice of the download. Gateway config: the address |
 | Nobody yet | `site.yaml`, in a download or an export | Site |
 
 The Office service is `claude-office-bootstrap`. You need it only for the add-in, or for a Desktop that you
@@ -56,6 +57,7 @@ Desktop offers it. The files come from the active version, never from a draft. D
 publish a change of the gateway's address, the display name or the DNS prefix.
 [Connect devices to the gateway](devices.md) says where each file goes. The page refuses an address that
 devices can't use: it must start with `https://` and be plain ASCII, without a `${NAME}` reference, a `?` or a `#`.
+A second download is for devices that may [use only this gateway](devices.md#allow-only-this-gateway).
 
 **Download site.yaml** gives a file with these details, the gateway's address (`listen.public_url`) and the
 deployment ID. The deployment ID is `deploymentOrganizationUuid` on Fleet lane. The file leaves out an address
@@ -313,11 +315,14 @@ The typed sections cover the common edits. The sections marked **raw** take JSON
 settings that the console accepts.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
-  such as `WebFetch`, also turns that tool off in Claude Desktop.
+  such as `WebFetch`, also turns that tool off in Claude Desktop. Gateway lane can send all the rules to its Code tab.
 - While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
-- **Gateway lane** sets values that the gateway serves instead of the ones above.
+- **Gateway lane** sets values that the gateway serves instead of the ones above. **Where these settings apply** is for
+  the whole page, but Claude Desktop never takes the model or the provider from here. With **Terminal, editors and Claude Desktop's Code tab**, the gateway gets the settings under `code`
+  instead of `cli`. First [give the devices their files](devices.md#let-your-rules-reach-the-code-tab), because on a
+  device without them the Code tab doesn't start, or starts without your rules. WebSearch turns off in Claude Desktop.
 - **Base settings (raw)** has three keys without a field: `parentSettingsBehavior`, `requiredMaximumVersion` and
   `wslInheritsWindowsSettings`. The last one works only in the exported files on Windows. Claude Code
   [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
