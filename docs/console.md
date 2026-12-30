@@ -101,6 +101,9 @@ endpoint, set `userinfo_fallback: true`. Anthropic's page has the details.
 2. Select **Open verification page**, and check that both pages show the same code.
 3. Sign in with your identity provider. The console page continues by itself.
 
+Some browsers open the verification page in place of the console page. Then open the console's address again after
+step 3, and it goes on with the same code. If the gateway doesn't take a code any more, select **Get a new code**.
+
 A session lasts as long as the gateway's token, which `session.ttl_hours` in `gateway.yaml` sets. If your
 identity provider removes someone from an admin group, an open session keeps its access until then. Keep the
 console on a private network.

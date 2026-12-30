@@ -26,9 +26,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import (
-    SESSION_KEY_SIGN_IN_VERSION, SESSION_KEY_UNLOCK, SignedInAdmin, admin_groups,
-    decode_jwt_payload_unverified, get_signed_in_admin, may_ask_for_key, may_paste_key,
-    same_origin, use_admin_groups_of)
+    SESSION_KEY_PENDING, SESSION_KEY_SIGN_IN_VERSION, SESSION_KEY_UNLOCK, SignedInAdmin,
+    admin_groups, decode_jwt_payload_unverified, get_signed_in_admin, may_ask_for_key,
+    may_paste_key, same_origin, use_admin_groups_of)
 from app.config import settings
 from app.control_plane.internal_api import NOT_STORED
 from app.control_plane.model import ConfigError, _at, check_rendered, render_checked, sha256_of
@@ -251,6 +251,7 @@ async def unlock(request: Request):
     if not hmac.compare_digest(code.encode("utf-8", "replace"),
                                request.app.state.setup_code.encode()):
         return _page(request, "setup_unlock.html", 422, error="This isn't the setup code.")
+    request.session.pop(SESSION_KEY_PENDING, None)       # the cookie needs the room for the mark
     request.session[SESSION_KEY_UNLOCK] = _code_mark(request)
     return RedirectResponse("/setup", status_code=303)
 

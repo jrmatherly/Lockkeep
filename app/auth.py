@@ -56,6 +56,7 @@ SESSION_KEY_TOKEN = "gateway_token"  # nosec B105
 SESSION_KEY_EXPIRES_AT = "gateway_token_expires_at"
 SESSION_KEY_UNLOCK = "setup_unlocked"
 SESSION_KEY_SIGN_IN_VERSION = "setup_sign_in_version"
+SESSION_KEY_PENDING = "pending_sign_in"
 
 _PORTS = {"http": 80, "https": 443}
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
@@ -237,6 +238,13 @@ def store_gateway_token(request: Request, token: str, version: int | None = None
     request.session.clear()
     request.session.update(session)
     return _admin(claims, token)
+
+
+def remember_sign_in(request: Request, device_code: str) -> None:
+    """So that this browser finds the sign-in again after its page was left. A cookie that is too
+    long would sign an admin out, so without room for the code nothing is remembered."""
+    if _cookie_bytes({**request.session, SESSION_KEY_PENDING: device_code}) <= COOKIE_MAX_BYTES:
+        request.session[SESSION_KEY_PENDING] = device_code
 
 
 def clear_session(request: Request) -> None:
