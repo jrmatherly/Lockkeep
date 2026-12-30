@@ -11,6 +11,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 VERSION: str = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+INSTALLED = re.search(r"--branch v(\S+)", (ROOT / "README.md").read_text())[1]
 FILES = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 WORKFLOWS = {file.name: yaml.safe_load(file.read_text()) for file in FILES}
 JOBS = {(name, job): body for name, workflow in WORKFLOWS.items()
@@ -42,12 +43,18 @@ def test_kubernetes_runs_the_same_version():
 def test_the_guides_install_this_version(guide):
     clones = re.findall(r"git clone .*", (ROOT / guide).read_text())
     assert clones == [
-        f"git clone --branch v{VERSION} https://github.com/jrmatherly/Lockkeep.git"]
+        f"git clone --branch v{INSTALLED} https://github.com/jrmatherly/Lockkeep.git"]
+
+
+def test_the_guides_install_a_final_version():
+    """Everybody follows the guides on main, so a candidate leaves them at the version before."""
+    assert re.fullmatch(r"\d+\.\d+\.\d+", INSTALLED)
+    assert INSTALLED == VERSION or not re.fullmatch(r"[0-9.]+", VERSION)
 
 
 def test_the_readme_names_this_version_and_does_not_warn_people_off():
     readme = (ROOT / "README.md").read_text()
-    assert f"This is version {'.'.join(VERSION.split('.')[:2])}.**" in readme
+    assert f"This is version {'.'.join(INSTALLED.split('.')[:2])}.**" in readme
     assert "isn't ready to use yet" not in readme
 
 
