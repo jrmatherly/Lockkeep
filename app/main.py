@@ -340,7 +340,9 @@ async def signin_start(request: Request, new_code: str = Form("")):
 async def signin_poll(request: Request):
     body = await request.json()
     device_code = body.get("device_code")
-    if not device_code or device_code not in _pending_devices:
+    # Read now, because another tab may end the same sign-in during the call to the gateway.
+    begun = _pending_devices.get(device_code)
+    if begun is None:
         return JSONResponse({"status": "error", "message": SIGN_IN_ENDED}, status_code=400)
 
     client = GatewayClient()
@@ -357,8 +359,7 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    if (begun := _pending_devices.pop(device_code, None)) is None:       # another tab was faster
-        return JSONResponse({"status": "error", "message": SIGN_IN_ENDED}, status_code=400)
+    _pending_devices.pop(device_code, None)
     started = begun.get("run")
     # Another version may have reached a replica meanwhile, and that one may have issued the token.
     version = await _settled_version() if started else None

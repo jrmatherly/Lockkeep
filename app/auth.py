@@ -241,8 +241,8 @@ def store_gateway_token(request: Request, token: str, version: int | None = None
 
 
 def remember_sign_in(request: Request, device_code: str) -> None:
-    """So that this browser finds the sign-in again after its page was left. A cookie that is too
-    long would sign an admin out, so without room for the code nothing is remembered."""
+    """So that this browser finds the sign-in again after its page was left. A browser ignores a
+    cookie that is too long, so without room the session doesn't change, and the page knows it."""
     if _cookie_bytes({**request.session, SESSION_KEY_PENDING: device_code}) <= COOKIE_MAX_BYTES:
         request.session[SESSION_KEY_PENDING] = device_code
 

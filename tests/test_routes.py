@@ -1392,18 +1392,23 @@ def test_a_sign_in_that_ended_is_not_shown_again(codes, monkeypatch):
         c.get("/signout")
         assert "CODE-1" not in c.get("/signin").text
 
-        now = time.time()
         assert "CODE-2" in c.post("/signin/start").text
-        monkeypatch.setattr(time, "time", lambda: now + 601)
+        c.get("/signout")
         assert "CODE-2" not in c.get("/signin").text
+
+        now = time.time()
         assert "CODE-3" in c.post("/signin/start").text
+        monkeypatch.setattr(time, "time", lambda: now + 601)
+        assert "CODE-3" not in c.get("/signin").text
+        assert "CODE-4" in c.post("/signin/start").text
 
 
 def test_a_test_sign_in_goes_on_after_its_page_was_left(codes):
     """An admin who is signed in never sees /signin, and selects "Test sign-in" again."""
     with signed_in() as c:
-        assert "CODE-1" in c.post("/signin/start").text
-        assert "CODE-1" in c.post("/signin/start").text
+        assert "setTimeout(poll, pollInterval);\n  </script>" in c.post("/signin/start").text
+        page = c.post("/signin/start").text
+        assert "CODE-1" in page and "setTimeout(poll, 0)" in page
         assert codes.given == 1
 
 
@@ -1417,18 +1422,6 @@ def test_the_waiting_page_says_how_to_come_back(codes):
         assert "Keep this page open" in page and "goes on with this code" not in page
 
 
-def test_two_tabs_cannot_both_end_one_sign_in(codes, monkeypatch):
-    """The second has lost the version of the start, and would say that a test doesn't count."""
-    async def token(self, device_code):
-        main._pending_devices.pop(device_code)          # the other tab, during this call
-        return {"access_token": gateway_token(admin_claims())}
-    with client() as c:
-        c.post("/signin/start")
-        monkeypatch.setattr(GatewayClient, "poll_token", token)
-        r = c.post("/signin/poll", json={"device_code": "device-1"})
-        assert r.status_code == 400 and "another tab" in r.json()["message"]
-
-
 def test_a_new_code_is_one_click_away(codes):
     """The gateway may not take a code twice, for example after a mistake at the provider."""
     with client() as c:
@@ -1439,7 +1432,7 @@ def test_a_new_code_is_one_click_away(codes):
 
 
 def test_a_sign_in_never_makes_the_cookie_too_long(codes):
-    """A browser drops a cookie of more than 4096 bytes, and that would sign the admin out."""
+    """A browser ignores a cookie of more than 4096 bytes. The page must not count on it."""
     sizes = {}
     for length in range(1900, 2040, 4):
         with client() as c:
@@ -2041,6 +2034,21 @@ def _prove(c: TestClient) -> None:
     _start(c)
     _finish(c)
     assert _proven() == _digest(_states()[0][0])
+
+
+@requires_db
+def test_a_second_tab_does_not_spoil_a_sign_in(signs_in, monkeypatch):
+    """Both ask for one code, and the other tab's answer comes first."""
+    async def token(self, device_code):
+        main._pending_devices.pop(device_code)
+        return {"access_token": gateway_token(signs_in.claims)}
+    with signed_in() as c:
+        _publish(c)
+        _start(c)
+        monkeypatch.setattr(GatewayClient, "poll_token", token)
+        assert _finish(c) == "/config?success=The sign-in works"
+        r = c.post("/signin/poll", json={"device_code": "device"})
+        assert r.status_code == 400 and "another tab" in r.json()["message"]
 
 
 @requires_db

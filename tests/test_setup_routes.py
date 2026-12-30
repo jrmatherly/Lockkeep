@@ -1848,6 +1848,25 @@ def _session(c: TestClient) -> dict:
 
 
 @requires_db
+def test_the_setup_goes_on_with_a_sign_in_of_the_same_version(first_run, monkeypatch):
+    from app import main
+    given = []
+
+    async def start(self):
+        given.append(f"CODE-{len(given) + 1}")
+        url = "https://gateway.example.com/device"
+        return main.DeviceAuthorization(given[-1].lower(), given[-1], url, url, 600, 5)
+    monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
+    with client() as c:
+        unlock(c)
+        assert "CODE-1" in c.post("/signin/start").text
+        page = c.post("/signin/start").text
+        assert "CODE-1" in page and "setTimeout(poll, 0)" in page
+        monkeypatch.setattr(main, "_run", lambda version: "another version")
+        assert "CODE-2" in c.post("/signin/start").text      # the first one would prove nothing
+
+
+@requires_db
 def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
     async def start(self):
         return types.SimpleNamespace(
