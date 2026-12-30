@@ -11,12 +11,15 @@
   <div class="signin-wrapper">
     <div class="signin-card">
       <h1>Confirm this sign-in</h1>
-      <p class="text-secondary">Open the link below and confirm the code matches, then sign in with your organization's identity provider. Keep this page open meanwhile, because it tells the console that you signed in.</p>
+      <p class="text-secondary">Open the link below and confirm the code matches, then sign in with your organization's identity provider. Keep this page open meanwhile, because it tells the console that you signed in.{% if is_remembered %} If it is gone when you come back, {% if in_setup %}go back to the setup and select &ldquo;Sign in to finish&rdquo; again{% elif is_test %}go back to Gateway config and select &ldquo;Test sign-in&rdquo; again{% else %}open the console's address again{% endif %}. It goes on with this code.{% if in_setup or is_test %} If it then shows another code, confirm that one.{% endif %}{% endif %}</p>
       <div class="device-code">{{ device.user_code }}</div>
       <a class="btn btn--primary" href="{{ device.verification_uri_complete }}" target="_blank" rel="noopener" style="width:100%; justify-content:center;">
         Open verification page
       </a>
       <p class="form-field__hint" id="status-text" style="margin-top:16px;">Waiting for confirmation&hellip;</p>
+      <form method="post" action="/signin/start">
+        <button class="btn btn--small" type="submit" name="new_code" value="1">Get a new code</button>
+      </form>
       {% if in_setup %}
       <div class="signin-help">
       <h2>If the sign-in fails</h2>
@@ -70,7 +73,7 @@
         setTimeout(poll, pollInterval);
       }
     }
-    setTimeout(poll, pollInterval);
+    setTimeout(poll, {{ 0 if resumed else 'pollInterval' }});
   </script>
 </body>
 </html>

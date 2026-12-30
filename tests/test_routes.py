@@ -1342,6 +1342,110 @@ def test_a_session_ends_with_the_gateways_token(monkeypatch, claims, hours):
             assert c.get("/", follow_redirects=False).headers["location"] == page
 
 
+# ---- a sign-in whose waiting page was left ----
+
+@pytest.fixture
+def codes(monkeypatch):
+    """A gateway that gives the codes CODE-1, CODE-2 and so on, for 600 seconds. `approved` has
+    the codes that somebody confirmed."""
+    from app.gateway_client import DeviceAuthorization
+    fake = types.SimpleNamespace(given=0, approved=set())
+
+    async def start(self):
+        fake.given += 1
+        url = "https://gateway.example.com/device"
+        return DeviceAuthorization(f"device-{fake.given}", f"CODE-{fake.given}", url, url, 600, 5)
+
+    async def token(self, device_code):
+        return {"access_token": gateway_token(admin_claims())} \
+            if device_code in fake.approved else None
+    monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
+    monkeypatch.setattr(GatewayClient, "poll_token", token)
+    return fake
+
+
+def test_an_approved_sign_in_goes_on_after_its_page_was_left(codes):
+    with client() as c:
+        assert "CODE-1" in c.post("/signin/start").text
+        codes.approved.add("device-1")
+        page = c.get("/signin").text                    # the same code, and the script that asks
+        assert "CODE-1" in page and '"device-1"' in page
+        assert "setTimeout(poll, 0)" in page            # a code that failed shows at once
+        assert c.get("/", follow_redirects=False).headers["location"] == "/signin"   # no GET does
+        r = c.post("/signin/poll", json={"device_code": "device-1"})
+        assert r.json() == {"status": "complete", "redirect": "/spend/dashboard"}
+        assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
+
+
+def test_only_the_browser_that_began_a_sign_in_sees_its_code(codes):
+    with client() as c, client() as other:
+        c.post("/signin/start")
+        page = other.get("/signin").text
+        assert "CODE-1" not in page and 'action="/signin/start"' in page
+
+
+def test_a_sign_in_that_ended_is_not_shown_again(codes, monkeypatch):
+    with client() as c:
+        c.post("/signin/start")
+        codes.approved.add("device-1")
+        c.post("/signin/poll", json={"device_code": "device-1"})
+        c.get("/signout")
+        assert "CODE-1" not in c.get("/signin").text
+
+        assert "CODE-2" in c.post("/signin/start").text
+        c.get("/signout")
+        assert "CODE-2" not in c.get("/signin").text
+
+        now = time.time()
+        assert "CODE-3" in c.post("/signin/start").text
+        monkeypatch.setattr(time, "time", lambda: now + 601)
+        assert "CODE-3" not in c.get("/signin").text
+        assert "CODE-4" in c.post("/signin/start").text
+
+
+def test_a_test_sign_in_goes_on_after_its_page_was_left(codes):
+    """An admin who is signed in never sees /signin, and selects "Test sign-in" again."""
+    with signed_in() as c:
+        assert "setTimeout(poll, pollInterval);\n  </script>" in c.post("/signin/start").text
+        page = c.post("/signin/start").text
+        assert "CODE-1" in page and "setTimeout(poll, 0)" in page
+        assert codes.given == 1
+
+
+def test_the_waiting_page_says_how_to_come_back(codes):
+    with client() as c:
+        assert "open the console's address again" in html.unescape(c.post("/signin/start").text)
+    with signed_in() as c:                              # without room, the code is lost
+        cookie = session_cookie({**admin_claims(), "x": "x" * 2030})
+        c.cookies.set("session", cookie, domain="testserver.local")
+        page = c.post("/signin/start").text
+        assert "Keep this page open" in page and "goes on with this code" not in page
+
+
+def test_a_new_code_is_one_click_away(codes):
+    """The gateway may not take a code twice, for example after a mistake at the provider."""
+    with client() as c:
+        page = c.post("/signin/start").text
+        assert 'action="/signin/start"' in page and 'name="new_code"' in page
+        assert "CODE-2" in c.post("/signin/start", data={"new_code": "1"}).text
+        assert "CODE-2" in c.get("/signin").text
+
+
+def test_a_sign_in_never_makes_the_cookie_too_long(codes):
+    """A browser ignores a cookie of more than 4096 bytes. The page must not count on it."""
+    sizes = {}
+    for length in range(1900, 2040, 4):
+        with client() as c:
+            cookie = session_cookie({**admin_claims(), "x": "x" * length})
+            c.cookies.set("session", cookie, domain="testserver.local")
+            r = c.post("/signin/start")
+            assert r.status_code == 200 and "CODE-" in r.text
+            sizes[length] = len(r.headers.get("set-cookie", ""))
+            assert c.get("/", follow_redirects=False).headers["location"] == "/spend/dashboard"
+    assert 4085 < max(sizes.values()) <= 4096
+    assert sizes[1900] and not sizes[2036]              # without room, the cookie stays as it was
+
+
 def test_a_sign_in_whose_cookie_a_browser_would_drop_says_why(monkeypatch):
     """A browser drops a cookie of more than 4096 bytes without an error."""
     sizes = {}
@@ -1910,13 +2014,15 @@ def _proven() -> str | None:
     return _store_run(lambda s: s.get_setup())["proven_sign_in"]
 
 
-def _who(c: TestClient) -> str:
+def _session(c: TestClient) -> dict:
     import base64
     import json
+    return json.loads(base64.b64decode(c.cookies["session"].split(".")[0]))
 
+
+def _who(c: TestClient) -> str:
     from app.auth import decode_jwt_payload_unverified
-    session = json.loads(base64.b64decode(c.cookies["session"].split(".")[0]))
-    return decode_jwt_payload_unverified(session["gateway_token"])["sub"]
+    return decode_jwt_payload_unverified(_session(c)["gateway_token"])["sub"]
 
 
 def _digest(version: int) -> str:
@@ -1928,6 +2034,46 @@ def _prove(c: TestClient) -> None:
     _start(c)
     _finish(c)
     assert _proven() == _digest(_states()[0][0])
+
+
+@requires_db
+def test_a_second_tab_does_not_spoil_a_sign_in(signs_in, monkeypatch):
+    """Both ask for one code, and the other tab's answer comes first."""
+    async def token(self, device_code):
+        main._pending_devices.pop(device_code)
+        return {"access_token": gateway_token(signs_in.claims)}
+    with signed_in() as c:
+        _publish(c)
+        _start(c)
+        monkeypatch.setattr(GatewayClient, "poll_token", token)
+        assert _finish(c) == "/config?success=The sign-in works"
+        r = c.post("/signin/poll", json={"device_code": "device"})
+        assert r.status_code == 400 and "another tab" in r.json()["message"]
+
+
+@requires_db
+def test_a_sign_in_of_an_older_version_is_not_taken_up_again(signs_in, monkeypatch):
+    """It couldn't count, because another version runs now."""
+    from app import main
+    with signed_in() as c:
+        run = ["one"]
+        monkeypatch.setattr(main, "_run", lambda version: run[0])
+        _start(c)
+        first = _session(c)["pending_sign_in"]
+        run[0] = "two"
+        monkeypatch.setattr(main.GatewayClient, "start_device_authorization", _other_code)
+        c.post("/signin/start")
+        assert _session(c)["pending_sign_in"] != first
+        c.get("/signout")                               # a sign-in that proves nothing goes on
+        page = c.post("/signin/start").text
+        run[0] = "three"
+        assert "EFGH" in page and "EFGH" in c.get("/signin").text
+
+
+async def _other_code(self):
+    from app.gateway_client import DeviceAuthorization
+    url = "https://gateway.example.com/device"
+    return DeviceAuthorization("device-2", "EFGH", url, url, 600, 5)
 
 
 @requires_db
@@ -2210,6 +2356,7 @@ def test_a_failed_test_keeps_the_session_that_can_roll_back(signs_in, why, said)
             signs_in.answer = why
         page = _start(c)
         assert "You stay signed in" in page and "Keep this page open" in page
+        assert "“Test sign-in” again" in html.unescape(page)
         there = _finish(c)
         assert there.startswith("/config?error=") and said in there and "oll back" in there
         assert "still signed in" in there and "others" not in there

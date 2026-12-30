@@ -189,7 +189,9 @@ page shows it again.
 1. Check your answers, and select **Start the gateway with these answers**.
 2. Wait until the page says **The gateway runs with your answers**. This usually takes less than a minute. If the
    gateway can't start, the page shows the reason. Correct the answer and start it again.
-3. Select **Sign in to finish**, and then **Open verification page**. A new tab opens.
+3. Select **Sign in to finish**, and then **Open verification page**. A new tab opens. If it replaces the page
+   with the code, go back to the setup after step 5, and select **Sign in to finish** again. It goes on with the same
+   code. If it shows another one, the first code has ended, so confirm the new one.
 4. Check that both pages show the same code, and select **This matches my device — continue**.
 5. Sign in with your own account.
 

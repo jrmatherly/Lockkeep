@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -28,6 +29,7 @@ from fastapi.templating import Jinja2Templates
 import psycopg
 
 from app.auth import (
+    SESSION_KEY_PENDING,
     SignedInAdmin,
     TokenTooLarge,
     admin_groups,
@@ -35,6 +37,7 @@ from app.auth import (
     from_another_site,
     get_signed_in_admin,
     install_session_middleware,
+    remember_sign_in,
     require_admin,
     set_admin_groups,
     store_gateway_token,
@@ -51,7 +54,7 @@ from app.control_plane.setup_routes import (
     WITHOUT_FORM, WRONG_ORIGIN, open_setup, setup_state, setup_unlocked, sign_in_digest)
 from app.control_plane.setup_routes import router as setup_router
 from app.control_plane.store import Store, log_error
-from app.gateway_client import GatewayClient, GatewayError
+from app.gateway_client import DeviceAuthorization, GatewayClient, GatewayError
 
 
 log = logging.getLogger("uvicorn.error")
@@ -196,6 +199,8 @@ async def own_forms_only(request: Request, call_next):
 # to the gateway's own Postgres (a small dedicated table, not the gateway's tables)
 # or to a shared cache.
 _pending_devices: dict[str, dict] = {}
+SIGN_IN_ENDED = ("This sign-in has ended, perhaps in another tab. Open the console to see whether "
+                 "you are signed in.")
 
 
 def render(request: Request, template: str, **context):
@@ -227,12 +232,37 @@ async def readyz():
 async def signin_page(request: Request):
     if get_signed_in_admin(request):
         return RedirectResponse("/", status_code=303)
+    if begun := await _begun_sign_in(request):
+        return _waiting_page(request, begun["device"], resumed=True)
     return templates.TemplateResponse(request, "signin.html", {})
 
 
 def _admin_session(request: Request) -> dict | None:
     """The session of an admin who can use the configuration pages, or None."""
-    return dict(request.session) if app.state.store and require_admin(request) else None
+    if not app.state.store or not require_admin(request):
+        return None
+    return {k: v for k, v in request.session.items() if k != SESSION_KEY_PENDING}
+
+
+async def _begun_sign_in(request: Request) -> dict | None:
+    """The sign-in that this browser began and that can still end well. Some browsers open the
+    gateway's page in place of the page that waits, and then nothing asks for the token."""
+    begun = _pending_devices.get(request.session.get(SESSION_KEY_PENDING))
+    if not begun or time.time() >= begun["expires_at"]:
+        return None
+    # The setup and a test need a sign-in through one version. Any other one may still go on.
+    if ((setup_unlocked(request) or _admin_session(request) is not None)
+            and begun["run"] != _run(await _settled_version())):
+        return None
+    return begun
+
+
+def _waiting_page(request: Request, device: DeviceAuthorization, resumed: bool = False):
+    in_setup = setup_unlocked(request)
+    return templates.TemplateResponse(request, "device_code.html", {
+        "device": device, "admin": None, "in_setup": in_setup, "resumed": resumed,
+        "is_remembered": request.session.get(SESSION_KEY_PENDING) == device.device_code,
+        "is_test": not in_setup and _admin_session(request) is not None})
 
 
 async def _settled_version() -> dict | None:
@@ -283,11 +313,13 @@ async def _sign_in_problem(
 
 
 @app.post("/signin/start")
-async def signin_start(request: Request):
+async def signin_start(request: Request, new_code: str = Form("")):
     client = GatewayClient()
     in_setup = setup_unlocked(request)
     # An admin who is signed in tests the sign-in, and needs a way back when the test fails.
     is_test = not in_setup and _admin_session(request) is not None
+    if not new_code and (begun := await _begun_sign_in(request)):
+        return _waiting_page(request, begun["device"], resumed=True)
     version = await _settled_version()
     try:
         device = await client.start_device_authorization()
@@ -298,19 +330,20 @@ async def signin_start(request: Request):
                    "minutes, then try again.")
         return templates.TemplateResponse(request, "signin.html", {
             "error": f"Could not start sign-in: {why}", "in_setup": in_setup, "is_test": is_test})
-    _pending_devices[device.device_code] = {"device": device, "run": _run(version)}
-    return templates.TemplateResponse(request, "device_code.html", {
-        "device": device, "admin": None, "in_setup": in_setup, "is_test": is_test})
+    _pending_devices[device.device_code] = {
+        "device": device, "run": _run(version), "expires_at": time.time() + device.expires_in}
+    remember_sign_in(request, device.device_code)
+    return _waiting_page(request, device)
 
 
 @app.post("/signin/poll")
 async def signin_poll(request: Request):
     body = await request.json()
     device_code = body.get("device_code")
-    if not device_code or device_code not in _pending_devices:
-        return JSONResponse(
-            {"status": "error", "message": "Unknown device code"}, status_code=400
-        )
+    # Read now, because another tab may end the same sign-in during the call to the gateway.
+    begun = _pending_devices.get(device_code)
+    if begun is None:
+        return JSONResponse({"status": "error", "message": SIGN_IN_ENDED}, status_code=400)
 
     client = GatewayClient()
     try:
@@ -326,7 +359,8 @@ async def signin_poll(request: Request):
     if result is None:
         return JSONResponse({"status": "pending"})
 
-    started = (_pending_devices.pop(device_code, None) or {}).get("run")
+    _pending_devices.pop(device_code, None)
+    started = begun.get("run")
     # Another version may have reached a replica meanwhile, and that one may have issued the token.
     version = await _settled_version() if started else None
     if _run(version) != started:

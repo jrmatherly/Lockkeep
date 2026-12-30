@@ -1,5 +1,6 @@
 """The setup pages: who gets in, what is saved, and where a pasted key may appear."""
 import asyncio
+import base64
 import html
 import json
 import logging
@@ -1842,6 +1843,29 @@ def test_a_database_error_of_the_way_back_leads_back_to_the_list(finished, monke
         assert r.status_code == 503 and 'href="/setup/finish">Try again' in r.text
 
 
+def _session(c: TestClient) -> dict:
+    return json.loads(base64.b64decode(c.cookies["session"].split(".")[0]))
+
+
+@requires_db
+def test_the_setup_goes_on_with_a_sign_in_of_the_same_version(first_run, monkeypatch):
+    from app import main
+    given = []
+
+    async def start(self):
+        given.append(f"CODE-{len(given) + 1}")
+        url = "https://gateway.example.com/device"
+        return main.DeviceAuthorization(given[-1].lower(), given[-1], url, url, 600, 5)
+    monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
+    with client() as c:
+        unlock(c)
+        assert "CODE-1" in c.post("/signin/start").text
+        page = c.post("/signin/start").text
+        assert "CODE-1" in page and "setTimeout(poll, 0)" in page
+        monkeypatch.setattr(main, "_run", lambda version: "another version")
+        assert "CODE-2" in c.post("/signin/start").text      # the first one would prove nothing
+
+
 @requires_db
 def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
     async def start(self):
@@ -1855,14 +1879,17 @@ def test_the_sign_in_pages_help_during_the_setup(first_run, monkeypatch):
     with client() as c:
         monkeypatch.setattr(GatewayClient, "start_device_authorization", start)
         assert "client secret" not in c.post("/signin/start").text
+        assert "pending_sign_in" in _session(c)
         unlock(c)
+        assert list(_session(c)) == ["setup_unlocked"]       # both may not fit beside a token
         page = c.post("/signin/start").text
         assert "client secret" in page and "Who may use Claude" in page
         assert 'href="/setup/finish"' in page and "10 codes" in page
+        assert "“Sign in to finish” again" in html.unescape(page)
         assert "marks your email address as unverified" in page
         monkeypatch.setattr(GatewayClient, "start_device_authorization", busy)
-        page = c.post("/signin/start").text
-        assert "10 minutes" in page and 'href="/setup/finish"' in page
+        page = c.post("/signin/start", data={"new_code": "1"}).text
+        assert "too many sign-ins" in page and 'href="/setup/finish"' in page
         assert 'http-equiv="refresh"' not in page
 
 
