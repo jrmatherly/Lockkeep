@@ -98,7 +98,9 @@ Claude Desktop does the same with every setting that the gateway can send.
    gateway's address with `/user/bootstrap` at the end. On a Mac, add `bootstrapUrl` to the profile for
    `com.anthropic.claudefordesktop`. Remove `bootstrapOidc`, `bootstrapHeaders`, `bootstrapHeadersHelper` and
    `bootstrapEnabled`, because they change the sign-in or turn it off.
-4. To [allow only this gateway](#allow-only-this-gateway), also add `"allowedProviders": ["gateway"]` for Claude Code, and
+4. To [allow only this gateway](#allow-only-this-gateway), first
+   [let your rules reach the Code tab](#let-your-rules-reach-the-code-tab), or the sessions inside Claude Desktop stop.
+   Then also add `"allowedProviders": ["gateway"]` for Claude Code, and
    `deploymentMode` with the text value `3p` beside `bootstrapUrl`.
 5. Don't assign our files to this device.
 
@@ -182,6 +184,7 @@ Use Anthropic's own installers:
 | What you see | What to do |
 |---|---|
 | Claude Code: `Administrator policy requires a Cloud gateway sign-in on this machine` | The person has an API key of their own. Remove the variable `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, remove `apiKeyHelper` from their settings, or run `claude auth logout` |
+| Claude Code: `Your organization's managed settings allow Claude Code to use:` | The device allows [only this gateway](#allow-only-this-gateway), and the person uses another provider. Remove its settings, such as `CLAUDE_CODE_USE_BEDROCK`, and enter `/login` |
 | Claude Code: `Not signed in to the Cloud gateway — run /login` | Enter `/login` |
 | Claude Code: `Gateway hosts must be on your organization's private network` | The gateway's name leads to a public address on this device. Connect to your VPN, or correct the name in your internal DNS |
 | Claude Code: `The gateway is limiting sign-in attempts right now` | See "Check the gateway" [above](#before-you-start) |
@@ -210,8 +213,8 @@ its files:
    tab needs the file on that computer too.
 2. On **Managed policy**, under **Gateway lane**, set **Where these settings apply** to **Terminal, editors and Claude
    Desktop's Code tab**. Save, read the warnings on the version's page, and publish.
-3. Test it on one device of each kind. Add a rule under **Never allow**, such as `Read(./.env)`, and ask Claude in the
-   Code tab to read a made-up `.env`. A Code tab that starts proves nothing, because it can start without your rules.
+3. Test it on one device of each kind. Add a rule under **Never allow**, such as `Read(./.env)`, and publish. Then
+   start a new session in the Code tab, and ask Claude to read a made-up `.env`. A Code tab that starts proves nothing, because it can start without your rules.
 
 This also turns off WebSearch in all of Claude Desktop. The model and the provider in Claude Desktop don't come from
 **Managed policy**, so **Model pins** don't choose the model there.
@@ -233,7 +236,8 @@ it starts without your rules instead, and says nothing:
   conditions are met.
 
 The gateway itself has to be 2.1.296 or later. An older one refuses such a version. To go back, choose **Terminal and
-editors** and publish. We didn't try the Code tab yet.
+editors** and publish. If devices have the files for [only this gateway](#allow-only-this-gateway), give them the first
+files before that. We didn't try the Code tab yet.
 
 ## Allow only this gateway
 
@@ -253,7 +257,7 @@ An older version ignores its setting and says nothing, so update the apps first.
 - **Leave out the computer that runs the gateway,** if it isn't in a container: `claude gateway` refuses to start with this
   list.
 - **Everything else stays the same.** To change devices that have the first files, replace the script, the profile or the
-  file with the new one. To go back, use the first files again. They take the two settings away. In a file
+  file with the new one. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. To go back, use the first files again. They take the two settings away. In a file
   or a policy of your own, remove the two yourself.
 - **Before you set the rules back to Terminal and editors,** or roll back to a version that has them there, give the
   devices the first files. Otherwise, the Cowork and Code sessions of Claude Desktop stop. Without the section on
@@ -267,7 +271,7 @@ try it with Claude Desktop.
 ## Change the address
 
 Download the files again after you publish a change of the gateway's address, or of the display name or the DNS prefix on
-**Site**. Nothing else in the console changes them.
+**Site**. Take the same download as before: the first files allow other ways to use Claude again. Nothing else in the console changes them.
 
 Devices use the old address until they have the new files, so keep it working until then. Afterwards, everybody signs in
 again.

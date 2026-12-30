@@ -681,7 +681,7 @@ def _base_settings(d: dict) -> tuple[str, dict]:
 
 
 def reaches_code_tab(d: dict) -> bool:
-    """Whether the gateway offers these Claude Code settings to Claude Desktop's own sessions."""
+    """Whether the gateway offers these Claude Code settings to Claude Desktop's Code tab."""
     name, settings = _base_settings(d)
     return (name == "code" and bool(settings)
             and isinstance(d["managed"]["policies"][-1].get("desktop"), dict))

@@ -9,6 +9,7 @@ from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Json
 
 from app.control_plane.device_files import (SCRIPTS, allows_gateway_only, device_files,
                                             zip_bytes)
@@ -178,9 +179,9 @@ def test_gateway_only_needs_settings_that_reach_claude_desktop():
 @pytest.mark.parametrize("change", [
     {"gateway": {"managed": None}}, {"gateway": {"managed": ["x"]}}, {"gateway": None},
     {"policy": {}}, {"policy": {"lanes": None}}])
-def test_a_malformed_document_does_not_allow_gateway_only(change):
-    """The Site page asks this about the active version, and must still open."""
-    assert allows_gateway_only({**doc(), **change}) is False
+def test_a_malformed_document_is_not_mistaken_for_one_under_cli(change):
+    with pytest.raises(ConfigError, match=r"the settings can't be read \(\w+\)$"):
+        allows_gateway_only({**doc(), **change})
 
 
 def test_gateway_only_reads_what_the_policy_section_renders():
@@ -221,10 +222,29 @@ def test_the_download_for_devices_that_may_use_only_this_gateway(truncate_db):
 
 
 @requires_db
+def test_a_malformed_active_version_still_opens_the_site_page(truncate_db):
+    seed(doc())
+    broken = {**doc(), "policy": {"lanes": None}}
+
+    async def damage(s):
+        async with s._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.config_versions SET document = %s",
+                               (Json(broken),))
+    _store_run(damage)
+    with signed_in() as c:
+        page = c.get("/config/site")
+        r = c.get(f"{DOWNLOAD}?gateway_only=1", follow_redirects=False)
+    assert page.status_code == 200 and "the settings can&#39;t be read" in page.text
+    assert "gateway_only" not in page.text and "Where these settings apply" not in page.text
+    assert "the settings can't be read" in unquote(r.headers["location"])
+
+
+@requires_db
 def test_the_page_names_the_setting_that_gateway_only_needs(truncate_db):
     seed(doc())
+    draft = seed(code_doc(), active=False)      # the files come from the active version
     with signed_in() as c:
-        page = c.get("/config/site").text
+        page = c.get(f"/config/site?version={draft}").text
         r = c.get(f"{DOWNLOAD}?gateway_only=1", follow_redirects=False)
     assert "gateway_only" not in page and "Where these settings apply" in page
     location = unquote(r.headers["location"])

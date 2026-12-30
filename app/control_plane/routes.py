@@ -1066,11 +1066,17 @@ async def site_page(request: Request, version: int | None = None,
             validate_site(base["document"]["site"])
         except ConfigError as e:
             error = f"Site: {e}"
+    gateway_only = None
+    if active:
+        try:
+            gateway_only = allows_gateway_only(active["document"])
+        except ConfigError as e:
+            error = error or f"Version {active['id']}: {e}"
     organization = (site or {}).get("organization")
     return _page(
         request, "config_site.html", admin, nav="site", base=base, active=active, site=site,
         organization=organization if isinstance(organization, dict) else {},
-        gateway_only=bool(active) and allows_gateway_only(active["document"]),
+        gateway_only=gateway_only,
         error=error or None, success=success or None,
     )
 

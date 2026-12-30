@@ -83,7 +83,7 @@
             <option value="{{ value }}"{% if f.settings_under == value %} selected{% endif %}>{{ text }}</option>
             {% endfor %}
           </select>
-          <div class="form-field__hint" id="l-k-hint">This is for every setting on this page, but in Claude Desktop the model and the provider don't come from here. Before you choose the Code tab, give all devices their files from <a href="/config/site">Site</a> and Claude Desktop 2.9939.2 or later. Otherwise, the Code tab doesn't start, or starts without these settings and says nothing. WebSearch turns off in all of Claude Desktop.</div></div>
+          <div class="form-field__hint" id="l-k-hint">This is for every setting on this page, but in Claude Desktop the model and the provider don't come from here. Before you choose the Code tab, give all devices their files from <a href="/config/site">Site</a> and Claude Desktop 2.9939.2 or later. Otherwise, the Code tab doesn't start, or starts without these settings and says nothing. WebSearch turns off in all of Claude Desktop. Before you go back, replace the files for only this gateway on every device that has them, or Claude Desktop's own sessions stop there.</div></div>
         <div class="form-field__hint">Dropped from the served block (read-only, edit under Lanes (raw)): keys <span class="mono">{{ f.drop_keys }}</span>; env <span class="mono">{{ f.drop_env }}</span></div>
       {% else %}
         <div class="form-field"><label for="j-{{ name }}">JSON</label><textarea id="j-{{ name }}" name="json" rows="16" class="mono">{{ f.json }}</textarea></div>

@@ -10,8 +10,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from app.control_plane.model import (ConfigError, _at, document_has_policy, document_site,
-                                     render_served_block)
+from app.control_plane.model import ConfigError, _at, document_site, served_gateway
 from app.control_plane.site import validate_site
 from app.control_plane.validate_gateway_config import plain_url, reaches_code_tab
 
@@ -19,15 +18,12 @@ SCRIPTS = Path(__file__).parent.parent / "device_scripts"
 
 
 def allows_gateway_only(document: dict) -> bool:
-    """With settings that don't reach Claude Desktop, `allowedProviders` also refuses its own
-    Cowork and Code sessions."""
+    """With settings that don't reach the Code tab, `allowedProviders` also refuses Claude
+    Desktop's own Cowork and Code sessions."""
     try:
-        gateway = document["gateway"]
-        if document_has_policy(document):
-            gateway = {**gateway, "managed": render_served_block(document)}
-        return reaches_code_tab(gateway)
-    except Exception:       # a stored document may hold any shape, and the Site page must open
-        return False
+        return reaches_code_tab(served_gateway(document))
+    except Exception as e:                      # a stored document may hold any shape
+        raise ConfigError(f"the settings can't be read ({type(e).__name__})") from e
 
 
 def device_files(document: dict, gateway_only: bool = False) -> dict[str, bytes]:
