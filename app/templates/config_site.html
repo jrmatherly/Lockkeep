@@ -48,6 +48,13 @@
     {% if active %}
     <p>The files come from the active version (v{{ active.id }}). Download them again only after you publish a change of the gateway's address, the display name or the DNS prefix.</p>
     <p><a href="/config/device-files.zip">Download the device files</a></p>
+    <h3>Only this gateway</h3>
+    <p>With the files above, a person can still use claude.ai in Claude Desktop, or their own account at a cloud provider in Claude Code. Other files stop both.</p>
+    {% if gateway_only %}
+    <p><a href="/config/device-files.zip?gateway_only=1">Download for devices that may use only this gateway</a></p>
+    {% else %}
+    <p class="text-secondary">They need settings that reach Claude Desktop's Code tab. On <a href="/config/policy">Managed policy</a>, under <em>Gateway lane</em>, change <em>Where these settings apply</em>, and publish. Claude Desktop also has to be allowed, with a section on <a href="/config/fleet">Fleet lane</a>. Without both, Claude Desktop's own sessions would stop too.</p>
+    {% endif %}
     {% else %}
     <p class="text-secondary">Publish a version first. The files come only from the active version.</p>
     {% endif %}

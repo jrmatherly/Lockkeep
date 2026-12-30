@@ -10,14 +10,28 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from app.control_plane.model import ConfigError, _at, document_site
+from app.control_plane.model import (ConfigError, _at, document_has_policy, document_site,
+                                     render_served_block)
 from app.control_plane.site import validate_site
-from app.control_plane.validate_gateway_config import plain_url
+from app.control_plane.validate_gateway_config import plain_url, reaches_code_tab
 
 SCRIPTS = Path(__file__).parent.parent / "device_scripts"
 
 
-def device_files(document: dict) -> dict[str, bytes]:
+def allows_gateway_only(document: dict) -> bool:
+    """With settings that don't reach Claude Desktop, `allowedProviders` also refuses its own
+    Cowork and Code sessions."""
+    try:
+        gateway = document["gateway"]
+        if document_has_policy(document):
+            gateway = {**gateway, "managed": render_served_block(document)}
+        return reaches_code_tab(gateway)
+    except Exception:       # a stored document may hold any shape, and the Site page must open
+        return False
+
+
+def device_files(document: dict, gateway_only: bool = False) -> dict[str, bytes]:
+    """`gateway_only` also stops other providers in Claude Code and claude.ai in Desktop."""
     site = document_site(document)
     if site is None:
         raise ConfigError("fill in the organization on Site first: the files name it")
@@ -27,6 +41,14 @@ def device_files(document: dict) -> dict[str, bytes]:
     login = {"forceLoginMethod": "gateway", "forceLoginGatewayUrl": url,
              "parentSettingsBehavior": "merge"}
     desktop = {"bootstrapUrl": f"{url}/user/bootstrap"}
+    if gateway_only:
+        if not allows_gateway_only(document):
+            raise ConfigError("the files for only this gateway need settings that reach Claude "
+                              "Desktop's Code tab. Choose that on Managed policy, under Gateway "
+                              "lane, and publish. Claude Desktop also has to be allowed, with a "
+                              "section on Fleet lane")
+        login["allowedProviders"] = ["gateway"]
+        desktop["deploymentMode"] = "3p"
     return {
         "macos/claude.mobileconfig": plistlib.dumps(_mac_profile(organization, login, desktop)),
         "linux/managed-settings.json": (json.dumps(login, indent=2) + "\n").encode(),
@@ -75,7 +97,8 @@ def _windows_scripts(login: dict, desktop: dict) -> dict[str, bytes]:
     settings = json.dumps({**login, "wslInheritsWindowsSettings": True}, separators=(",", ":"))
     rows = [("ClaudeCode", "Settings", settings),
             ("Claude", "bootstrapUrl", desktop["bootstrapUrl"]),
-            ("Claude", "deploymentMode", None)]     # removed only if our record has it
+            # None removes the value, but only if our record has it.
+            ("Claude", "deploymentMode", desktop.get("deploymentMode"))]
     slots = "\n".join(f"  @{{ Path = 'HKLM:\\SOFTWARE\\Policies\\{product}'; Name = '{name}'; "
                       f"Want = {_quoted(want)} }}" for product, name, want in rows)
     common = _script("common").replace("@SLOTS@", slots)
