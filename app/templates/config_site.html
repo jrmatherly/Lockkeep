@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Site</h1>
-  <p class="page-header__description">Your organization's own details. <strong>No client reads these values yet.</strong> The gateway never gets them. They export as <span class="mono">site.yaml</span>.</p>
+  <p class="page-header__description">Your organization's own details, and the files that connect devices to the gateway. The display name and the DNS prefix are in the profile for Macs. The gateway never gets these details. They export as <span class="mono">site.yaml</span>.</p>
   {% include "_editing.html" %}
 </div>
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
@@ -14,7 +14,7 @@
 <div class="container">
   <div class="container__header"><h2>Organization</h2></div>
   <div class="container__body">
-    <div class="alert alert--info"><strong>Choose the short name and the DNS prefix once.</strong> Device packages will use them to recognize an earlier install, so a later change can break updates.</div>
+    <div class="alert alert--info"><strong>Choose the DNS prefix once.</strong> It names the profile on Macs. After a change, a Mac can keep the old profile beside the new one until you remove the old one from your device manager.</div>
     <form method="post" action="/config/site/organization?version={{ base.id }}" data-confirm="Save these details as a new draft?">
       <div class="form-field form-field--wide">
         <label for="display_name">Display name</label>
@@ -24,7 +24,7 @@
       <div class="form-field form-field--wide">
         <label for="short_name">Short name</label>
         <input type="text" id="short_name" name="short_name" value="{{ organization.short_name or '' }}" class="mono" aria-describedby="short_name_hint" required>
-        <div class="form-field__hint" id="short_name_hint">For file and package names. Letters, digits and hyphens, at most 32, and not a hyphen first.</div>
+        <div class="form-field__hint" id="short_name_hint">Only exported in <span class="mono">site.yaml</span>. Letters, digits and hyphens, at most 32, and not a hyphen first.</div>
       </div>
       <div class="form-field form-field--wide">
         <label for="dns_prefix">DNS prefix</label>
@@ -38,6 +38,19 @@
       </div>
       <button type="submit" class="btn btn--primary">Save as a new draft</button>
     </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Device files</h2></div>
+  <div class="container__body">
+    <p>Give these files to Intune or another device manager. Claude Code then requires the sign-in of your gateway, and Claude Desktop offers it. The zip has a profile for Macs, scripts for Windows and a settings file for Linux. Lockkeep's guide <span class="mono">docs/devices.md</span> says where each file goes.</p>
+    {% if active %}
+    <p>The files come from the active version (v{{ active.id }}). Download them again only after you publish a change of the gateway's address, the display name or the DNS prefix.</p>
+    <p><a href="/config/device-files.zip">Download the device files</a></p>
+    {% else %}
+    <p class="text-secondary">Publish a version first. The files come only from the active version.</p>
+    {% endif %}
   </div>
 </div>
 

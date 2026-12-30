@@ -48,8 +48,8 @@
 <div class="container"><div class="container__body">
   <form method="post" action="/setup/organization">
     {% call field("display_name", values.display_name) %}The name that people see. One line, at most 64 characters.{% endcall %}
-    {% call field("short_name", values.short_name) %}For file and package names, so choose it once. Letters, digits and hyphens, at most 32.{% endcall %}
-    {% call field("dns_prefix", values.dns_prefix) %}Your domain in reverse, such as <span class="mono">com.example</span>. Choose it once too.{% endcall %}
+    {% call field("short_name", values.short_name) %}Only exported in <span class="mono">site.yaml</span>. Letters, digits and hyphens, at most 32.{% endcall %}
+    {% call field("dns_prefix", values.dns_prefix) %}Your domain in reverse, such as <span class="mono">com.example</span>. Choose it once, because it names the profile on Macs.{% endcall %}
     {% call field("support_contact", values.support_contact, required=false) %}Where people get help, such as an address or a link.{% endcall %}
     {% call field("gateway_url", values.gateway_url) %}The address that Claude on each person's computer connects to, such as <span class="mono">https://gateway.example.com</span>. It is not the address of this console. It needs <span class="mono">https://</span>, except on <span class="mono">localhost</span>.{% endcall %}
     {% call list_field("trusted_proxies", values.trusted_proxies, required=false) %}Only if a load balancer or a reverse proxy passes requests on to the gateway. Its IP addresses or ranges, one per line, such as <span class="mono">192.0.2.10</span>.{% endcall %}

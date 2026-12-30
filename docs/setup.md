@@ -71,7 +71,7 @@ Enter a few names, and the gateway's address.
 | Question | Answer |
 |---|---|
 | Display name | The name that people see |
-| Short name | A name for files, such as `example`. Choose it once |
+| Short name | A short form of the name, such as `example`. It is only exported in `site.yaml` |
 | DNS prefix | Your domain in reverse, such as `com.example`. Choose it once |
 | Support contact | Optional. Where people get help, such as an address or a link |
 | The gateway's address | `http://localhost:8091`, or your `https://` address for the gateway |

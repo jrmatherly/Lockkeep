@@ -4,12 +4,17 @@ import json
 import plistlib
 import uuid
 import zipfile
+from urllib.parse import unquote
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.control_plane.device_files import SCRIPTS, device_files, zip_bytes
 from app.control_plane.model import ConfigError
-from tests.test_site import ORG, plain_doc
+from app.main import app
+from tests.conftest import requires_db
+from tests.test_routes import _store_run, signed_in
+from tests.test_site import ORG, plain_doc, seed
 
 URL = "https://gateway.example.com"
 LOGIN = {"forceLoginMethod": "gateway", "forceLoginGatewayUrl": URL,
@@ -123,3 +128,59 @@ def test_the_same_files_give_the_same_zip():
     archive = zipfile.ZipFile(io.BytesIO(first))
     assert archive.namelist() == sorted(device_files(doc()))
     assert {i.date_time for i in archive.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+
+
+# ---- the download -----------------------------------------------------------------------------
+
+DOWNLOAD = "/config/device-files.zip"
+
+
+@requires_db
+def test_the_download_is_the_active_version(truncate_db):
+    active = seed(doc())
+    seed(doc(url="https://draft.example.com"), active=False)
+    with signed_in() as c:
+        assert f'href="{DOWNLOAD}"' in c.get("/config/site").text
+        r = c.get(DOWNLOAD)
+    assert r.content == zip_bytes(device_files(doc()))
+    assert r.headers["content-type"] == "application/zip"
+    assert r.headers["content-disposition"] == (
+        f'attachment; filename="claude-device-files-v{active}.zip"')
+
+
+@requires_db
+def test_without_an_active_version_the_page_says_so(truncate_db):
+    seed(doc(), active=False)
+    with signed_in() as c:
+        page = c.get("/config/site").text
+        r = c.get(DOWNLOAD, follow_redirects=False)
+    assert f'href="{DOWNLOAD}"' not in page and "Publish a version first" in page
+    location = unquote(r.headers["location"])
+    assert r.status_code == 303 and location.startswith("/config/site?error=")
+    assert "active version" in location
+
+
+@requires_db
+def test_a_refused_value_comes_back_as_an_error(truncate_db):
+    seed(doc(url="https://${HOST}"))
+    with signed_in() as c:
+        r = c.get(DOWNLOAD, follow_redirects=False)
+        location = unquote(r.headers["location"])
+        assert r.status_code == 303 and location.startswith("/config/site?error=")
+        assert "Gateway config" in location and "HOST" not in location
+        assert "alert--error" in c.get(r.headers["location"]).text
+
+
+def test_the_download_needs_an_admin():
+    with TestClient(app) as c:
+        r = c.get(DOWNLOAD, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/signin"
+
+
+@requires_db
+def test_the_download_leaves_no_audit_record(truncate_db):
+    seed(doc())
+    before = _store_run(lambda s: s.list_audit())
+    with signed_in() as c:
+        assert c.get(DOWNLOAD).status_code == 200
+    assert _store_run(lambda s: s.list_audit()) == before

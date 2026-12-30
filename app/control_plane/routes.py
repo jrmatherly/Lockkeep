@@ -25,6 +25,7 @@ from psycopg_pool import PoolTimeout
 from app.auth import lockout_problem, require_admin
 from app.config import settings
 from app.control_plane import strict_json
+from app.control_plane.device_files import device_files, zip_bytes
 from app.control_plane.fleet import (
     PERMITTED_POLICY_KEYS,
     POLICY_KEY_ALIASES,
@@ -1082,3 +1083,29 @@ async def site_organization(request: Request, version: int | None = None):
         return set_organization(doc, {k: str(form[k]) for k in ORGANIZATION_KEYS})
     return await _section_save(request, version, "/config/site", "Site", "site_edit", op,
                                "site: organization", {"section": "organization"})
+
+
+@router.get("/config/device-files.zip")
+async def config_device_files(request: Request):
+    """From the active version only: a draft can name an address that no gateway serves yet."""
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+    store = _store(request)
+    if store is None:
+        return _redirect(error=NOT_CONFIGURED)
+    try:
+        active = await store.get_active()
+    except (psycopg.Error, PoolTimeout) as e:
+        return _redirect_to("/config/site", error=_db_banner(e))
+    if active is None:
+        return _redirect_to("/config/site", error="The device files need an active version. "
+                                                  "Publish a version first")
+    try:
+        content = zip_bytes(device_files(active["document"]))
+    except ConfigError as e:
+        return _redirect_to("/config/site",
+                            error=f"Device files from version {active['id']}: {e}")
+    name = f"claude-device-files-v{active['id']}.zip"
+    return Response(content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

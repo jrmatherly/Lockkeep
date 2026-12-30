@@ -35,8 +35,8 @@ one policy for each MCP grant, then one for everyone. A document without a `poli
 
 ## Site
 
-This page holds the organization's details that no other section has a place for. The gateway never gets them,
-and no client reads them yet.
+This page holds the organization's details that no other section has a place for, and the files that connect
+devices to the gateway. The gateway never gets these details.
 
 | Field | Rule |
 |---|---|
@@ -45,8 +45,15 @@ and no client reads them yet.
 | DNS prefix | Required. Your domain in reverse, such as `com.example`. Lowercase, at most 100 characters |
 | Support contact | Optional. One line of printable characters, at most 200 |
 
-**Choose the short name and the DNS prefix once.** Device packages will use them to recognize an earlier
-install.
+**Choose the DNS prefix once.** It names the profile on Macs. After a change, a Mac can keep the old profile
+beside the new one until you remove the old one from your device manager. The short name is only exported in
+`site.yaml`.
+
+**Download the device files** gives a zip for Intune or another device manager: a profile for Macs, scripts for
+Windows and a settings file for Linux. With them, Claude Code requires the sign-in of your gateway, and Claude
+Desktop offers it. The files come from the active version, never from a draft. Download them again only after you
+publish a change of the gateway's address, the display name or the DNS prefix. The page refuses an address that
+devices can't use: it must start with `https://` and be plain ASCII, without a `${NAME}` reference, a `?` or a `#`.
 
 **Download site.yaml** gives a file with these details, the gateway's address (`listen.public_url`) and the
 deployment ID. The deployment ID is `deploymentOrganizationUuid` on Fleet lane. The file leaves out an address
