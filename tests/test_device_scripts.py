@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from app.control_plane.device_files import device_files
-from tests.test_device_files import LOGIN, URL, doc
 
 if os.environ.get("LOCKKEEP_TEST_REGISTRY") != "1":
     pytest.skip("set LOCKKEEP_TEST_REGISTRY=1 on a Windows computer that may lose its Claude "
@@ -21,7 +20,13 @@ CODE, DESKTOP = r"SOFTWARE\Policies\ClaudeCode", r"SOFTWARE\Policies\Claude"
 LOCKKEEP = r"SOFTWARE\Lockkeep"
 RECORD = LOCKKEEP + r"\Device"
 POLICY_FOLDER = Path(os.environ["ProgramFiles"], "ClaudeCode")
-NEW_URL = "https://new.example.com"
+URL, NEW_URL = "https://gateway.example.com", "https://new.example.com"
+
+
+def doc(url):
+    """Not the one in test_device_files.py: its imports don't work on Windows."""
+    return {"gateway": {"listen": {"public_url": url}}, "site": {"organization": {
+        "display_name": "Example", "short_name": "Example", "dns_prefix": "com.example"}}}
 
 
 def delete_key(path):
@@ -70,7 +75,7 @@ def _clean_computer():
 def run(tmp_path):
     def go(name, url=URL, system="System32"):
         script = tmp_path / f"{name}.ps1"
-        script.write_bytes(device_files(doc(url=url))[f"windows/{name}.ps1"])
+        script.write_bytes(device_files(doc(url))[f"windows/{name}.ps1"])
         shell = Path(os.environ["SystemRoot"], system, r"WindowsPowerShell\v1.0\powershell.exe")
         return subprocess.run(
             [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
@@ -93,7 +98,9 @@ def test_a_fresh_device(run):
     assert run("Detect").returncode == 1
     assert passes(run("Set")) and passes(run("Detect"))
     settings, kind = values(CODE)["Settings"]
-    assert json.loads(settings) == {**LOGIN, "wslInheritsWindowsSettings": True}
+    assert json.loads(settings) == {
+        "forceLoginMethod": "gateway", "forceLoginGatewayUrl": URL,
+        "parentSettingsBehavior": "merge", "wslInheritsWindowsSettings": True}
     assert kind == winreg.REG_SZ
     assert values(DESKTOP) == {"bootstrapUrl": (URL + "/user/bootstrap", winreg.REG_SZ)}
 
