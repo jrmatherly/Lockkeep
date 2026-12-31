@@ -56,7 +56,7 @@ has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv
 
 ## What isn't there yet
 
-- A try of the device settings on a managed device. [Connect devices to the gateway](docs/devices.md) says what was
+- A full try of the device settings on managed devices. [Connect devices to the gateway](docs/devices.md) says what was
   tried.
 - An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
 - A Helm chart. `kubernetes/` has plain manifests.

@@ -6,11 +6,12 @@ You will download a few small files from the console and give them to Intune or 
 on those devices then requires the sign-in of your gateway, and Claude Desktop offers it. For one computer,
 [connect Claude Code by hand](setup.md#what-to-do-next) instead.
 
-**What was tried:** the Windows scripts, on Windows Server with Windows PowerShell 5.1. Claude Code 2.1.358 with the
-file for Linux, in a container.
+**What was tried:** the Windows scripts, on Windows Server with Windows PowerShell 5.1. `Set.ps1` as a platform script in
+Intune, on one computer with Windows 11 Pro: the settings arrived. Claude Code 2.1.358 with the file for Linux, in a
+container.
 
-**Not tried yet:** any device that Intune manages, Claude Code on Windows or a Mac with these settings, and Claude Desktop
-with these files. Start with one device of each kind.
+**Not tried yet:** a Remediation, `Remove.ps1` from Intune, a Mac that Intune manages, Claude Code on Windows or a Mac with
+these settings, and Claude Desktop with these files. Start with one device of each kind.
 
 ## What the files do
 
@@ -128,7 +129,10 @@ For a **platform script**, in the Microsoft Intune admin center:
    registered.
 7. Restart the device. The result is under the script's **Monitor** > **Device status**.
 
-For a **Remediation**:
+For a **Remediation**, an Intune administrator first confirms the licence, once: under **Tenant administration** >
+**Connectors and tokens** > **Windows data**, turn on
+[**I confirm that my tenant owns one of these licenses**](https://learn.microsoft.com/intune/privacy/enable-windows-diagnostic-data#enable-windows-license-verification).
+Until then, you can't create a script package. Then:
 
 1. Select **Devices** > **Manage devices** > **Scripts and remediations** > **Create script package**.
 2. In **Settings**, choose `Detect.ps1` as the detection script and `Set.ps1` as the remediation script.
