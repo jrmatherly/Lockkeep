@@ -56,6 +56,14 @@ def import_gateway_yaml(text: str) -> dict:
     return {"gateway": data}
 
 
+def document_gateway(document: dict) -> dict:
+    """The `gateway` section, which every version needs. A stored one can be damaged."""
+    gateway = document.get("gateway")
+    if not isinstance(gateway, dict):
+        raise ConfigError("this version has no gateway part. Start from an earlier version")
+    return gateway
+
+
 def document_has_policy(document: dict) -> bool:
     return isinstance(document.get("policy"), dict)
 
@@ -85,7 +93,7 @@ def validate_document(document: dict) -> None:
 
     The mcp check is deliberately NOT behind the policy early-return: a document carrying
     `mcp` without `policy` is refusable, not ignorable."""
-    validate_gateway(document["gateway"])
+    validate_gateway(document_gateway(document))
     # policy/ imports _secret_paths from this module; keep its imports local.
     from app.control_plane.policy.fragments import PolicyError
 
@@ -128,8 +136,9 @@ def validate_document(document: dict) -> None:
         validate_fleet(document["fleet"])
         # Here, not in validate_fleet: only the whole document sees both sections.
         model = document["fleet"]["policy"].get("autoModeClassifierModel")
-        if model and model.strip() not in {str(m.get("id")) for m in
-                                           document["gateway"].get("models") or []}:
+        rows = document["gateway"].get("models")
+        if model and model.strip() not in {str(_at(m, "id")) for m in
+                                           (rows if isinstance(rows, list) else [])}:
             raise ConfigError("fleet.policy.autoModeClassifierModel is not in the model catalog, "
                               "so Desktop would count it as unset")
 

@@ -17,6 +17,8 @@
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
 {% include "_base_note.html" %}
+{# damaged: the error above says so, and nothing below would be true or could be saved #}
+{% if not (base and not mcp and base.document.mcp is mapping) %}
 {% if base and not mcp %}
 <div class="alert alert--info">No MCP catalog on this version. Save a catalog below to create one.</div>
 {% endif %}
@@ -110,4 +112,5 @@
     </form>
   </div>
 </div>
+{% endif %}
 {% endblock %}

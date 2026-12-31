@@ -10,14 +10,15 @@ import tarfile
 
 from app.control_plane.model import (
     document_fleet, document_has_policy, document_site, redact)
-from app.control_plane.policy.fragments import PolicyError, render_fragments
+from app.control_plane.policy.fragments import PolicyError, render_fragments, stored_part
 from app.control_plane.site import site_yaml
 
 
 def export_tree(document: dict) -> dict[str, str]:
     if not document_has_policy(document):
         raise PolicyError("this version has no policy section to export")
-    return render_fragments(document["policy"])
+    with stored_part("policy"):
+        return render_fragments(document["policy"])
 
 
 def tar_bytes(tree: dict[str, str]) -> bytes:
@@ -50,7 +51,7 @@ def version_bundle(v: dict) -> dict[str, str]:
         "version.json": json.dumps(record, indent=2) + "\n",
     }
     if document_has_policy(v["document"]):
-        for rel, text in render_fragments(v["document"]["policy"]).items():
+        for rel, text in export_tree(v["document"]).items():
             files[f"client-policies/{rel}"] = text
     if document_fleet(v["document"]) is not None:
         files["fleet.json"] = json.dumps(v["document"]["fleet"], indent=2, sort_keys=True) + "\n"
