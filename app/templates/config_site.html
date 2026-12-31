@@ -67,7 +67,7 @@
 <div class="container">
   <div class="container__header"><h2>site.yaml</h2></div>
   <div class="container__body">
-    <p>The file has the details above, the gateway's address from <a href="/config">Gateway config</a>, and the deployment ID. Set the deployment ID on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>, as <span class="mono">deploymentOrganizationUuid</span>.</p>
+    <p>The file has the details above, the gateway's address from <a href="/config">Gateway config</a>, and the deployment ID, which is <span class="mono">deploymentOrganizationUuid</span> on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>. If it is set there, don't change it: Claude Desktop keeps people's sessions under it.</p>
     {% if site %}
     <p><a href="/config/versions/{{ base.id }}/site.yaml">Download site.yaml</a></p>
     {% else %}

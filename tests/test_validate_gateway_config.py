@@ -1358,10 +1358,10 @@ def sandbox_warnings(sandbox):
 
 @pytest.mark.parametrize("sandbox,text", [
     ({"enabled": True, "failIfUnavailable": True},
-     "Claude Code doesn't start on Windows outside of WSL"),
-    ({"enabled": True}, "on Windows outside of WSL, commands run without the sandbox"),
+     "Claude Code doesn't start on Windows outside of WSL 2"),
+    ({"enabled": True}, "on Windows outside of WSL 2, commands run without the sandbox"),
     ({"enabled": True, "allowUnsandboxedCommands": False},
-     "on Windows outside of WSL, Bash commands run without the sandbox, and most PowerShell"),
+     "on Windows outside of WSL 2, Bash commands run without the sandbox, and most PowerShell"),
     ({"enabled": False, "failIfUnavailable": True}, None),
 ])
 def test_a_sandbox_says_what_it_does_on_windows(sandbox, text):

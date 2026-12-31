@@ -17,6 +17,7 @@ from app.control_plane.starter import starter_sections
 from tests.test_device_files import NO_DESKTOP
 from tests.test_fleet import FIXTURE_KEYS, MCP_TEXT, POLICY_TEXT
 from tests.test_policy_routes import seed_active_with_policy, signed_in
+from tests.test_mcp import MCP
 from tests.test_routes import _store_run
 from tests.test_site import plain_doc, seed
 
@@ -94,6 +95,22 @@ def test_the_start_lets_claude_desktop_in(truncate_db):
     assert v["state"] == "draft" and v["document"] == {**before, "fleet": recommended}
     assert yaml.safe_load(v["rendered"])["managed"]["policies"][-1]["desktop"] == (
         recommended["policy"])
+
+
+@requires_db
+def test_the_start_adds_no_id_where_a_group_already_uses_claude_desktop(truncate_db):
+    """Their data is under another ID, and Claude Desktop doesn't move it to a new one."""
+    seed_active_with_policy()
+    with signed_in() as c:
+        doc = _store_run(lambda s: s.get_active())["document"]
+        group = doc["gateway"]["oidc"]["allowed_groups"][0]
+        for grants, has_id in (([{"group": group, "servers": ["learn"]}], False), ([], True)):
+            new = {**doc, "mcp": {**MCP, "grants": grants}}
+            vid = _store_run(lambda s: s.create_version(new, "x", "0" * 64, "oidc:x", ""))["id"]
+            draft = _new_version(c.post(f"/config/fleet/start?version={vid}",
+                                        follow_redirects=False))
+            fleet = _store_run(lambda s: s.get_version(draft))["document"]["fleet"]
+            assert ("deploymentOrganizationUuid" in fleet["policy"]) == has_id
 
 
 @requires_db

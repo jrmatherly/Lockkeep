@@ -36,7 +36,7 @@
       {% if base.document.fleet %}
       <li><strong>Claude Desktop</strong>: your settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> are kept, and the gateway starts to serve them to Claude Desktop when you publish. Bypass permissions mode is turned off there, unless you already set it.</li>
       {% else %}
-      <li><strong>Claude Desktop</strong>: can use this gateway, with no bypass permissions mode, and Claude asks before it starts a subagent.</li>
+      <li><strong>Claude Desktop</strong>: can use this gateway, with no bypass permissions mode, and Claude asks before it starts a subagent. If nobody could use it before, the version also gets a deployment ID, made from the gateway's address.</li>
       {% endif %}
     </ul>
     {% if replaces %}

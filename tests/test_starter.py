@@ -94,17 +94,25 @@ def test_an_install_gets_its_own_deployment_id_and_keeps_it():
         assert key not in starter_sections({"listen": listen})["fleet"]["policy"]
 
 
-def test_an_id_in_the_hand_written_block_that_the_starter_replaces_is_kept():
-    kept = "00000000-0000-4000-8000-0000000000aa"
+WRITTEN_ID = "00000000-0000-4000-8000-0000000000aa"
 
+
+def test_an_id_in_the_hand_written_block_that_the_starter_replaces_is_kept():
     def of(policies):
         return starter_sections({"listen": {"public_url": "https://a.example.com"},
-                                 "managed": {"policies": policies}})["fleet"]["policy"][
-                                     "deploymentOrganizationUuid"]
+                                 "managed": {"policies": policies}})["fleet"]["policy"].get(
+                                     "deploymentOrganizationUuid")
     assert of([{"match": {"groups": ["g"]}},
-               {"match": {}, "desktop": {"deploymentOrganizationUuid": kept}}]) == kept
-    for other in (None, [], ["x"], [{"desktop": {"deploymentOrganizationUuid": 3}}]):
-        assert of(other) == of([{}])
+               {"match": {}, "desktop": {"deploymentOrganizationUuid": WRITTEN_ID}}]) == WRITTEN_ID
+    # In an import, a group's own policy may let only that group in.
+    assert of([{"match": {"groups": ["g"]}, "desktop": {"managedMcpServers": []}},
+               {"match": {}, "cli": {}}]) is None
+    assert of([{}]) is not None
+    for no_desktop in (None, [], ["x"]):
+        assert of(no_desktop) == of([{}])
+    # People may already use Claude Desktop without an ID. A new one leaves their data behind.
+    for desktop in ({}, {"chatTabEnabled": True}, {"deploymentOrganizationUuid": 3}):
+        assert of([{"match": {}, "desktop": desktop}]) is None
 
 
 ANTHROPIC, BEDROCK = {"provider": "anthropic"}, {"provider": "bedrock"}
@@ -234,6 +242,25 @@ def test_start_keeps_a_fleet_section_that_is_already_there(truncate_db):
             assert "success=" in r.headers["location"], unquote(r.headers["location"])
             fleet["policy"][lock] = served
             assert _version(base + 1)["document"]["fleet"] == fleet
+
+
+@requires_db
+@pytest.mark.parametrize("in_fleet, in_block, kept", [
+    (None, WRITTEN_ID, WRITTEN_ID), ("example-id", WRITTEN_ID, "example-id"), (None, None, None)])
+def test_start_brings_a_hand_written_id_into_a_fleet_section(truncate_db, in_fleet, in_block,
+                                                             kept):
+    key = "deploymentOrganizationUuid"
+    block = {"managed": {"policies": [{"match": {}, "cli": {},
+                                       "desktop": {key: in_block} if in_block else {}}]}}
+    with signed_in() as c:
+        _import(c, MINIMAL + yaml.safe_dump(block))
+        fleet = fleet_section()
+        fleet["policy"].pop(key)
+        fleet["policy"].update({key: in_fleet} if in_fleet else {})
+        doc = {**_version(1)["document"], "fleet": fleet}
+        _store_run(lambda s: s.create_version(doc, render_checked(doc), "0" * 64, "oidc:x", ""))
+        c.post("/config/policy/start?version=2")
+    assert _version(3)["document"]["fleet"]["policy"].get(key) == kept
 
 
 @requires_db

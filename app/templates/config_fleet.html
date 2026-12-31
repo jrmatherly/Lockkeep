@@ -33,7 +33,7 @@
 <div class="container">
   <div class="container__header"><h2>Let Claude Desktop in</h2></div>
   <div class="container__body">
-    <p>This version has no settings for Claude Desktop, so the gateway refuses its sign-in with HTTP 404, except for groups that have servers on <a href="/config/mcp">MCP catalog</a>. This adds the recommended ones as a draft: no bypass permissions mode, and Claude asks before it starts a subagent. Claude Desktop can sign in after you publish it.</p>
+    <p>This version has no settings for Claude Desktop, so the gateway refuses its sign-in with HTTP 404, except for groups that have servers on <a href="/config/mcp">MCP catalog</a>. This adds the recommended ones as a draft: no bypass permissions mode, and Claude asks before it starts a subagent. If no group has servers there, the draft also gets a deployment ID, made from the gateway's address. Claude Desktop can sign in after you publish it.</p>
     <form method="post" action="/config/fleet/start{{ v }}" data-confirm="Add the recommended settings for Claude Desktop as a new draft?">
       <button class="btn btn--primary" type="submit">Start with recommended settings</button>
     </form>

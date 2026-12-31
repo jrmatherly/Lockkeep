@@ -68,8 +68,9 @@ SECTIONS: dict[str, Section] = {
                               "Optional: linux, macos and windows, each with a path in the user's "
                               "home folder", "api_key_helper"),
     "security": Section("20-security (raw)", "json",
-                        "The permission rules, and the locks without a field: disableAutoMode, "
-                        "allowManagedPermissionRulesOnly, allowManagedHooksOnly and sandbox",
+                        "The permission rules, and locks without a field, such as "
+                        "disableAutoMode, allowManagedPermissionRulesOnly, allowManagedHooksOnly "
+                        "and sandbox",
                         "security"),
     "mcp": Section("30-mcp (raw)", "json",
                    "Plugin marketplaces, the full MCP allowlist and disableSideloadFlags", "mcp"),

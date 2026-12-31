@@ -84,7 +84,7 @@ from app.control_plane.setup_document import StepError
 from app.control_plane.setup_routes import (
     last_proven, missing_keys, older_keys, sign_in_digest)
 from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yaml, validate_site
-from app.control_plane.starter import starter_sections
+from app.control_plane.starter import DEPLOYMENT_ID, starter_sections, written_id
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
 from app.gateway_client import GatewayClient, GatewayError
@@ -331,10 +331,12 @@ async def policy_start(request: Request, version: int | None = None):
                                   "section. Publishing a draft made from another version would "
                                   "replace it")
     try:
-        new_sections = starter_sections(document_gateway(base["document"]))
+        gateway = document_gateway(base["document"])
+        new_sections = starter_sections(gateway)
         if (fleet := document_fleet(base["document"])) is not None:  # can exist without a policy
             check_fleet_shape(fleet)
             new_sections["fleet"] = {**fleet, "policy": {"disableBypassPermissionsMode": True,
+                                                         **(written_id(gateway) or {}),
                                                          **fleet["policy"]}}
         doc = attach_policy(base["document"], **new_sections)
         rendered = render_checked(doc)
@@ -979,7 +981,10 @@ async def fleet_start(request: Request, version: int | None = None):
         if not document_has_policy(doc):
             raise ConfigError("the gateway gets these settings only from a version with a policy "
                               "section. Add both on Managed policy")
-        return {**doc, "fleet": starter_sections(document_gateway(doc))["fleet"]}
+        fleet = starter_sections(document_gateway(doc))["fleet"]
+        if _at(doc, "mcp", "grants"):   # those groups already use Claude Desktop, without an ID
+            fleet["policy"].pop(DEPLOYMENT_ID, None)
+        return {**doc, "fleet": fleet}
     return await _fleet_save(request, version, "start", op, "recommended settings", {})
 
 
