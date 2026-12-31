@@ -88,6 +88,8 @@ def test_an_install_gets_its_own_deployment_id_and_keeps_it():
     first = of("https://a.example.com")[key]
     assert first == of("https://a.example.com/")[key] == str(uuid.UUID(first))
     assert first != of("https://b.example.com")[key]
+    # Another way to make it would change the ID of every install that builds its document again.
+    assert first == str(uuid.uuid5(uuid.NAMESPACE_URL, "https://a.example.com"))
     for no_address in ("${URL}", "", None, ["x"]):
         assert key not in of(no_address)
     for listen in (None, "x", ["x"]):
@@ -102,8 +104,10 @@ def test_an_id_in_the_hand_written_block_that_the_starter_replaces_is_kept():
         return starter_sections({"listen": {"public_url": "https://a.example.com"},
                                  "managed": {"policies": policies}})["fleet"]["policy"].get(
                                      "deploymentOrganizationUuid")
-    assert of([{"match": {"groups": ["g"]}},
-               {"match": {}, "desktop": {"deploymentOrganizationUuid": WRITTEN_ID}}]) == WRITTEN_ID
+    for group in ({}, {"desktop": {"managedMcpServers": []}}):
+        assert of([{"match": {"groups": ["g"]}, **group},
+                   {"match": {}, "desktop": {"deploymentOrganizationUuid": WRITTEN_ID}}]
+                  ) == WRITTEN_ID
     # In an import, a group's own policy may let only that group in.
     assert of([{"match": {"groups": ["g"]}, "desktop": {"managedMcpServers": []}},
                {"match": {}, "cli": {}}]) is None
@@ -216,12 +220,14 @@ def test_start_is_refused_when_a_policy_exists(truncate_db):
 @requires_db
 def test_start_says_that_it_replaces_a_hand_written_managed_block(truncate_db):
     with signed_in() as c:
-        _import(c, MINIMAL + HAND_WRITTEN)
+        _import(c, MINIMAL + HAND_WRITTEN
+                + f"      desktop: {{deploymentOrganizationUuid: {WRITTEN_ID}}}\n")
         page = html.unescape(c.get("/config/policy?version=1").text)
         # In the text and in the confirmation.
         assert page.count("This replaces the hand-written") == 2
         c.post("/config/policy/start?version=1")
     assert "Written by hand" not in _version(2)["rendered"]
+    assert _version(2)["document"]["fleet"]["policy"]["deploymentOrganizationUuid"] == WRITTEN_ID
 
 
 @requires_db

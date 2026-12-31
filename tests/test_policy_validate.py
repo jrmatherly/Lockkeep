@@ -139,6 +139,7 @@ def mutate(path: str, value):
     ("security.allowManagedHooksOnly", 1, "may only be true or false"),
     ("mcp.disableSideloadFlags", "yes", "may only be true or false"),
     ("base.cleanupPeriodDays", 0, "base.cleanupPeriodDays must be a whole number of at least 1"),
+    ("base.cleanupPeriodDays", "30", "must be a whole number of at least 1"),
     ("base.cleanupPeriodDays", True, "must be a whole number of at least 1"),
     ("security.sandbox", [], "security.sandbox must be a mapping"),
 ])
@@ -152,7 +153,8 @@ def test_rules(path, value, match):
     ("security.allowManagedPermissionRulesOnly", True),
     ("security.allowManagedHooksOnly", True),
     ("mcp.disableSideloadFlags", True),
-    ("base.cleanupPeriodDays", 30),
+    ("base.cleanupPeriodDays", 1),
+    ("base.cleanupPeriodDays", 3650),
     ("security.sandbox", {"enabled": True, "allowUnsandboxedCommands": False}),
     ("security.sandbox", {"credentials": {"files": [{"path": "~/.aws/credentials",
                                                      "mode": "deny"}]}}),

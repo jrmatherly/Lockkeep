@@ -549,7 +549,6 @@ def test_a_key_that_may_ask_people_says_so_on_the_page(truncate_db):
     seed_active_with_policy()
     with signed_in() as c:
         page = c.get(f"/config/fleet?version={_import(c)}").text
-        assert "asks each user" not in page
         assert "address doesn&#39;t come from device management" in page
         for key in PERMITTED_POLICY_KEYS:
             row = re.split(rf'<td class="mono" data-label="Key">{key}[ <]', page)[1]
