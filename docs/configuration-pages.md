@@ -339,11 +339,12 @@ in the recommended settings.
 | [`allowManagedHooksOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly) | 20-security | `true` blocks the hooks of people, projects and most plugins. The `/goal` command stops working too |
 | [`sandbox`](https://code.claude.com/docs/en/settings-reference#sandbox) | 20-security | Limits what shell commands can read, change and connect to. The gateway checks what is inside when a replica tries the version |
 | [`disableSideloadFlags`](https://code.claude.com/docs/en/settings-reference#disablesideloadflags) | 30-mcp | `true` refuses the flags that load a plugin, an agent or an MCP server for one run |
-| [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) | Base settings | Claude Code deletes older sessions **without a message**. The number is at least 1, and Claude Code uses 30 without this key |
+| [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) | Base settings | Claude Code deletes older sessions **without a message**, [also those of Claude Desktop's Code tab](https://code.claude.com/docs/en/claude-directory#code-tab-transcript-retention). The number is at least 1, and Claude Code uses 30 without this key |
 
-**The sandbox doesn't run on Windows outside of WSL.** The version page warns about it. With `failIfUnavailable`, Claude
-Code [doesn't start there](https://code.claude.com/docs/en/sandbox-admin-config). Without it, commands run without the
-sandbox, and PowerShell commands don't run at all if `allowUnsandboxedCommands` is `false`. The websites in
+**The sandbox doesn't run on Windows outside of WSL.** The version page warns about it when the gateway serves the
+setting. With `failIfUnavailable`, Claude Code
+[doesn't start there](https://code.claude.com/docs/en/sandbox-admin-config). Without it, commands run without the sandbox, and
+most PowerShell commands don't run if `allowUnsandboxedCommands` is `false`. The websites in
 `network.allowedDomains` also become the allowed websites of tasks in Claude Desktop, unless Fleet lane sets
 `coworkEgressAllowedHosts`.
 
@@ -390,7 +391,7 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   skills and plugins under this ID and [doesn't move them to a new
   one](https://claude.com/docs/third-party/claude-desktop/configuration#deploymentorganizationuuid). If your version has
   no ID, make one with `uuidgen` and save it here once. What people already have in Claude Desktop may stay behind then,
-  so do it early. If you replace a hand-written `managed` block, keep the ID that it holds.
+  so do it early. **Start with recommended settings** keeps the ID of a hand-written `managed` block that it replaces.
 - **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In a Cowork
   task, `ask` on a tool that works with files may block the tool instead, so test this on your version. This
   isn't a security boundary, because Claude can often do the same thing through the shell. To be asked about

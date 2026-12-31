@@ -819,7 +819,7 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
             effect = "Claude Code doesn't start on Windows outside of WSL"
         elif sandbox.get("allowUnsandboxedCommands") is False:
             effect = ("on Windows outside of WSL, Bash commands run without the sandbox, and "
-                      "PowerShell commands don't run")
+                      "most PowerShell commands don't run")
         else:
             effect = "on Windows outside of WSL, commands run without the sandbox"
         warn(f"{here}.sandbox is on, and {effect}")

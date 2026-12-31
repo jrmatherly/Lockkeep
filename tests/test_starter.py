@@ -94,6 +94,19 @@ def test_an_install_gets_its_own_deployment_id_and_keeps_it():
         assert key not in starter_sections({"listen": listen})["fleet"]["policy"]
 
 
+def test_an_id_in_the_hand_written_block_that_the_starter_replaces_is_kept():
+    kept = "00000000-0000-4000-8000-0000000000aa"
+
+    def of(policies):
+        return starter_sections({"listen": {"public_url": "https://a.example.com"},
+                                 "managed": {"policies": policies}})["fleet"]["policy"][
+                                     "deploymentOrganizationUuid"]
+    assert of([{"match": {"groups": ["g"]}},
+               {"match": {}, "desktop": {"deploymentOrganizationUuid": kept}}]) == kept
+    for other in (None, [], ["x"], [{"desktop": {"deploymentOrganizationUuid": 3}}]):
+        assert of(other) == of([{}])
+
+
 ANTHROPIC, BEDROCK = {"provider": "anthropic"}, {"provider": "bedrock"}
 HAIKU, FABLE = "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"
 NEWEST = {HAIKU: "claude-haiku-5-5", FABLE: "claude-fable-5-2[1m]"}

@@ -1361,7 +1361,7 @@ def sandbox_warnings(sandbox):
      "Claude Code doesn't start on Windows outside of WSL"),
     ({"enabled": True}, "on Windows outside of WSL, commands run without the sandbox"),
     ({"enabled": True, "allowUnsandboxedCommands": False},
-     "on Windows outside of WSL, Bash commands run without the sandbox, and PowerShell"),
+     "on Windows outside of WSL, Bash commands run without the sandbox, and most PowerShell"),
     ({"enabled": False, "failIfUnavailable": True}, None),
 ])
 def test_a_sandbox_says_what_it_does_on_windows(sandbox, text):

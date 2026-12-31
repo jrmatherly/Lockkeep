@@ -37,14 +37,24 @@ def _pins(gateway: dict) -> dict[str, str]:
     return pins
 
 
-def starter_sections(gateway: dict) -> dict:
-    """A fresh copy on every call, with the model pins that suit the document's `gateway`. The
-    deployment ID comes from the address, so that each call gives the same one: the setup compares
-    a new build with the stored version."""
-    sections = json.loads(_TEXT)
-    sections["policy"]["gateway_env"] = _pins(gateway)
+def _deployment_id(gateway: dict) -> str | None:
+    """The ID in a hand-written `managed` block, which these sections replace, or one from the
+    address. Never a random one: the setup compares a new build with the stored version."""
+    policies = _at(gateway, "managed", "policies")
+    last = policies[-1] if isinstance(policies, list) and policies else None
+    written = _at(last, "desktop", "deploymentOrganizationUuid")
+    if isinstance(written, str) and written:
+        return written
     url = _at(gateway, "listen", "public_url")
     if isinstance(url, str) and url and "${" not in url:
-        sections["fleet"]["policy"]["deploymentOrganizationUuid"] = str(
-            uuid.uuid5(uuid.NAMESPACE_URL, url.rstrip("/")))
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, url.rstrip("/")))
+    return None
+
+
+def starter_sections(gateway: dict) -> dict:
+    """A fresh copy on every call, with the model pins that suit the document's `gateway`."""
+    sections = json.loads(_TEXT)
+    sections["policy"]["gateway_env"] = _pins(gateway)
+    if deployment_id := _deployment_id(gateway):
+        sections["fleet"]["policy"]["deploymentOrganizationUuid"] = deployment_id
     return sections
