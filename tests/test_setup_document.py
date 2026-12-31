@@ -128,6 +128,13 @@ def test_every_combination_passes_the_check_of_the_rendered_text(preset, provide
     assert all(f"/secrets/{name}.0123abcd" in text for name in names)
 
 
+def test_the_setup_builds_the_same_document_twice():
+    """The setup compares a new build with the stored version to see whether an answer changed."""
+    document = build_document(answered())
+    assert document["fleet"]["policy"]["deploymentOrganizationUuid"]
+    assert document == build_document(answered())
+
+
 def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
     document = build_document(answered())
     gateway = document["gateway"]

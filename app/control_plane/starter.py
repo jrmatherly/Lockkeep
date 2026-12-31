@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
+
+from app.control_plane.model import _at
 
 _TEXT = Path(__file__).with_name("starter.json").read_text(encoding="utf-8")
 
+# Claude Desktop keeps people's data under this ID, and leaves it behind when the ID changes.
+DEPLOYMENT_ID = "deploymentOrganizationUuid"
 # What Claude Code uses for `haiku` and `fable` with Anthropic's API.
 _NEWEST = {"haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
 
@@ -34,8 +39,30 @@ def _pins(gateway: dict) -> dict[str, str]:
     return pins
 
 
+def written_id(gateway: dict) -> dict[str, str] | None:
+    """The deployment ID of a hand-written `managed` block, which the starter replaces. None if
+    that block lets nobody use Claude Desktop, because then nobody has data there yet."""
+    policies = _at(gateway, "managed", "policies")
+    desktops = [desktop for policy in (policies if isinstance(policies, list) else [])
+                if isinstance(desktop := _at(policy, "desktop"), dict)]
+    if not desktops:
+        return None
+    value = desktops[-1].get(DEPLOYMENT_ID)        # only the last policy may hold it
+    return {DEPLOYMENT_ID: value} if isinstance(value, str) and value.strip() else {}
+
+
+def _id_from_address(gateway: dict) -> dict[str, str]:
+    """Never a random ID: the setup compares a new build with the stored version."""
+    url = _at(gateway, "listen", "public_url")
+    if not isinstance(url, str) or not url or "${" in url:
+        return {}
+    return {DEPLOYMENT_ID: str(uuid.uuid5(uuid.NAMESPACE_URL, url.rstrip("/")))}
+
+
 def starter_sections(gateway: dict) -> dict:
     """A fresh copy on every call, with the model pins that suit the document's `gateway`."""
     sections = json.loads(_TEXT)
     sections["policy"]["gateway_env"] = _pins(gateway)
+    written = written_id(gateway)
+    sections["fleet"]["policy"].update(_id_from_address(gateway) if written is None else written)
     return sections

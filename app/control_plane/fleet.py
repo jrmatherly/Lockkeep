@@ -136,9 +136,7 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #   otlpAuthMode / otlpHeaders / otlpHeadersHelper  the exporter's sign-in to a collector that
     #     needs one.                                          Desktop >=1.30096.1 / 1.2581.0
     #     Two things the key names don't show (Desktop 1.40609.0 registry):
-    #       * otlpHeadersHelper carries `remotePolicy: {requiresUserConsent: true}` -- delivered
-    #         by remote policy (which is exactly how the bootstrap serves it) it prompts the
-    #         DEVICE USER for consent. Publishing it is not silent; plan for the prompt.
+    #       * otlpHeadersHelper is one of USER_CONSENT_KEYS, which says when Desktop asks.
     #       * both header maps carry `redact: presence` -- the vendor itself treats their
     #         contents as sensitive, which is the same judgement _HEADER_DENY encodes below.
     #   otlpDesktopLogLevel           off|error|warn|info|debug; `warn` is quiet in steady state
@@ -959,8 +957,9 @@ _POLICY_VALUE_CHECKS = {
 }
 
 
-# Registry `remotePolicy: {requiresUserConsent: true}`: a bootstrap that carries one of these
-# asks every device user to approve it. Publishing is not silent, so the page badges them.
+# Registry `remotePolicy: {requiresUserConsent: true}`: Claude Desktop asks a person to approve a
+# bootstrap that carries one of these, and applies none of it before. It trusts them without asking
+# when `bootstrapUrl` comes from device management, as our device files set it.
 USER_CONSENT_KEYS = frozenset({"autoModeRules", "otlpHeadersHelper", "sshClientPath",
                                "sshConfigs"})
 

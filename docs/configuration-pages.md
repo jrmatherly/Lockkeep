@@ -324,10 +324,32 @@ settings that the console accepts.
   the whole page, but Claude Desktop never takes the model or the provider from here. With **Terminal, editors and Claude Desktop's Code tab**, the gateway gets the settings under `code`
   instead of `cli`. First [give the devices their files](devices.md#let-your-rules-reach-the-code-tab), because on a
   device without them the Code tab doesn't start, or starts without your rules. WebSearch turns off in Claude Desktop.
-- **Base settings (raw)** has three keys without a field: `parentSettingsBehavior`, `requiredMaximumVersion` and
-  `wslInheritsWindowsSettings`. The last one works only in the exported files on Windows. Claude Code
-  [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
+- **Base settings (raw)** has four keys without a field: `parentSettingsBehavior`, `requiredMaximumVersion`,
+  `cleanupPeriodDays` and `wslInheritsWindowsSettings`. The last one works only in the exported files on Windows.
+  Claude Code [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
 - Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
+
+These settings lock Claude Code down. They have no field, so add them to the raw section in the table. None of them is
+in the recommended settings.
+
+| Setting | Section | What it does |
+|---|---|---|
+| [`disableAutoMode`](https://code.claude.com/docs/en/settings-reference#disableautomode) | 20-security | `"disable"` removes auto mode from Claude Code. For Claude Desktop, also set `autoModeEnabled` to `false` on Fleet lane |
+| [`allowManagedPermissionRulesOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly) | 20-security | `true` ignores the permission rules in people's own files and in projects, also their `deny` rules. Copy the ones that you rely on into **Permissions** first |
+| [`allowManagedHooksOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly) | 20-security | `true` blocks the hooks of people, projects and most plugins. The `/goal` command stops working too |
+| [`sandbox`](https://code.claude.com/docs/en/settings-reference#sandbox) | 20-security | Limits what shell commands can read, change and connect to. The gateway checks what is inside when a replica tries the version |
+| [`disableSideloadFlags`](https://code.claude.com/docs/en/settings-reference#disablesideloadflags) | 30-mcp | `true` refuses the flags that load a plugin, an agent or an MCP server for one run |
+| [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) | Base settings | Claude Code deletes older sessions **without a message**, [also those of Claude Desktop's Code tab](https://code.claude.com/docs/en/claude-directory#code-tab-transcript-retention). The number is at least 1. Without this key, it deletes its own sessions after 30 days and keeps those of the Code tab |
+
+**The sandbox doesn't run on Windows outside of WSL 2.** The version page warns about it when the gateway serves the
+setting. With `failIfUnavailable`, Claude Code
+[doesn't start there](https://code.claude.com/docs/en/sandbox-admin-config), and on Linux and in WSL 2 it doesn't start
+without the packages `bubblewrap` and `socat`. Without `failIfUnavailable`, commands run without the sandbox, and most
+PowerShell commands don't run if `allowUnsandboxedCommands` is `false`.
+
+If the version has a `fleet` section, the websites in `network.allowedDomains` also become the allowed websites of chats,
+tasks and the Code tab's sandbox [in Claude Desktop](https://claude.com/docs/third-party/claude-desktop/configuration#allowedegresshosts).
+To use another list there, set `coworkEgressAllowedHosts` on Fleet lane.
 
 A version's page has a link that downloads the settings as files.
 
@@ -367,6 +389,13 @@ The rest of the page is for the Office service only:
 
 No key is required. A key that isn't set uses Claude Desktop's own default. Read these before you set them:
 
+- **`deploymentOrganizationUuid`** is the deployment ID. **Never change it, also when the gateway's address changes.**
+  Claude Desktop keeps people's sessions, skills and plugins under this ID and [doesn't move them to a new
+  one](https://claude.com/docs/third-party/claude-desktop/configuration#deploymentorganizationuuid). The setup and
+  **Start with recommended settings** make one from the gateway's address when they let Claude Desktop in for the first
+  time. If people already use Claude Desktop with this gateway, **Start with recommended settings** keeps the ID that you
+  have, and adds none if you have none. To add one yourself, make it with `uuidgen` and save it here. What people already
+  have in Claude Desktop may stay behind then, so do it early.
 - **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In a Cowork
   task, `ask` on a tool that works with files may block the tool instead, so test this on your version. This
   isn't a security boundary, because Claude can often do the same thing through the shell. To be asked about

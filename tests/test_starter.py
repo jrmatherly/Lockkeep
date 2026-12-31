@@ -1,5 +1,6 @@
 import copy
 import html
+import uuid
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -80,6 +81,44 @@ def test_each_call_returns_a_fresh_copy():
     assert starter_sections({}) == kept
 
 
+def test_an_install_gets_its_own_deployment_id_and_keeps_it():
+    def of(url):
+        return starter_sections({"listen": {"public_url": url}})["fleet"]["policy"]
+    key = "deploymentOrganizationUuid"
+    first = of("https://a.example.com")[key]
+    assert first == of("https://a.example.com/")[key] == str(uuid.UUID(first))
+    assert first != of("https://b.example.com")[key]
+    # Another way to make it would change the ID of every install that builds its document again.
+    assert first == str(uuid.uuid5(uuid.NAMESPACE_URL, "https://a.example.com"))
+    for no_address in ("${URL}", "", None, ["x"]):
+        assert key not in of(no_address)
+    for listen in (None, "x", ["x"]):
+        assert key not in starter_sections({"listen": listen})["fleet"]["policy"]
+
+
+WRITTEN_ID = "00000000-0000-4000-8000-0000000000aa"
+
+
+def test_an_id_in_the_hand_written_block_that_the_starter_replaces_is_kept():
+    def of(policies):
+        return starter_sections({"listen": {"public_url": "https://a.example.com"},
+                                 "managed": {"policies": policies}})["fleet"]["policy"].get(
+                                     "deploymentOrganizationUuid")
+    for group in ({}, {"desktop": {"managedMcpServers": []}}):
+        assert of([{"match": {"groups": ["g"]}, **group},
+                   {"match": {}, "desktop": {"deploymentOrganizationUuid": WRITTEN_ID}}]
+                  ) == WRITTEN_ID
+    # In an import, a group's own policy may let only that group in.
+    assert of([{"match": {"groups": ["g"]}, "desktop": {"managedMcpServers": []}},
+               {"match": {}, "cli": {}}]) is None
+    assert of([{}]) is not None
+    for no_desktop in (None, [], ["x"]):
+        assert of(no_desktop) == of([{}])
+    # People may already use Claude Desktop without an ID. A new one leaves their data behind.
+    for desktop in ({}, {"chatTabEnabled": True}, {"deploymentOrganizationUuid": 3}):
+        assert of([{"match": {}, "desktop": desktop}]) is None
+
+
 ANTHROPIC, BEDROCK = {"provider": "anthropic"}, {"provider": "bedrock"}
 HAIKU, FABLE = "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"
 NEWEST = {HAIKU: "claude-haiku-5-5", FABLE: "claude-fable-5-2[1m]"}
@@ -149,7 +188,9 @@ def test_start_creates_a_draft_and_an_audit_row(truncate_db):
         assert START not in page and "Org CLAUDE.md" in page
     draft = _version(2)
     assert draft["state"] == "draft"
-    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == starter_sections({})
+    expected = starter_sections(draft["document"]["gateway"])
+    assert "deploymentOrganizationUuid" in expected["fleet"]["policy"]
+    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == expected
     row = _store_run(lambda s: s.list_audit())[0]
     assert (row["actor"], row["action"], row["version_id"], row["detail"]) == (
         "oidc:admin-sub-1", "policy_start", 2, {"base_version": 1})
@@ -179,12 +220,14 @@ def test_start_is_refused_when_a_policy_exists(truncate_db):
 @requires_db
 def test_start_says_that_it_replaces_a_hand_written_managed_block(truncate_db):
     with signed_in() as c:
-        _import(c, MINIMAL + HAND_WRITTEN)
+        _import(c, MINIMAL + HAND_WRITTEN
+                + f"      desktop: {{deploymentOrganizationUuid: {WRITTEN_ID}}}\n")
         page = html.unescape(c.get("/config/policy?version=1").text)
         # In the text and in the confirmation.
         assert page.count("This replaces the hand-written") == 2
         c.post("/config/policy/start?version=1")
     assert "Written by hand" not in _version(2)["rendered"]
+    assert _version(2)["document"]["fleet"]["policy"]["deploymentOrganizationUuid"] == WRITTEN_ID
 
 
 @requires_db
@@ -194,6 +237,7 @@ def test_start_keeps_a_fleet_section_that_is_already_there(truncate_db):
         _import(c, MINIMAL)
         for base, chosen, served in ((2, {}, True), (4, {lock: False}, False)):
             fleet = fleet_section()
+            assert "deploymentOrganizationUuid" in fleet["policy"]
             fleet["policy"].update(chosen)
             doc = {**_version(1)["document"], "fleet": fleet}
             _store_run(lambda s: s.create_version(
@@ -204,6 +248,25 @@ def test_start_keeps_a_fleet_section_that_is_already_there(truncate_db):
             assert "success=" in r.headers["location"], unquote(r.headers["location"])
             fleet["policy"][lock] = served
             assert _version(base + 1)["document"]["fleet"] == fleet
+
+
+@requires_db
+@pytest.mark.parametrize("in_fleet, in_block, kept", [
+    (None, WRITTEN_ID, WRITTEN_ID), ("example-id", WRITTEN_ID, "example-id"), (None, None, None)])
+def test_start_brings_a_hand_written_id_into_a_fleet_section(truncate_db, in_fleet, in_block,
+                                                             kept):
+    key = "deploymentOrganizationUuid"
+    block = {"managed": {"policies": [{"match": {}, "cli": {},
+                                       "desktop": {key: in_block} if in_block else {}}]}}
+    with signed_in() as c:
+        _import(c, MINIMAL + yaml.safe_dump(block))
+        fleet = fleet_section()
+        fleet["policy"].pop(key)
+        fleet["policy"].update({key: in_fleet} if in_fleet else {})
+        doc = {**_version(1)["document"], "fleet": fleet}
+        _store_run(lambda s: s.create_version(doc, render_checked(doc), "0" * 64, "oidc:x", ""))
+        c.post("/config/policy/start?version=2")
+    assert _version(3)["document"]["fleet"]["policy"].get(key) == kept
 
 
 @requires_db

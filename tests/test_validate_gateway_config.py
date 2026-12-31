@@ -1348,3 +1348,26 @@ def test_a_plugin_that_is_turned_on_for_everyone_warns():
     assert "hooks" in warning and "commit" in warning and TYPED not in warning
     for harmless in ({}, {"off@market": False}, None, ["a@market"]):
         assert plugin_warnings(enabledPlugins=harmless) == []
+
+
+def sandbox_warnings(sandbox):
+    text = changed(FULL, put(*CLI, "sandbox", sandbox))
+    assert v.validate_text(text) == []
+    return v.warn_text(text)
+
+
+@pytest.mark.parametrize("sandbox,text", [
+    ({"enabled": True, "failIfUnavailable": True},
+     "Claude Code doesn't start on Windows outside of WSL 2"),
+    ({"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False},
+     "Claude Code doesn't start on Windows outside of WSL 2"),
+    ({"enabled": True}, "on Windows outside of WSL 2, commands run without the sandbox"),
+    ({"enabled": True, "failIfUnavailable": False},
+     "on Windows outside of WSL 2, commands run without the sandbox"),
+    ({"enabled": True, "allowUnsandboxedCommands": False},
+     "on Windows outside of WSL 2, Bash commands run without the sandbox, and most PowerShell"),
+    ({"enabled": False, "failIfUnavailable": True}, None),
+])
+def test_a_sandbox_says_what_it_does_on_windows(sandbox, text):
+    found = [w for w in sandbox_warnings(sandbox) if "sandbox" in w]
+    assert len(found) == (text is not None) and all(text in w for w in found)

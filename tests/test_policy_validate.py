@@ -133,10 +133,37 @@ def mutate(path: str, value):
     ("security.permissions.defaultMode", ["plan"], "defaultMode may only be default"),
     ("lanes.gateway.cli.set.permissions", {"defaultMode": "bypassPermissions"}, "content key"),
     ("base.minimumVersion", "٢.١.٣٢٣", "must be a version such as 2.1.323"),
+    ("security.disableAutoMode", "off", "security.disableAutoMode may only be disable"),
+    ("security.disableAutoMode", False, "security.disableAutoMode may only be disable"),
+    ("security.allowManagedPermissionRulesOnly", "true", "may only be true or false"),
+    ("security.allowManagedHooksOnly", 1, "may only be true or false"),
+    ("mcp.disableSideloadFlags", "yes", "may only be true or false"),
+    ("base.cleanupPeriodDays", 0, "base.cleanupPeriodDays must be a whole number of at least 1"),
+    ("base.cleanupPeriodDays", "30", "must be a whole number of at least 1"),
+    ("base.cleanupPeriodDays", True, "must be a whole number of at least 1"),
+    ("security.sandbox", [], "security.sandbox must be a mapping"),
 ])
 def test_rules(path, value, match):
     with pytest.raises(PolicyError, match=match):
         validate_policy(mutate(path, value))
+
+
+@pytest.mark.parametrize("path,value", [
+    ("security.disableAutoMode", "disable"),
+    ("security.allowManagedPermissionRulesOnly", True),
+    ("security.allowManagedHooksOnly", True),
+    ("mcp.disableSideloadFlags", True),
+    ("base.cleanupPeriodDays", 1),
+    ("base.cleanupPeriodDays", 3650),
+    ("security.sandbox", {"enabled": True, "allowUnsandboxedCommands": False}),
+    ("security.sandbox", {"credentials": {"files": [{"path": "~/.aws/credentials",
+                                                     "mode": "deny"}]}}),
+])
+def test_a_lock_is_served_as_it_was_set(path, value):
+    policy = mutate(path, value)
+    validate_policy(policy)
+    served = render_managed_block(policy, None)["policies"][-1]["cli"]
+    assert served[path.rsplit(".", 1)[-1]] == value
 
 
 def test_a_long_claude_md_warns_and_a_short_one_is_fine():

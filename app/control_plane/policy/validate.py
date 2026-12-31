@@ -189,6 +189,9 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
         _fail("base.companyAnnouncements must be a list of texts")
     if not isinstance(base.get("autoUpdatesChannel", ""), str):
         _fail("base.autoUpdatesChannel must be text")
+    days = base.get("cleanupPeriodDays", 1)
+    if type(days) is not int or days < 1:                   # True is an int too
+        _fail("base.cleanupPeriodDays must be a whole number of at least 1")
     perms = sec.get("permissions", {})
     if not isinstance(perms, dict):
         _fail("security.permissions must be a mapping")
@@ -201,7 +204,13 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
               f"{', '.join(sorted(PERMISSION_KEYS))}")
     _check_choice("security.permissions", perms, "disableBypassPermissionsMode", "disable")
     _check_choice("security.permissions", perms, "defaultMode", *DEFAULT_MODES)
+    _check_choice("security", sec, "disableAutoMode", "disable")
+    _check_choice("security", sec, "allowManagedPermissionRulesOnly", True, False)
+    _check_choice("security", sec, "allowManagedHooksOnly", True, False)
+    if not isinstance(sec.get("sandbox", {}), dict):        # the gateway checks what is inside
+        _fail("security.sandbox must be a mapping")
     _check_choice("mcp", policy["mcp"], "allowManagedMcpServersOnly", True, False)
+    _check_choice("mcp", policy["mcp"], "disableSideloadFlags", True, False)
     servers = policy["mcp"].get("allowedMcpServers", [])
     if not isinstance(servers, list):
         _fail("mcp.allowedMcpServers must be a list")
