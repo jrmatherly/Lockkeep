@@ -214,6 +214,7 @@ def served_doc(gateway=None, security=None, lane_cli=None) -> dict:
                        "lanes": {"gateway": {"cli": lane_cli or {}, "desktop": {}}}}}
 
 
+SANDBOX = {"sandbox": {"enabled": True, "network": {"allowedDomains": ["github.com"]}}}
 PUSHED = {"telemetry": {"forward_to": [{"url": "https://otel.example.com"}]},
           "listen": {"public_url": "https://gateway.example.com"}}
 
@@ -231,6 +232,11 @@ PUSHED = {"telemetry": {"forward_to": [{"url": "https://otel.example.com"}]},
     ("desktop", "disabledBuiltinTools",
      served_doc(security={"permissions": {"deny": ["Read(**/.env)", "WebFetch"]}}),
      "Managed policy - permissions.deny"),
+    ("desktop", "coworkEgressAllowedHosts", served_doc(security=SANDBOX),
+     "Managed policy - 20-security (raw)"),
+    ("desktop", "coworkEgressAllowedHosts",
+     {**served_doc(security=SANDBOX), "fleet": {"policy": {"coworkEgressAllowedHosts": ["*"]}}},
+     "Fleet lane"),
 ])
 def test_a_key_the_gateway_derives_from_the_active_version_is_not_drift(
         surface, key, doc, source):
@@ -248,6 +254,8 @@ def test_a_key_the_gateway_derives_from_the_active_version_is_not_drift(
      {**served_doc(security={"permissions": {"deny": ["WebFetch"]}}), "fleet": None}),
     ("desktop", "disabledBuiltinTools", {"gateway": {"managed": {"policies": [
         {"match": {}, "cli": {"permissions": {"deny": ["WebFetch"]}}}]}}}),
+    ("desktop", "coworkEgressAllowedHosts", served_doc(security={"sandbox": {"enabled": True}})),
+    ("desktop", "coworkEgressAllowedHosts", {**served_doc(security=SANDBOX), "fleet": None}),
 ])
 def test_a_derived_key_without_its_source_is_still_drift(surface, key, doc):
     from app.control_plane.model import served_key_sources

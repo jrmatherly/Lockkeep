@@ -58,7 +58,7 @@ SECTIONS: dict[str, Section] = {
                     None),
     "base_raw": Section("Base settings (raw)", "json",
                         "Every key of Announcements & floors, and the ones without a field there: "
-                        "parentSettingsBehavior, requiredMaximumVersion and "
+                        "parentSettingsBehavior, requiredMaximumVersion, cleanupPeriodDays and "
                         "wslInheritsWindowsSettings, which counts only in the exported files",
                         "base"),
     "gateway_env": Section("10-gateway env (raw)", "json",
@@ -67,9 +67,12 @@ SECTIONS: dict[str, Section] = {
     "api_key_helper": Section("apiKeyHelper per OS (raw)", "json",
                               "Optional: linux, macos and windows, each with a path in the user's "
                               "home folder", "api_key_helper"),
-    "security": Section("20-security (raw)", "json", "", "security"),
+    "security": Section("20-security (raw)", "json",
+                        "The permission rules, and the locks without a field: disableAutoMode, "
+                        "allowManagedPermissionRulesOnly, allowManagedHooksOnly and sandbox",
+                        "security"),
     "mcp": Section("30-mcp (raw)", "json",
-                   "Plugin marketplaces and the full MCP allowlist", "mcp"),
+                   "Plugin marketplaces, the full MCP allowlist and disableSideloadFlags", "mcp"),
     "otel": Section("40-otel (raw)", "json", "", "otel"),
     "lanes": Section("Lanes (raw)", "json",
                      "Everything of Gateway lane, the settings that the gateway leaves out, and "

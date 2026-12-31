@@ -248,7 +248,6 @@ def _imported_sources(gateway) -> tuple[dict[str, str], dict[str, str]]:
             desktop.update(dict.fromkeys(for_desktop, SOURCE_IMPORTED))
             if _disables_desktop_tools(settings):
                 desktop["disabledBuiltinTools"] = SOURCE_IMPORTED
-            # Only an import can hold `sandbox`: no policy page takes it.
             if _at(settings, "sandbox", "network", "allowedDomains"):
                 desktop["coworkEgressAllowedHosts"] = SOURCE_IMPORTED
     return cli, desktop
@@ -274,6 +273,9 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
         desktop["disabledBuiltinTools"] = _both(
             desktop.get("disabledBuiltinTools"),
             "Managed policy - permissions.deny (bare tool names)")
+    if fleet_policy is not None and _at(policy, "security", "sandbox", "network",
+                                        "allowedDomains"):
+        desktop.setdefault("coworkEgressAllowedHosts", "Managed policy - 20-security (raw)")
     if (document_mcp(document) or {}).get("grants"):
         desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
     for key in policy.get("base") or {}:
