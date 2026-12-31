@@ -159,7 +159,8 @@ install had a config before:
       **Publish**.
    3. If the commit has `fleet.json`, split it into two files. `mcp.json` has `catalog` and `grants` from its `mcp`
       part, and `inference`. `policy.json` is its `policy` part. When the version from the step before is
-      `active`, import both files on **Fleet lane** and publish the new draft.
+      `active`, import both files on **Fleet lane** and publish the new draft. Don't select **Start with recommended
+      settings** there: it adds the settings that the import needs to be missing.
    4. Compare the `managed:` block of the export with the YAML of the active version. Enter what is missing on
       **Managed policy** and **MCP catalog**.
    5. Start `scripts/export-job.sh` with a new repository. It refuses the old one, because the version numbers

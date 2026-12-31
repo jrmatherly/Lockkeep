@@ -54,7 +54,8 @@ beside the new one until you remove the old one from your device manager. The sh
 **Download the device files** gives a zip for Intune or another device manager: a profile for Macs, scripts for
 Windows and a settings file for Linux. With them, Claude Code requires the sign-in of your gateway, and Claude
 Desktop offers it. The files come from the active version, never from a draft. Download them again only after you
-publish a change of the gateway's address, the display name or the DNS prefix.
+publish a change of the gateway's address, the display name or the DNS prefix. The page warns when the active version
+doesn't let Claude Desktop in. [Fleet lane](#fleet-lane) says how to change that.
 [Connect devices to the gateway](devices.md) says where each file goes. The page refuses an address that
 devices can't use: it must start with `https://` and be plain ASCII, without a `${NAME}` reference, a `?` or a `#`.
 A second download is for devices that may [use only this gateway](devices.md#allow-only-this-gateway).
@@ -347,10 +348,12 @@ draft that this made. The page keeps you on it.
 
 ## Fleet lane
 
-If the version has no `fleet` section, the page shows only an import form. Without a `policy` section either, select
-**Start with recommended settings** on Managed policy, which adds both, and publish that draft, because this page opens
-on the active version. Otherwise, enter `{}` in both boxes to start with an empty section, and publish that draft. The
-gateway then also accepts Claude Desktop.
+If a version with a `policy` section has no `fleet` section, the gateway refuses Claude Desktop, except for groups that
+have servers on MCP catalog. Select **Start with recommended settings**, and publish the draft. The gateway gets the
+settings of this page only from a version with a `policy` section. Without one, the page leads to Managed policy, where
+the button of the same name adds it, and a `fleet` section if there is none. If you wrote the `managed` block yourself,
+add `desktop: {}` to its policy with `match: {}` instead, because that button replaces the block. The import form is for
+the two files of the Office service.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:
@@ -390,7 +393,7 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 This page changes nothing. It shows the active version beside what the gateway serves **you**, and names the
 page that sets each key in the active version. It doesn't compare the values. If the gateway answers
 `/user/bootstrap` with 404, the policy that matches you has no `desktop` block, so Claude Desktop can't use the
-gateway. That is normal for a version without a `fleet` section.
+gateway. That is normal for a version without a `fleet` section. [Fleet lane](#fleet-lane) says how to let it in.
 
 ## Refusals and warnings
 

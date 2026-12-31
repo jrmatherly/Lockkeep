@@ -25,7 +25,8 @@ from psycopg_pool import PoolTimeout
 from app.auth import lockout_problem, require_admin
 from app.config import settings
 from app.control_plane import strict_json
-from app.control_plane.device_files import allows_gateway_only, device_files, zip_bytes
+from app.control_plane.device_files import (allows_desktop, allows_gateway_only,
+                                            device_files, zip_bytes)
 from app.control_plane.fleet import (
     PERMITTED_POLICY_KEYS,
     POLICY_KEY_ALIASES,
@@ -936,6 +937,18 @@ async def _fleet_save(request: Request, version: int | None, section: str, op, n
                                op, f"fleet: {note}", {"section": section, **detail})
 
 
+@router.post("/config/fleet/start")
+async def fleet_start(request: Request, version: int | None = None):
+    def op(doc):
+        if document_fleet(doc) is not None:
+            raise ConfigError("this version already has a Fleet lane section")
+        if not document_has_policy(doc):
+            raise ConfigError("the gateway gets these settings only from a version with a policy "
+                              "section. Add both on Managed policy")
+        return {**doc, "fleet": starter_sections(doc["gateway"])["fleet"]}
+    return await _fleet_save(request, version, "start", op, "recommended settings", {})
+
+
 @router.post("/config/fleet/import")
 async def fleet_import(request: Request, version: int | None = None,
                        mcp_json: str = Form(""), policy_json: str = Form("")):
@@ -1066,9 +1079,10 @@ async def site_page(request: Request, version: int | None = None,
             validate_site(base["document"]["site"])
         except ConfigError as e:
             error = f"Site: {e}"
-    gateway_only = None
+    desktop = gateway_only = None
     if active:
         try:
+            desktop = allows_desktop(active["document"])
             gateway_only = allows_gateway_only(active["document"])
         except ConfigError as e:
             error = error or f"Version {active['id']}: {e}"
@@ -1076,7 +1090,7 @@ async def site_page(request: Request, version: int | None = None,
     return _page(
         request, "config_site.html", admin, nav="site", base=base, active=active, site=site,
         organization=organization if isinstance(organization, dict) else {},
-        gateway_only=gateway_only,
+        desktop=desktop, gateway_only=gateway_only,
         error=error or None, success=success or None,
     )
 

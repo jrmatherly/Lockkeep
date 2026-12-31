@@ -2489,6 +2489,7 @@ def test_a_malformed_active_version_still_has_its_pages(signs_in):
 POST_ONLY = [("/config/import", "/config"), ("/config/policy/base", "/config/policy"),
              ("/config/policy/start", "/config/policy"), ("/config/mcp/grants", "/config/mcp"),
              ("/config/models/add", "/config/models"), ("/config/fleet/import", "/config/fleet"),
+             ("/config/fleet/start", "/config/fleet"),
              ("/config/site/organization", "/config/site"),
              ("/config/secrets/delete", "/config/secrets"),
              ("/config/secrets/a_key/replace", "/config/secrets"),

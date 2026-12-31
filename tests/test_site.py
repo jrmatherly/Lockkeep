@@ -169,6 +169,7 @@ SAVES = {
     "/config/models/add": (plain_doc, ADD_MODEL),
     "/config/models/map": (policy_doc, {"model_id": "claude-opus-5", "upstream": "anthropic",
                                         "upstream_id": "my-deployment"}),
+    "/config/fleet/start": (policy_doc, {}),
     "/config/fleet/import": (plain_doc, {"mcp_json": MCP_TEXT, "policy_json": POLICY_TEXT}),
     "/config/fleet/policy": (
         lambda **k: policy_doc(fleet=fleet_section(), **k),
