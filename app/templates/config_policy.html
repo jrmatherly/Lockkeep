@@ -21,10 +21,11 @@
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
 {% include "_base_note.html" %}
 {% if not policy %}
-{% if base and active and active.document.policy %}
+{% if base and base.document.policy is mapping %}{# damaged: the error above says so #}
+{% elif base and active and active.document.policy is mapping %}
 <div class="alert alert--info">v{{ base.id }} has <strong>no policy section</strong>, but the active version does. Edit <a href="/config/policy?version={{ active.id }}">v{{ active.id }}</a> instead.</div>
 {% elif base %}
-{% set replaces = 'managed' in base.document.gateway %}
+{% set replaces = base.document.gateway is mapping and 'managed' in base.document.gateway %}
 <div class="container">
   <div class="container__header"><h2>Start with recommended settings</h2></div>
   <div class="container__body">

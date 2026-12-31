@@ -1343,10 +1343,27 @@ def import_fleet(mcp_text: str, policy_text: str) -> dict:
 # ---- typed operations: each returns a NEW document (the route renders it through
 # render_checked like every other save) ------------------------------------------------
 
+def check_fleet_shape(fleet: dict) -> None:
+    """Only the parts that the page and the edits below reach into. validate_fleet checks the
+    rest on a save, so a version that an older release accepted still opens."""
+    mcp, inference = fleet.get("mcp"), fleet.get("inference")
+    catalog, grants = (mcp.get("catalog"), mcp.get("grants")) if isinstance(mcp, dict) else (0, 0)
+    if not (all(isinstance(part, dict)
+                for part in (fleet.get("policy"), inference, catalog, grants))
+            and all(isinstance(inference.get(k, ""), str)
+                    for k in ("oidc_issuer", "oidc_scopes"))
+            and all(isinstance(entry, dict) for entry in catalog.values())
+            and all(isinstance(names, list) and all(isinstance(n, str) for n in names)
+                    for names in grants.values())):
+        _fail("the fleet section is damaged. Import it again on Fleet lane, or start from an "
+              "earlier version")
+
+
 def _fleet_of(document: dict) -> dict:
     fleet = document.get("fleet")
     if not isinstance(fleet, dict):
         _fail("document has no fleet section yet -- import mcp.json + policy.json first")
+    check_fleet_shape(fleet)
     return fleet
 
 

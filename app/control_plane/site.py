@@ -67,7 +67,7 @@ def site_yaml(document: dict) -> str:
     """The file that other tools read. Computed, never stored, so it can't disagree with the
     sections it comes from."""
     data = {"format": 1, "organization": _value(document_site(document), "organization")}
-    if url := _value(document["gateway"].get("listen"), "public_url"):
+    if url := _value(_value(document.get("gateway"), "listen"), "public_url"):
         data["gateway_url"] = url
     policy = _value(document_fleet(document), "policy")
     if deployment_id := _value(policy, "deploymentOrganizationUuid"):

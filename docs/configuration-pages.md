@@ -416,6 +416,10 @@ The console can't see what a plugin holds. Have the marketplace
 [pin each plugin to a commit](https://code.claude.com/docs/en/plugin-marketplaces) with `sha`, because the address of a
 marketplace takes only a branch or a tag.
 
+A page can say that a section is damaged. The version's stored text then has a shape that no page writes, for example
+after somebody changed the database by hand. Select **Roll back to this** beside an earlier version on **Gateway config**.
+A damaged section of Fleet lane can also be imported again.
+
 The gateway still has the last word. A setting that the console doesn't know can fail when a replica tries
 the version.
 

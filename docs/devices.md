@@ -269,8 +269,8 @@ An older version ignores its setting and says nothing, so update the apps first.
   file with the new one. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. To go back, use the first files again. They take the two settings away. In a file
   or a policy of your own, remove the two yourself.
 - **Before you set the rules back to Terminal and editors,** or roll back to a version that has them there, give the
-  devices the first files. Otherwise, the Cowork and Code sessions of Claude Desktop stop. Without the section on
-  **Fleet lane**, Claude Desktop can't use the gateway at all.
+  devices the first files. Otherwise, the Cowork and Code sessions of Claude Desktop stop. The version also has to
+  let Claude Desktop in: a warning on the version's page says when it doesn't.
 - **When `deploymentMode` already has another value on Windows,** `Set.ps1` stops without a change and names it.
 - **Linux** gets only the setting for Claude Code.
 

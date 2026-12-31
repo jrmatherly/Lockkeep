@@ -10,7 +10,10 @@ round-trip byte for byte.
 from __future__ import annotations
 
 import json
+import logging
 import re
+import traceback
+from contextlib import contextmanager
 
 CC = "claude-code"
 D = f"{CC}/managed-settings.d"
@@ -35,6 +38,23 @@ _AGENTS_HEADER = (
 
 class PolicyError(ValueError):
     """A fragment tree or policy section the console must not accept."""
+
+
+@contextmanager
+def stored_part(name: str):
+    """Around code that reads one part of a stored version, which may hold any shape."""
+    try:
+        yield
+    except PolicyError:
+        raise
+    except Exception as e:
+        # A bug of ours would look the same, so the log has the stack. Not the exception's text:
+        # that can quote the document.
+        logging.getLogger("uvicorn.error").error(
+            "can't read the %s section of a stored version: %s\n%s", name, type(e).__name__,
+            "".join(traceback.format_tb(e.__traceback__)))
+        raise PolicyError(f"the {name} section is damaged ({type(e).__name__}). Start from an "
+                          "earlier version") from e
 
 
 def strip_maintainer_comments(md: str) -> str:

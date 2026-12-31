@@ -29,7 +29,7 @@
 {% if not fleet %}
 {% if base %}
 
-{% if base.document.policy is mapping %}
+{% if base.document.policy is mapping and base.document.fleet is not mapping %}
 <div class="container">
   <div class="container__header"><h2>Let Claude Desktop in</h2></div>
   <div class="container__body">
@@ -44,7 +44,7 @@
 <div class="container">
   <div class="container__header"><h2>Import the fleet lane</h2><span class="text-secondary">from the Office service's two files</span></div>
   <div class="container__body">
-    <div class="alert alert--info">This version carries no <span class="mono">fleet</span> section. Paste the Office service's <span class="mono">mcp.json</span> (catalog + grants + inference) and <span class="mono">policy.json</span> (the Desktop policy keys, or <span class="mono">{}</span> for none), and the section is created as a draft. The typed editors below appear once it exists.</div>
+    <div class="alert alert--info">{% if base.document.fleet is mapping %}The import replaces the damaged <span class="mono">fleet</span> section.{% else %}This version carries no <span class="mono">fleet</span> section.{% endif %} Paste the Office service's <span class="mono">mcp.json</span> (catalog + grants + inference) and <span class="mono">policy.json</span> (the Desktop policy keys, or <span class="mono">{}</span> for none), and the section is created as a draft. The typed editors below appear once it exists.</div>
     <form method="post" action="/config/fleet/import{{ v }}" data-confirm="Import the fleet lane from these two files as a new draft?">
       <div class="form-field form-field--wide">
         <label for="mcp_json">mcp.json</label>

@@ -34,6 +34,7 @@ from app.auth import use_admin_groups_of
 from app.config import settings
 from app.control_plane.model import document_fleet, redact
 from app.control_plane.policy.export import tar_bytes, version_bundle
+from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.secret_files import SecretFiles
 from app.control_plane.store import (STATES_PUBLISHED, Store, StoreError, error_text,
                                      log_error)
@@ -244,7 +245,11 @@ async def export_version(request: Request, version_id: int):
         raise HTTPException(status_code=404, detail="no such version")
     if v["state"] not in STATES_PUBLISHED:
         raise HTTPException(status_code=409, detail=f"version {version_id} is not published")
-    return Response(tar_bytes(version_bundle(v)), media_type="application/x-tar")
+    try:
+        bundle = version_bundle(v)
+    except PolicyError as e:
+        raise HTTPException(status_code=409, detail=f"version {version_id}: {e}") from e
+    return Response(tar_bytes(bundle), media_type="application/x-tar")
 
 
 @router.get("/config/active/fleet", dependencies=[Depends(_authorize_export)])

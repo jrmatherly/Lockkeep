@@ -74,7 +74,7 @@ under **Desktop through the Office service only** changes, so use `id` to see wh
 | 401 | The token is wrong, or the console has none | Stop and report it |
 | 404 | No such version | Stop and report it |
 | 404 on `active/fleet` | `no active version` or `no fleet section` | Ask again later |
-| 409 | The version isn't published | Skip it |
+| 409 | The version isn't published, or its policy section is damaged. `detail` says which | Skip it |
 | 422 | The ID isn't a number | Fix the program |
 | 503 | The console can't reach its database | Try again later. It doesn't mean that there are no versions |
 

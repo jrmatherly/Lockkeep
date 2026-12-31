@@ -31,6 +31,7 @@ from app.control_plane.fleet import (
     PERMITTED_POLICY_KEYS,
     POLICY_KEY_ALIASES,
     USER_CONSENT_KEYS,
+    check_fleet_shape,
     import_fleet,
     inert_policy_keys,
     lane_reach,
@@ -46,8 +47,10 @@ from app.control_plane.fleet import (
 from app.control_plane.fleet_sections import sections
 from app.control_plane.model import (
     ConfigError,
+    _at,
     attach_policy,
     document_fleet,
+    document_gateway,
     document_has_policy,
     document_mcp,
     document_site,
@@ -73,7 +76,7 @@ from app.control_plane.catalog import (
 )
 from app.control_plane.mcp import effective_grant, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
-from app.control_plane.policy.fragments import PolicyError, render_fragments
+from app.control_plane.policy.fragments import PolicyError, render_fragments, stored_part
 from app.control_plane.policy.sections import (
     SECTIONS, apply_section, check_complete, section_form)
 from app.control_plane.secret_files import files_used
@@ -289,7 +292,13 @@ async def policy_page(request: Request, version: int | None = None,
         error = f"Version {version} does not exist"
     has_policy = base is not None and document_has_policy(base["document"])
     policy = base["document"]["policy"] if has_policy else None
-    forms = {name: section_form(policy, name) for name in SECTIONS} if policy else {}
+    forms = {}
+    try:
+        with stored_part("policy"):
+            forms = {name: section_form(policy, name) for name in SECTIONS
+                     } if policy is not None else {}
+    except PolicyError as e:
+        policy, error = None, error or f"Managed policy: {e}"
     return _page(
         request, "config_policy.html", admin, nav="policy", base=base,
         active=active, policy=policy, sections=SECTIONS, forms=forms,
@@ -321,11 +330,12 @@ async def policy_start(request: Request, version: int | None = None):
                             error=f"The active version {active['id']} already has a policy "
                                   "section. Publishing a draft made from another version would "
                                   "replace it")
-    new_sections = starter_sections(base["document"]["gateway"])
-    if (fleet := document_fleet(base["document"])) is not None:   # it can exist without a policy
-        new_sections["fleet"] = {**fleet, "policy": {"disableBypassPermissionsMode": True,
-                                                     **fleet["policy"]}}
     try:
+        new_sections = starter_sections(document_gateway(base["document"]))
+        if (fleet := document_fleet(base["document"])) is not None:  # can exist without a policy
+            check_fleet_shape(fleet)
+            new_sections["fleet"] = {**fleet, "policy": {"disableBypassPermissionsMode": True,
+                                                         **fleet["policy"]}}
         doc = attach_policy(base["document"], **new_sections)
         rendered = render_checked(doc)
     except ConfigError as e:
@@ -359,7 +369,8 @@ async def policy_save(request: Request, section: str, version: int | None = None
     form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
     title = SECTIONS[section].title if section in SECTIONS else "Policy"
     try:
-        policy = apply_section(base["document"]["policy"], section, form)
+        with stored_part("policy"):
+            policy = apply_section(base["document"]["policy"], section, form)
         doc = {**base["document"], "policy": policy}
         validate_document(doc)
         rendered = render_checked(doc)
@@ -608,15 +619,26 @@ async def mcp_page(request: Request, version: int | None = None,
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
     mcp = document_mcp(base["document"]) if base else None
-    allowed = (base["document"]["gateway"].get("oidc", {}).get("allowed_groups", [])
-               if base else [])
+    allowed = _at(base["document"], "gateway", "oidc", "allowed_groups") if base else None
     # The resolver: which single grant a user in these groups receives.
     picked = [g.strip() for g in groups.splitlines() if g.strip()]
+    unused, granted_to, resolved = [], {}, None
+    try:
+        with stored_part("mcp"):
+            if mcp is not None:
+                # validate_mcp allows either to be absent.
+                mcp = {"catalog": {}, "grants": [], **mcp}
+                if not (isinstance(mcp["catalog"], dict) and isinstance(mcp["grants"], list)):
+                    raise PolicyError("the mcp section is damaged. Start from an earlier version")
+            unused = ungranted(mcp) if mcp else []
+            granted_to = _granted_to(mcp)
+            resolved = effective_grant(mcp, picked) if (mcp and picked) else None
+    except PolicyError as e:
+        mcp, error = None, error or f"MCP catalog: {e}"
     return _page(
         request, "config_mcp.html", admin, nav="mcp", base=base, active=active, mcp=mcp,
-        allowed_groups=allowed, ungranted=ungranted(mcp) if mcp else [],
-        granted_to=_granted_to(mcp), picked=picked,
-        resolved=effective_grant(mcp, picked) if (mcp and picked) else None,
+        allowed_groups=allowed if isinstance(allowed, list) else [], ungranted=unused,
+        granted_to=granted_to, picked=picked, resolved=resolved,
         error=error or None, success=success or None,
     )
 
@@ -844,12 +866,19 @@ async def served_page(request: Request):
             errors.append(f"/user/bootstrap: {e.message}")
     # The legend: which page authored each served key. /managed/settings wraps the policy in
     # a {checksum, settings, uuid} envelope; the legend reads the inner object.
-    sources = served_key_sources(active["document"]) if active else {"cli": {}, "desktop": {}}
+    sources = {"cli": {}, "desktop": {}}
+    try:
+        with stored_part("policy or fleet"):
+            sources = served_key_sources(active["document"]) if active else sources
+    except PolicyError as e:
+        errors.append(f"Version {active['id']}: {e}")
+        sources = None          # no legend: it would call every key drift
     inner = settings_body.get("settings") if isinstance(settings_body, dict) else None
-    cli_legend = [(k, sources["cli"].get(k) or served_key_default("cli", k))
-                  for k in (inner if isinstance(inner, dict) else settings_body or {})]
-    desktop_legend = [(k, sources["desktop"].get(k) or served_key_default("desktop", k))
-                      for k in (bootstrap_body if isinstance(bootstrap_body, dict) else {})]
+    cli_legend = sources and [(k, sources["cli"].get(k) or served_key_default("cli", k))
+                              for k in (inner if isinstance(inner, dict) else settings_body or {})]
+    desktop_legend = sources and [
+        (k, sources["desktop"].get(k) or served_key_default("desktop", k))
+        for k in (bootstrap_body if isinstance(bootstrap_body, dict) else {})]
     return _page(request, "config_served.html", admin, nav="served", active=active,
                  expected=expected, settings_body=settings_body,
                  bootstrap_body=bootstrap_body, errors=errors or None,
@@ -902,6 +931,11 @@ async def fleet_page(request: Request, version: int | None = None, error: str = 
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
     fleet = document_fleet(base["document"]) if base else None
+    if fleet is not None:
+        try:
+            check_fleet_shape(fleet)
+        except ConfigError as e:
+            fleet, error = None, error or f"Fleet lane: {e}"
     picked = [g.strip() for g in groups.splitlines() if g.strip()]
     resolved = resolve(fleet, picked) if (fleet and picked) else None
     grants = fleet["mcp"]["grants"] if fleet else {}
@@ -945,7 +979,7 @@ async def fleet_start(request: Request, version: int | None = None):
         if not document_has_policy(doc):
             raise ConfigError("the gateway gets these settings only from a version with a policy "
                               "section. Add both on Managed policy")
-        return {**doc, "fleet": starter_sections(doc["gateway"])["fleet"]}
+        return {**doc, "fleet": starter_sections(document_gateway(doc))["fleet"]}
     return await _fleet_save(request, version, "start", op, "recommended settings", {})
 
 
