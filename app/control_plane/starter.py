@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
+
+from app.control_plane.model import _at
 
 _TEXT = Path(__file__).with_name("starter.json").read_text(encoding="utf-8")
 
@@ -35,7 +38,13 @@ def _pins(gateway: dict) -> dict[str, str]:
 
 
 def starter_sections(gateway: dict) -> dict:
-    """A fresh copy on every call, with the model pins that suit the document's `gateway`."""
+    """A fresh copy on every call, with the model pins that suit the document's `gateway`. The
+    deployment ID comes from the address, so that each call gives the same one: the setup compares
+    a new build with the stored version."""
     sections = json.loads(_TEXT)
     sections["policy"]["gateway_env"] = _pins(gateway)
+    url = _at(gateway, "listen", "public_url")
+    if isinstance(url, str) and url and "${" not in url:
+        sections["fleet"]["policy"]["deploymentOrganizationUuid"] = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, url.rstrip("/")))
     return sections

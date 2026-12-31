@@ -385,6 +385,12 @@ The rest of the page is for the Office service only:
 
 No key is required. A key that isn't set uses Claude Desktop's own default. Read these before you set them:
 
+- **`deploymentOrganizationUuid`** is the deployment ID. The setup and **Start with recommended settings** make one from
+  the gateway's address. **Never change it, also when the address changes.** Claude Desktop keeps people's sessions,
+  skills and plugins under this ID and [doesn't move them to a new
+  one](https://claude.com/docs/third-party/claude-desktop/configuration#deploymentorganizationuuid). If your version has
+  no ID, make one with `uuidgen` and save it here once. What people already have in Claude Desktop may stay behind then,
+  so do it early. If you replace a hand-written `managed` block, keep the ID that it holds.
 - **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In a Cowork
   task, `ask` on a tool that works with files may block the tool instead, so test this on your version. This
   isn't a security boundary, because Claude can often do the same thing through the shell. To be asked about

@@ -1,5 +1,6 @@
 import copy
 import html
+import uuid
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -80,6 +81,19 @@ def test_each_call_returns_a_fresh_copy():
     assert starter_sections({}) == kept
 
 
+def test_an_install_gets_its_own_deployment_id_and_keeps_it():
+    def of(url):
+        return starter_sections({"listen": {"public_url": url}})["fleet"]["policy"]
+    key = "deploymentOrganizationUuid"
+    first = of("https://a.example.com")[key]
+    assert first == of("https://a.example.com/")[key] == str(uuid.UUID(first))
+    assert first != of("https://b.example.com")[key]
+    for no_address in ("${URL}", "", None, ["x"]):
+        assert key not in of(no_address)
+    for listen in (None, "x", ["x"]):
+        assert key not in starter_sections({"listen": listen})["fleet"]["policy"]
+
+
 ANTHROPIC, BEDROCK = {"provider": "anthropic"}, {"provider": "bedrock"}
 HAIKU, FABLE = "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"
 NEWEST = {HAIKU: "claude-haiku-5-5", FABLE: "claude-fable-5-2[1m]"}
@@ -149,7 +163,9 @@ def test_start_creates_a_draft_and_an_audit_row(truncate_db):
         assert START not in page and "Org CLAUDE.md" in page
     draft = _version(2)
     assert draft["state"] == "draft"
-    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == starter_sections({})
+    expected = starter_sections(draft["document"]["gateway"])
+    assert "deploymentOrganizationUuid" in expected["fleet"]["policy"]
+    assert {k: draft["document"][k] for k in ("policy", "mcp", "fleet")} == expected
     row = _store_run(lambda s: s.list_audit())[0]
     assert (row["actor"], row["action"], row["version_id"], row["detail"]) == (
         "oidc:admin-sub-1", "policy_start", 2, {"base_version": 1})
@@ -194,6 +210,7 @@ def test_start_keeps_a_fleet_section_that_is_already_there(truncate_db):
         _import(c, MINIMAL)
         for base, chosen, served in ((2, {}, True), (4, {lock: False}, False)):
             fleet = fleet_section()
+            assert "deploymentOrganizationUuid" in fleet["policy"]
             fleet["policy"].update(chosen)
             doc = {**_version(1)["document"], "fleet": fleet}
             _store_run(lambda s: s.create_version(
