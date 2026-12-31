@@ -7,12 +7,14 @@ from urllib.parse import unquote
 
 import pytest
 import yaml
+from psycopg.types.json import Json
 
 from tests.conftest import requires_db
 from app.control_plane.fleet import (PERMITTED_POLICY_KEYS, POLICY_KEY_ALIASES,
                                      lane_reach)
 from app.control_plane.model import render_served_block
 from app.control_plane.starter import starter_sections
+from tests.test_device_files import NO_DESKTOP
 from tests.test_fleet import FIXTURE_KEYS, MCP_TEXT, POLICY_TEXT
 from tests.test_policy_routes import seed_active_with_policy, signed_in
 from tests.test_routes import _store_run
@@ -52,6 +54,21 @@ def _publish(c, vid: int) -> None:
     c.post(f"/internal/config/{vid}/report", json={"pod": "p", "ok": True}, headers=AUTH)
 
 
+@requires_db
+@pytest.mark.parametrize("damaged", [{}, {"gateway": None}, {"gateway": {}, "policy": "x"}])
+def test_a_malformed_version_still_opens_the_page(truncate_db, damaged):
+    seed(plain_doc())
+
+    async def damage(s):
+        async with s._pool.connection() as conn:
+            await conn.execute("UPDATE control_plane.config_versions SET document = %s",
+                               (Json(damaged),))
+    _store_run(damage)
+    with signed_in() as c:
+        r = c.get("/config/fleet")
+    assert r.status_code == 200 and "has no policy section" in r.text and START not in r.text
+
+
 START = 'action="/config/fleet/start?version='
 
 
@@ -77,6 +94,18 @@ def test_the_start_lets_claude_desktop_in(truncate_db):
     assert v["state"] == "draft" and v["document"] == {**before, "fleet": recommended}
     assert yaml.safe_load(v["rendered"])["managed"]["policies"][-1]["desktop"] == (
         recommended["policy"])
+
+
+@requires_db
+def test_the_warning_on_site_leads_to_the_start_and_ends_with_its_publish(truncate_db):
+    seed_active_with_policy()
+    with signed_in() as c:
+        page = c.get("/config/site").text
+        assert NO_DESKTOP in page and 'servers on <a href="/config/mcp">' in page
+        assert 'start on <a href="/config/fleet">' in page and "desktop: {}" not in page
+        assert "has no policy section" not in c.get("/config/fleet").text
+        _publish(c, _new_version(c.post("/config/fleet/start", follow_redirects=False)))
+        assert NO_DESKTOP not in c.get("/config/site").text
 
 
 @requires_db

@@ -23,13 +23,13 @@
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
 {% include "_base_note.html" %}
-{% if base and not base.document.policy %}
-<div class="alert alert--warning">This version has no policy section, and the gateway gets the settings of this page only from a version that has one. {% if base.document.gateway.managed %}It has a hand-written <span class="mono">managed</span> block. To let Claude Desktop in, its policy with <span class="mono">match: {}</span> needs at least <span class="mono">desktop: {}</span>. Import the changed YAML on <a href="/config">Gateway config</a>.{% else %}<a href="/config/policy{{ v }}">Managed policy</a> can add it.{% endif %}</div>
+{% if base and base.document.policy is not mapping %}
+<div class="alert alert--warning">This version has no policy section, and the gateway gets the settings of this page only from a version that has one. {% if (base.document.gateway or {}).managed %}It has a hand-written <span class="mono">managed</span> block. That block lets Claude Desktop in when its policy with <span class="mono">match: {}</span> has at least <span class="mono">desktop: {}</span>. To change the block, import the YAML on <a href="/config">Gateway config</a>.{% else %}<a href="/config/policy{{ v }}">Managed policy</a> can add it.{% endif %}</div>
 {% endif %}
 {% if not fleet %}
 {% if base %}
 
-{% if base.document.policy %}
+{% if base.document.policy is mapping %}
 <div class="container">
   <div class="container__header"><h2>Let Claude Desktop in</h2></div>
   <div class="container__body">

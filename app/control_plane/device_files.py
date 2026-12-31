@@ -19,7 +19,8 @@ SCRIPTS = Path(__file__).parent.parent / "device_scripts"
 
 
 def allows_desktop(document: dict) -> bool:
-    """Without it, Claude Desktop's sign-in with these files ends with HTTP 404."""
+    """If not, Claude Desktop's sign-in ends with HTTP 404, except for groups whose own policy
+    has a `desktop` block."""
     return _ask(serves_desktop, document)
 
 
@@ -51,8 +52,7 @@ def device_files(document: dict, gateway_only: bool = False) -> dict[str, bytes]
         if not allows_gateway_only(document):
             raise ConfigError("the files for only this gateway need settings that reach Claude "
                               "Desktop's Code tab. Choose that on Managed policy, under Gateway "
-                              "lane, and publish. Claude Desktop also has to be allowed, with a "
-                              "section on Fleet lane")
+                              "lane, and publish. Claude Desktop also has to be let in")
         login["allowedProviders"] = ["gateway"]
         desktop["deploymentMode"] = "3p"
     return {

@@ -263,7 +263,7 @@ def test_the_page_says_when_the_active_version_does_not_let_desktop_in(truncate_
     with signed_in() as c:
         page = c.get(f"/config/site?version={draft}").text      # the draft doesn't count
     assert (NO_DESKTOP in page) is warned
-    assert (f"The active version (v{active}) has no settings for it" in page) is warned
+    assert (f"The active version (v{active}) doesn't let it in" in page) is warned
     assert f'href="{DOWNLOAD}"' in page                    # Claude Code can use the files
 
 
@@ -278,7 +278,7 @@ def test_a_hand_written_managed_block_gets_its_own_advice(truncate_db):
     assert NO_DESKTOP in site
     for page in (site, fleet):
         assert "desktop: {}" in page and "can add it" not in page
-    assert "add its settings on" not in site
+    assert "start on" not in site
 
 
 @requires_db

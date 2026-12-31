@@ -58,9 +58,9 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
   on each device. These files don't have it, so such a device needs
   [its own policy](#a-device-with-its-own-policy) with this key.
 - It has to let people use Claude Desktop. If you left that choice on in the setup, it does. Otherwise, **Site** shows a
-  warning beside the download. Select **Start with recommended settings** on
-  [Fleet lane](configuration-pages.md#fleet-lane), and publish the draft. In a config of your own, the
-  policy with `match: {}` needs at least
+  warning beside the download. Follow it to [Fleet lane](configuration-pages.md#fleet-lane), which has a button for the
+  recommended settings or leads to the page that adds them, and publish the draft. In a config of your own, the policy
+  with `match: {}` needs at least
   [`desktop: {}`](https://code.claude.com/docs/en/claude-apps-gateway-config#claude-desktop-overlay).
 - It allows 30 sign-in starts and 10 codes in 10 minutes for each network address. Behind a load balancer that isn't in
   `listen.trusted_proxies`, everybody shares one address, so
@@ -201,7 +201,7 @@ Use Anthropic's own installers:
 | `Set.ps1`: `Claude Desktop already has a policy` | The text names the settings that are there. Remove them at their source, or see [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Code already has a policy in …` | A file has the rules for Claude Code. See [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` says so and leaves the value alone |
-| Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. Select **Start with recommended settings** on [Fleet lane](configuration-pages.md#fleet-lane), and publish the draft. Then sign in again. The device needs no new files |
+| Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. The warning on **Site** says where to change that, and [Fleet lane](configuration-pages.md#fleet-lane) has the details. Publish the draft, and sign in again. The device needs no new files |
 | Claude Desktop refuses sessions in WSL | On a managed device it does, until `disableWslSessions` is `false` in the [registry](https://claude.com/docs/third-party/claude-desktop/configuration#disablewslsessions). `Set.ps1` leaves this value alone |
 
 Intune shows a script that stopped as failed. To read the reason, open PowerShell (64-bit) on the device as an administrator,
