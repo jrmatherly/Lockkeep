@@ -236,6 +236,7 @@ def test_a_malformed_active_version_still_opens_the_site_page(truncate_db):
         r = c.get(f"{DOWNLOAD}?gateway_only=1", follow_redirects=False)
     assert page.status_code == 200 and "the settings can&#39;t be read" in page.text
     assert "gateway_only" not in page.text and "Where these settings apply" not in page.text
+    assert NO_DESKTOP not in page.text
     assert "the settings can't be read" in unquote(r.headers["location"])
 
 
@@ -251,6 +252,35 @@ def test_the_page_names_the_setting_that_gateway_only_needs(truncate_db):
     assert location.startswith("/config/site?error=") and "Gateway lane" in location
 
 
+NO_DESKTOP = "Claude Desktop can't sign in with these files yet"
+
+
+@requires_db
+@pytest.mark.parametrize("make, warned", [(doc, True), (code_doc, False)])
+def test_the_page_says_when_the_active_version_does_not_let_desktop_in(truncate_db, make, warned):
+    active = seed(make())
+    draft = seed(doc() if make is code_doc else code_doc(), active=False)
+    with signed_in() as c:
+        page = c.get(f"/config/site?version={draft}").text      # the draft doesn't count
+    assert (NO_DESKTOP in page) is warned
+    assert (f"The active version (v{active}) has no settings for it" in page) is warned
+    assert f'href="{DOWNLOAD}"' in page                    # Claude Code can use the files
+
+
+@requires_db
+def test_a_hand_written_managed_block_gets_its_own_advice(truncate_db):
+    """Managed policy would replace the whole block, to add one key."""
+    d = code_doc()
+    del d["gateway"]["managed"]["policies"][-1]["desktop"]
+    seed(d)
+    with signed_in() as c:
+        site, fleet = c.get("/config/site").text, c.get("/config/fleet").text
+    assert NO_DESKTOP in site
+    for page in (site, fleet):
+        assert "desktop: {}" in page and "can add it" not in page
+    assert "add its settings on" not in site
+
+
 @requires_db
 def test_without_an_active_version_the_page_says_so(truncate_db):
     seed(doc(), active=False)
@@ -258,6 +288,7 @@ def test_without_an_active_version_the_page_says_so(truncate_db):
         page = c.get("/config/site").text
         r = c.get(DOWNLOAD, follow_redirects=False)
     assert f'href="{DOWNLOAD}"' not in page and "Publish a version first" in page
+    assert NO_DESKTOP not in page
     location = unquote(r.headers["location"])
     assert r.status_code == 303 and location.startswith("/config/site?error=")
     assert "active version" in location

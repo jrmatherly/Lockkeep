@@ -12,16 +12,26 @@ from pathlib import Path
 
 from app.control_plane.model import ConfigError, _at, document_site, served_gateway
 from app.control_plane.site import validate_site
-from app.control_plane.validate_gateway_config import plain_url, reaches_code_tab
+from app.control_plane.validate_gateway_config import (plain_url, reaches_code_tab,
+                                                       serves_desktop)
 
 SCRIPTS = Path(__file__).parent.parent / "device_scripts"
+
+
+def allows_desktop(document: dict) -> bool:
+    """Without it, Claude Desktop's sign-in with these files ends with HTTP 404."""
+    return _ask(serves_desktop, document)
 
 
 def allows_gateway_only(document: dict) -> bool:
     """With settings that don't reach the Code tab, `allowedProviders` also refuses Claude
     Desktop's own Cowork and Code sessions."""
+    return _ask(reaches_code_tab, document)
+
+
+def _ask(question, document: dict) -> bool:
     try:
-        return reaches_code_tab(served_gateway(document))
+        return question(served_gateway(document))
     except Exception as e:                      # a stored document may hold any shape
         raise ConfigError(f"the settings can't be read ({type(e).__name__})") from e
 

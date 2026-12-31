@@ -285,7 +285,7 @@ def test_a_form_without_a_base_version_does_not_guess_one(truncate_db):
     with signed_in() as c:
         _import(c, MINIMAL)
         for path in ("policy/start", "policy/lane", "mcp/catalog", "models/add",
-                     "fleet/import"):
+                     "fleet/import", "fleet/start"):
             r = c.post(f"/config/{path}", follow_redirects=False)
             assert "No base version" in unquote(r.headers["location"]), path
     assert _version(2) is None

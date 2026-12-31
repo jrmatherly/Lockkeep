@@ -11,9 +11,12 @@ import yaml
 from tests.conftest import requires_db
 from app.control_plane.fleet import (PERMITTED_POLICY_KEYS, POLICY_KEY_ALIASES,
                                      lane_reach)
+from app.control_plane.model import render_served_block
+from app.control_plane.starter import starter_sections
 from tests.test_fleet import FIXTURE_KEYS, MCP_TEXT, POLICY_TEXT
 from tests.test_policy_routes import seed_active_with_policy, signed_in
 from tests.test_routes import _store_run
+from tests.test_site import plain_doc, seed
 
 AUTH = {"Authorization": "Bearer test-supervisor-token"}
 
@@ -49,13 +52,56 @@ def _publish(c, vid: int) -> None:
     c.post(f"/internal/config/{vid}/report", json={"pod": "p", "ok": True}, headers=AUTH)
 
 
+START = 'action="/config/fleet/start?version='
+
+
 @requires_db
-def test_page_without_a_section_offers_import_only(truncate_db):
+def test_page_without_a_section_offers_the_start_and_the_import(truncate_db):
     seed_active_with_policy()
     with signed_in() as c:
         r = c.get("/config/fleet")
-        assert r.status_code == 200
+        assert r.status_code == 200 and START in r.text
         assert "Import the fleet lane" in r.text and "Grants" not in r.text
+
+
+@requires_db
+def test_the_start_lets_claude_desktop_in(truncate_db):
+    seed_active_with_policy()
+    with signed_in() as c:
+        before = _store_run(lambda s: s.get_active())["document"]
+        assert "desktop" not in render_served_block(before)["policies"][-1]
+        vid = _new_version(c.post("/config/fleet/start", follow_redirects=False))
+        assert START not in c.get(f"/config/fleet?version={vid}").text
+    v = _store_run(lambda s: s.get_version(vid))
+    recommended = starter_sections(before["gateway"])["fleet"]
+    assert v["state"] == "draft" and v["document"] == {**before, "fleet": recommended}
+    assert yaml.safe_load(v["rendered"])["managed"]["policies"][-1]["desktop"] == (
+        recommended["policy"])
+
+
+@requires_db
+def test_the_start_never_replaces_a_section(truncate_db):
+    seed_active_with_policy()
+    with signed_in() as c:
+        vid = _import(c)
+        r = c.post(f"/config/fleet/start?version={vid}", follow_redirects=False)
+    assert "already has a Fleet lane section" in unquote(r.headers["location"])
+    assert _store_run(lambda s: s.get_version(vid + 1)) is None
+
+
+@requires_db
+def test_without_a_policy_section_the_start_leads_to_managed_policy(truncate_db):
+    """The gateway gets the Fleet lane settings only from a version with a policy section."""
+    vid = seed(plain_doc())
+    with signed_in() as c:
+        page = c.get("/config/fleet").text
+        r = c.post("/config/fleet/start", follow_redirects=False)
+        assert START not in page and f'href="/config/policy?version={vid}"' in page
+        assert "Managed policy" in unquote(r.headers["location"])
+        assert _store_run(lambda s: s.get_version(vid + 1)) is None
+        imported = _import(c)                    # with a fleet section, it is still not served
+        page = c.get(f"/config/fleet?version={imported}").text
+    assert f'href="/config/policy?version={imported}"' in page
 
 
 @requires_db

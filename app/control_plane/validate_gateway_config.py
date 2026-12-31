@@ -680,11 +680,16 @@ def _base_settings(d: dict) -> tuple[str, dict]:
     return "cli", {}
 
 
+def serves_desktop(d: dict) -> bool:
+    """Whether the policy for everyone lets Claude Desktop in."""
+    policies = d.get("managed", {}).get("policies")
+    return bool(policies) and isinstance(policies[-1].get("desktop"), dict)
+
+
 def reaches_code_tab(d: dict) -> bool:
     """Whether the gateway offers these Claude Code settings to Claude Desktop's Code tab."""
     name, settings = _base_settings(d)
-    return (name == "code" and bool(settings)
-            and isinstance(d["managed"]["policies"][-1].get("desktop"), dict))
+    return name == "code" and bool(settings) and serves_desktop(d)
 
 
 def _managed(d: dict, refuse, warn) -> None:
