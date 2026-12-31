@@ -10,8 +10,9 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 Intune, on one computer with Windows 11 Pro: the settings arrived. Claude Code 2.1.358 with the file for Linux, in a
 container.
 
-**Not tried yet:** a Remediation, `Remove.ps1` from Intune, a Mac that Intune manages, Claude Code on Windows or a Mac with
-these settings, and Claude Desktop with these files. Start with one device of each kind.
+**Not tried yet:** a Remediation, the [requirement rule](#install-the-apps) that keeps an app back until the settings are
+there, App Control, `Remove.ps1` from Intune, a Mac that Intune manages, Claude Code on Windows or a Mac with these
+settings, and Claude Desktop with these files. Start with one device of each kind.
 
 ## What the files do
 
@@ -111,7 +112,8 @@ Claude Desktop does the same with every setting that the gateway can send.
 
 ## Windows with Intune
 
-Choose one of two ways:
+Choose one of two ways. **Use the Remediation if you have the licence.** A platform script has no
+schedule, so nothing repairs a value that somebody deletes later.
 
 | | Platform script | Remediation |
 |---|---|---|
@@ -139,7 +141,9 @@ Until then, you can't create a script package. Then:
 1. Select **Devices** > **Manage devices** > **Scripts and remediations** > **Create script package**.
 2. In **Settings**, choose `Detect.ps1` as the detection script and `Set.ps1` as the remediation script.
 3. Set the same three options as above.
-4. Assign it, and choose how often it runs.
+4. Assign it to a group with one test device. As the schedule, choose **Hourly** or **Daily**. With **Once**, it repairs
+   nothing later. A device gets a new Remediation after a restart, after a sign-in or within 8 hours.
+5. The result is under the Remediation's **Device status**.
 
 Microsoft's pages have the details: [platform scripts](https://learn.microsoft.com/intune/device-management/tools/run-powershell-scripts-windows)
 and [Remediations](https://learn.microsoft.com/intune/device-management/tools/deploy-remediations).
@@ -168,14 +172,50 @@ describes
 
 ## Install the apps
 
-The files don't install anything. Install the apps after the settings have arrived, and restart an app that was running.
-Use Anthropic's own installers:
+The files don't install anything. **Install the apps after the settings have arrived.** An app that comes first doesn't
+offer the sign-in of your gateway. Restart an app that was running. Use Anthropic's own installers:
 
 - **Claude Desktop on Windows:** Anthropic's
   [scripts and steps for Intune](https://downloads.claude.ai/releases/enterprise/intune/Claude-Intune-README.md).
 - **Claude Desktop on a Mac:** the `.pkg` file from
   [Anthropic's list](https://claude.com/docs/third-party/claude-desktop/installation#install-the-app).
 - **Claude Code:** [every way to install it](https://code.claude.com/docs/en/setup).
+
+### On Windows with Intune
+
+**Let each app wait for the settings.** If you add an app as a **Windows app (Win32)**, give it a
+[requirement rule](https://learn.microsoft.com/intune/app-management/deployment/add-win32#step-3-requirements). Under
+**Requirements** > **Configure additional requirement rules**, select **Add**:
+
+| Field | Value |
+|---|---|
+| **Requirement type** | **Registry** |
+| **Key path** | `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Claude` |
+| **Value name** | `bootstrapUrl` |
+| **Registry key requirement** | The choice for "exists", not a comparison. We haven't checked its exact name |
+| **Associated with a 32-bit app on 64-bit clients** | **No** |
+
+The rule suits both apps, because `Set.ps1` writes the settings for Claude Code before this value. Until the value is
+there, Intune doesn't install the app. We don't know yet what Company Portal shows then.
+
+On a [device with its own policy](#a-device-with-its-own-policy), nothing writes this value before you do step 3 there. Do
+that step also when the device gets only Claude Code, or leave the rule out for it. The rule checks only that a value
+exists, not that it is the address of your gateway.
+
+**Tell people what to expect.** If Intune installs Claude Desktop for the whole computer, somebody who is signed in to
+Windows sees it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
+Company Portal shows a grey placeholder without one.
+
+**Prepare Windows:**
+
+- **Tasks (Cowork) in Claude Desktop** need the Windows feature **Virtual Machine Platform**. Turning it on takes an
+  administrator and a restart. Anthropic names it for tasks only.
+- **Git for Windows** is [optional](https://code.claude.com/docs/en/setup#install-on-native-windows). Without it, Claude
+  Code runs its commands in PowerShell. With it, Claude Code can have both tools. A rule for `Bash` doesn't limit
+  PowerShell, so write a rule for `PowerShell` in both cases.
+- **App Control for Business:** if you enforce it, allow both apps by their publisher. Trust in Intune as a managed
+  installer isn't enough, because it
+  [doesn't cover apps that update themselves](https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/configure-authorized-apps-deployed-with-a-managed-installer#known-limitations-with-managed-installer).
 
 ## Check a device
 
@@ -204,8 +244,16 @@ Use Anthropic's own installers:
 | Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. The warning on **Site** says where to change that, and [Fleet lane](configuration-pages.md#fleet-lane) has the details. Publish the draft, and sign in again. The device needs no new files |
 | Claude Desktop refuses sessions in WSL | On a managed device it does, until `disableWslSessions` is `false` in the [registry](https://claude.com/docs/third-party/claude-desktop/configuration#disablewslsessions). `Set.ps1` leaves this value alone |
 
-Intune shows a script that stopped as failed. To read the reason, open PowerShell (64-bit) on the device as an administrator,
-and run the script. If nothing stops it now, it writes the settings:
+For a platform script, Intune shows only that it failed. For a Remediation, **Device status** can also show what the
+scripts wrote. The full reason is on the device, in
+[the logs](https://learn.microsoft.com/intune/device-management/tools/management-extension-windows#intune-management-extension-logs) under
+`C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`: `AgentExecutor.log` for a platform script, and
+`HealthScripts.log` for a Remediation. To let the device check for work again, restart the service
+`IntuneManagementExtension`. That doesn't help a platform script that has used up its three retries: change it, or delete
+it and add it again.
+
+You can also run the script yourself. Open PowerShell (64-bit) on the device as an administrator. If nothing stops the
+script now, it writes the settings:
 
 ```powershell
 powershell.exe -ExecutionPolicy Bypass -File .\Set.ps1
@@ -227,6 +275,10 @@ its files:
 
 This also turns off WebSearch in all of Claude Desktop. The model and the provider in Claude Desktop don't come from
 **Managed policy**, so **Model pins** don't choose the model there.
+
+**A rule isn't a wall.** `Read(./.env)` stops Claude's own tools for files, but
+[not a script that Claude starts](https://code.claude.com/docs/en/permissions#read-and-edit). A sandbox limits that, and
+on Windows, Claude Code has one only in WSL2.
 
 Anthropic names
 [four conditions](https://code.claude.com/docs/en/claude-apps-gateway-config#apply-code-settings-in-the-code-tab):
