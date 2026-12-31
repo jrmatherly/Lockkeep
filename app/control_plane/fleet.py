@@ -959,8 +959,9 @@ _POLICY_VALUE_CHECKS = {
 }
 
 
-# Registry `remotePolicy: {requiresUserConsent: true}`: a bootstrap that carries one of these
-# asks every device user to approve it. Publishing is not silent, so the page badges them.
+# Registry `remotePolicy: {requiresUserConsent: true}`: Claude Desktop asks a person to approve a
+# bootstrap that carries one of these, and applies none of it before. It trusts them without asking
+# when `bootstrapUrl` comes from device management, as our device files set it.
 USER_CONSENT_KEYS = frozenset({"autoModeRules", "otlpHeadersHelper", "sshClientPath",
                                "sshConfigs"})
 

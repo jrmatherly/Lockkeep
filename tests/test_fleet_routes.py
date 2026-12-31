@@ -527,14 +527,16 @@ def test_json_python_cannot_store_is_a_banner_on_every_json_form(truncate_db, te
 
 
 @requires_db
-def test_a_key_that_prompts_every_user_says_so_on_the_page(truncate_db):
+def test_a_key_that_may_ask_people_says_so_on_the_page(truncate_db):
     from app.control_plane.fleet import USER_CONSENT_KEYS
     seed_active_with_policy()
     with signed_in() as c:
         page = c.get(f"/config/fleet?version={_import(c)}").text
+        assert "asks each user" not in page
+        assert "address doesn&#39;t come from device management" in page
         for key in PERMITTED_POLICY_KEYS:
             row = re.split(rf'<td class="mono" data-label="Key">{key}[ <]', page)[1]
-            assert ("asks each user" in row.split("</tr>")[0]) == (key in USER_CONSENT_KEYS), key
+            assert ("may ask" in row.split("</tr>")[0]) == (key in USER_CONSENT_KEYS), key
 
 
 @requires_db

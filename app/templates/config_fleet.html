@@ -105,7 +105,7 @@
             <td class="mono" data-label="Key">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% elif key in inert_keys %} <span class="badge badge--warning" title="Set, but does nothing on the device: inferenceMaxTokensPerWindow and inferenceTokenWindowHours must BOTH be set &mdash; one alone caps nothing.">inert</span>{% endif %}</td>
             <td data-label="Lane">
               <span class="badge badge--success" title="The gateway and the Office service both serve this key to Claude Desktop">Both lanes</span>
-              {% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}
+              {% if key in consent_keys %} <span class="badge badge--warning" title="Claude Desktop asks a person to approve this key only on a device where the gateway&#39;s address doesn&#39;t come from device management">may ask</span>{% endif %}
             </td>
             <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
@@ -341,7 +341,7 @@
         {% for key in permitted_keys if key not in both_keys %}
           <tr>
             <td class="mono" data-label="Key">{{ key }}{% if key not in policy_json %} <span class="badge">not set</span>{% endif %}</td>
-            <td data-label="Why refused"><span class="mono text-secondary">{{ lane_reach.get(key, 'not yet tested with the gateway') }}</span>{% if key in consent_keys %} <span class="badge badge--warning" title="Publishing this key makes Desktop ask every user to approve it.">asks each user</span>{% endif %}</td>
+            <td data-label="Why refused"><span class="mono text-secondary">{{ lane_reach.get(key, 'not yet tested with the gateway') }}</span>{% if key in consent_keys %} <span class="badge badge--warning" title="Claude Desktop asks a person to approve this key only on a device where the gateway&#39;s address doesn&#39;t come from device management">may ask</span>{% endif %}</td>
             <td data-label="Value (JSON)">
               <form method="post" action="/config/fleet/policy{{ v }}" class="flex-row">
                 <input type="hidden" name="key" value="{{ key }}">
