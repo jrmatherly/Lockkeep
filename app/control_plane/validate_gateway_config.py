@@ -815,14 +815,33 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
 
     sandbox = settings.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("enabled") is True:
+        ask = _get(settings, "permissions", "ask")
+        asks = [str(rule).removesuffix("(*)") for rule in ask] if isinstance(ask, list) else []
+        windows = "on Windows outside of WSL 2"
+        linux = "on Linux and WSL 2 without bubblewrap and socat"
         if sandbox.get("failIfUnavailable") is True:
-            effect = "Claude Code doesn't start on Windows outside of WSL 2"
-        elif sandbox.get("allowUnsandboxedCommands") is False:
-            effect = ("on Windows outside of WSL 2, Bash commands run without the sandbox, and "
-                      "most PowerShell commands don't run")
+            effect = f"Claude Code doesn't start {windows}, or {linux}"
         else:
-            effect = "on Windows outside of WSL 2, commands run without the sandbox"
+            if sandbox.get("allowUnsandboxedCommands") is False:
+                effect = ("Bash commands run without the sandbox, and most PowerShell commands "
+                          "don't run")
+            elif "PowerShell" not in asks:
+                effect = "commands run without the sandbox"
+            elif "Bash" not in asks:
+                effect = ("Bash from Git for Windows runs without the sandbox. PowerShell always "
+                          "asks there")
+            else:
+                effect = "there is no sandbox, and every command asks first"
+            effect = (f"{windows}, {effect}. O{linux[1:]}, commands run without the "
+                      "sandbox too")
         warn(f"{here}.sandbox is on, and {effect}")
+        if sandbox.get("autoAllowBashIfSandboxed") is True:
+            warn(f"{here}.sandbox.autoAllowBashIfSandboxed is on, so Claude can change files in "
+                 "the session's folder without a question, and read any file that no Read rule "
+                 "covers, except in plan mode and auto mode. Claude Code 2.1.353 and later asks "
+                 "each person in a terminal to approve the setting, and exits if they refuse. On "
+                 "Linux and WSL 2, a rule that starts with //**/ covers nothing for these "
+                 "commands")
 
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):

@@ -43,6 +43,11 @@ SECTIONS: dict[str, Section] = {
                            "too. For the rest of Desktop, use disabledBuiltinTools and "
                            "builtinToolPolicy on Fleet lane",
                            None),
+    "protection": Section("Shell commands and secret files", "typed",
+                          "A Read rule stops a command that names the file. It doesn't stop a "
+                          "search of the whole folder, such as grep -r, or a script that somebody "
+                          "approved. Every way to close that has a price, and the switches say "
+                          "which", None),
     "mcp_allowlist": Section("MCP allowlist", "typed",
                              "The MCP servers that people may use in Claude Code. Write "
                              "`url <pattern>` or `name <serverName>`. People can't add others "
@@ -68,9 +73,9 @@ SECTIONS: dict[str, Section] = {
                               "Optional: linux, macos and windows, each with a path in the user's "
                               "home folder", "api_key_helper"),
     "security": Section("20-security (raw)", "json",
-                        "The permission rules, and locks without a field, such as "
-                        "disableAutoMode, allowManagedPermissionRulesOnly, allowManagedHooksOnly "
-                        "and sandbox",
+                        "The permission rules, all of sandbox, and locks without a field, such as "
+                        "disableAutoMode, allowManagedPermissionRulesOnly and "
+                        "allowManagedHooksOnly",
                         "security"),
     "mcp": Section("30-mcp (raw)", "json",
                    "Plugin marketplaces, the full MCP allowlist and disableSideloadFlags", "mcp"),
@@ -81,6 +86,44 @@ SECTIONS: dict[str, Section] = {
 }
 
 
+class Switch(NamedTuple):
+    """Where a choice of on or off is stored in `security`: in the list `part.key` if it has
+    rules, otherwise as a true there."""
+    part: str
+    key: str
+    rules: tuple[str, ...] = ()
+
+
+PROTECTION = {
+    "sandbox": Switch("sandbox", "enabled"),
+    "sandbox_auto": Switch("sandbox", "autoAllowBashIfSandboxed"),
+    "rerun_asks": Switch("permissions", "ask", ("Bash(dangerouslyDisableSandbox:true)",)),
+    "powershell_asks": Switch("permissions", "ask", ("PowerShell",)),
+    "bash_asks": Switch("permissions", "ask", ("Bash",)),
+    "powershell_blocks": Switch("permissions", "deny", (
+        "PowerShell(Select-String *)", "PowerShell(Get-Content *)", "PowerShell(Format-Hex *)",
+        "PowerShell(git grep *)", "PowerShell(git diff --no-index *)")),
+    "desktop_tools": Switch("permissions", "allow", (
+        "mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up")),
+}
+
+# The switches that a template turns on, in the order of the page. It turns off the others of
+# TEMPLATE_SWITCHES. Nothing stores its name.
+TEMPLATE_SWITCHES = ("sandbox", "sandbox_auto", "rerun_asks", "powershell_asks", "bash_asks")
+TEMPLATES = {
+    "Rules only": (),
+    "Sandbox": ("sandbox", "rerun_asks", "powershell_asks"),
+    "Sandbox, fewer questions": ("sandbox", "sandbox_auto", "powershell_asks", "bash_asks"),
+    "Ask before every command": ("powershell_asks", "bash_asks"),
+}
+
+
+def template_of(form: dict[str, str]) -> str:
+    """The template that the switches of the form `protection` match."""
+    on = tuple(f for f in TEMPLATE_SWITCHES if form[f] == "on")
+    return next((name for name, switches in TEMPLATES.items() if switches == on), "Custom")
+
+
 # What each typed form sends.
 FIELDS = {
     "base": ("required_minimum_version", "minimum_version", "auto_updates_channel",
@@ -88,6 +131,7 @@ FIELDS = {
     "model_pins": tuple(f"{fam}_{part}" for fam in (*FAMILIES, "custom")
                         for part in ("model", "name", "description")),
     "permissions": ("ask", "deny"),
+    "protection": tuple(PROTECTION),
     "mcp_allowlist": ("entries",),
     "claude_md": ("text",),
     "lane": ("required_minimum_version", "company_announcements", "resource_attributes",
@@ -112,6 +156,29 @@ def _set_or_remove(node: dict, values: dict[str, str]) -> None:
             node[key] = value.strip()
         else:
             node.pop(key, None)
+
+
+def _is_on(security: dict, switch: Switch) -> bool:
+    part = security.get(switch.part, {})
+    if not switch.rules:
+        return part.get(switch.key) is True
+    stored = [rule.removesuffix("(*)") for rule in part.get(switch.key, [])]    # Bash(*) is Bash
+    return all(rule in stored for rule in switch.rules)
+
+
+def _turn(security: dict, switch: Switch, on: bool) -> None:
+    part = security.setdefault(switch.part, {})
+    value = on
+    if switch.rules:
+        stored = part.get(switch.key, [])
+        value = (stored + [rule for rule in switch.rules if rule not in stored] if on
+                 else [rule for rule in stored if rule.removesuffix("(*)") not in switch.rules])
+    if value:
+        part[switch.key] = value
+    else:
+        part.pop(switch.key, None)
+    if not part:
+        del security[switch.part]
 
 
 def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
@@ -149,6 +216,18 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
         perms = p["security"].setdefault("permissions", {})
         perms["ask"] = _lines(form["ask"])
         perms["deny"] = _lines(form["deny"])
+    elif section == "protection":
+        for field, switch in PROTECTION.items():
+            if form[field] not in ("on", "off"):
+                raise PolicyError(f"{field} may only be on or off")
+            # Only a change is written, so a save keeps the rest, except the false below.
+            if (on := form[field] == "on") != _is_on(p["security"], switch):
+                _turn(p["security"], switch, on)
+        auto = form["sandbox"] == form["sandbox_auto"] == "on"
+        if not auto and "on" in (form["sandbox"], form["bash_asks"]):
+            # Without a stored false, a repository can turn it on, also with a sandbox of its own,
+            # and older versions do it by themselves.
+            p["security"].setdefault("sandbox", {})[PROTECTION["sandbox_auto"].key] = False
     elif section == "mcp_allowlist":
         entries = []
         for n, raw in enumerate(form["entries"].splitlines(), 1):
@@ -219,6 +298,9 @@ def section_form(policy: dict, section: str) -> dict:
     if section == "permissions":
         perms = policy["security"].get("permissions", {})
         return {"ask": "\n".join(perms.get("ask", [])), "deny": "\n".join(perms.get("deny", []))}
+    if section == "protection":
+        return {field: "on" if _is_on(policy["security"], switch) else "off"
+                for field, switch in PROTECTION.items()}
     if section == "mcp_allowlist":
         rows = []
         for e in policy["mcp"].get("allowedMcpServers", []):

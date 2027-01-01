@@ -15,6 +15,7 @@ from app.control_plane.model import (
     render_gateway_yaml,
     sha256_of,
 )
+from app.control_plane.policy.sections import FIELDS, TEMPLATE_SWITCHES, TEMPLATES
 from app.control_plane.store import Store
 from app.main import app
 from tests.conftest import TEST_DB, admin_claims, requires_db, session_cookie
@@ -422,3 +423,46 @@ def test_the_version_diff_shows_the_stored_render_not_a_re_render(truncate_db):
     # otherwise the assertion below would pass for the wrong reason.
     assert "banner" not in desk
     assert "banner" not in page
+
+
+def test_the_switches_for_shell_commands_are_saved_and_name_their_template(truncate_db):
+    vid = seed_active_with_policy()
+
+    def section(version):
+        page = html.unescape(c.get(f"/config/policy?version={version}").text)
+        return page.split("<h2>Shell commands and secret files</h2>")[1].split("</form>")[0]
+
+    def saves(version, **changed):
+        r = c.post(f"/config/policy/protection?version={version}",
+                   data={**dict.fromkeys(FIELDS["protection"], "off"), **changed},
+                   follow_redirects=False)
+        return unquote(r.headers["location"])
+
+    with signed_in() as c:
+        form = section(vid)
+        assert set(re.findall(r'<select[^>]* name="(\w+)"', form)) == set(FIELDS["protection"])
+        # The script joins these names in the order of the page to find the template.
+        assert tuple(re.findall(r'<select[^>]* name="(\w+)"[^>]* data-template-switch', form)
+                     ) == TEMPLATE_SWITCHES
+        assert re.findall(r'<option value="([^"]*)"', form.split("</select>")[0]) == [
+            *map(" ".join, TEMPLATES.values()), "custom"]
+        # Each field has its label and its hint.
+        for field in re.findall(r"<select[^>]*>", form):
+            name, hint = (re.search(rf' {a}="([^"]+)"', field)[1]
+                          for a in ("id", "aria-describedby"))
+            assert f'<label for="{name}">' in form and f'id="{hint}"' in form
+        assert "success=" in saves(vid, sandbox="on", rerun_asks="on",
+                                   powershell_asks="on")
+        assert "match the template <strong>Sandbox</strong>." in section(vid + 1)
+        # A field that showed the wrong value would save it the next time.
+        shown = re.findall(r'<select[^>]* name="(\w+)".*?<option value="(\w+)" selected>',
+                           section(vid + 1), re.S)
+        on = ("sandbox", "rerun_asks", "powershell_asks")
+        assert dict(shown) == {f: "on" if f in on else "off" for f in FIELDS["protection"]}
+        assert "success=" in saves(vid + 1, sandbox="on")
+        assert "match no template (<strong>Custom</strong>)." in section(vid + 2)
+        location = saves(vid, sandbox="CorrectHorseBattery")
+        assert "sandbox may only be on or off" in location and "CorrectHorse" not in location
+    security = _store_run(lambda s: s.get_version(vid + 1))["document"]["policy"]["security"]
+    assert security["sandbox"]["enabled"] is True
+    assert "PowerShell" in security["permissions"]["ask"]

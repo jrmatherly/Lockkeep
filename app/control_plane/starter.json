@@ -7,8 +7,14 @@
     "gateway_env": {},
     "security": {
       "permissions": {
+        "ask": [
+          "PowerShell",
+          "Bash"
+        ],
         "deny": [
           "Read(//**/.env)",
+          "Read(//home/**/.env)",
+          "Read(//root/**/.env)",
           "Read(**/.env)",
           "Read(**/.env.*)",
           "Read(!**/.env.example)",
@@ -33,6 +39,10 @@
           "Read(~/AppData/Roaming/GitHub CLI/**)"
         ],
         "disableBypassPermissionsMode": "disable"
+      },
+      "sandbox": {
+        "enabled": true,
+        "autoAllowBashIfSandboxed": true
       }
     },
     "mcp": {

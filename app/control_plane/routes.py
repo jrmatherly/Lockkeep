@@ -78,7 +78,8 @@ from app.control_plane.mcp import effective_grant, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments, stored_part
 from app.control_plane.policy.sections import (
-    SECTIONS, apply_section, check_complete, section_form)
+    SECTIONS, TEMPLATE_SWITCHES, TEMPLATES, apply_section, check_complete, section_form,
+    template_of)
 from app.control_plane.secret_files import files_used
 from app.control_plane.setup_document import StepError
 from app.control_plane.setup_routes import (
@@ -302,6 +303,8 @@ async def policy_page(request: Request, version: int | None = None,
     return _page(
         request, "config_policy.html", admin, nav="policy", base=base,
         active=active, policy=policy, sections=SECTIONS, forms=forms,
+        protection_templates=TEMPLATES, template_switches=TEMPLATE_SWITCHES,
+        template_of=template_of,
         error=error or None, success=success or None,
     )
 

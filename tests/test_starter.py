@@ -15,7 +15,8 @@ from app.control_plane.model import (
     import_gateway_yaml,
     render_checked,
 )
-from app.control_plane.policy.sections import SECTIONS, apply_section, section_form
+from app.control_plane.policy.sections import (SECTIONS, apply_section, section_form,
+                                               template_of)
 from app.control_plane.policy.validate import REQUIRED
 from app.control_plane.starter import starter_sections
 from app.main import app
@@ -33,12 +34,17 @@ managed:
 """
 
 
-def test_the_starter_with_the_minimal_config_has_no_warnings_from_its_sections():
+def test_the_starter_with_the_minimal_config_has_two_warnings_from_its_sections():
     doc = import_gateway_yaml(MINIMAL)
     before = document_warnings(doc, render_checked(doc))
     assert any("no desktop block" in w for w in before)
     new = attach_policy(doc, **starter_sections({}))
     after = document_warnings(new, render_checked(new))
+    # Both are the price of the template: no sandbox on Windows, no questions inside of one.
+    [windows] = [w for w in after if "there is no sandbox, and every command asks first" in w]
+    [auto] = [w for w in after if "sandbox.autoAllowBashIfSandboxed is on" in w]
+    after.remove(windows)
+    after.remove(auto)
     # Sign-in limits and fail closed belong to the gateway section.
     assert after == [w for w in before if w.startswith(("oidc:", "enforcement:"))]
 
@@ -58,12 +64,19 @@ def test_the_starter_serves_what_the_page_promises():
     # `**/.env` stays too: on Linux, a sandbox path that starts with `/**/` covers nothing.
     assert {"Read(//**/.env)", "Read(**/.env)", "Read(**/.env.*)"} <= set(deny)
     assert "Read(//**/.env.*)" not in deny
+    # Sandboxed commands don't ask, so on Linux these two keep them from .env outside the folder.
+    assert {"Read(//home/**/.env)", "Read(//root/**/.env)"} <= set(deny)
     # A carve-out works only after the rule that it carves from.
     assert deny.index("Read(!**/.env.example)") > deny.index("Read(**/.env.*)")
     # The flag blocks nothing while allowedMcpServers is absent.
     assert cli["allowManagedMcpServersOnly"] is True and cli["allowedMcpServers"] == []
     assert cli["parentSettingsBehavior"] == "merge"
     assert cli["env"] == {}
+    # Bash asks where no sandbox runs: Git for Windows, and commands that leave the sandbox or
+    # that a repository excludes from it.
+    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True}
+    assert cli["permissions"]["ask"] == ["PowerShell", "Bash"]
+    assert template_of(section_form(doc["policy"], "protection")) == "Sandbox, fewer questions"
     # Without the mode, new sessions in the Code tab can change files without asking.
     assert policy["desktop"] == {"builtinToolPolicy": {"Task": "ask"},
                                  "codeDefaultPermissionMode": "manual",

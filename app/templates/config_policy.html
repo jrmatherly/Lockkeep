@@ -31,7 +31,7 @@
   <div class="container__body">
     <p>The base version has <strong>no policy section</strong> yet, so there is nothing to edit here. This adds one to a new draft. Nothing is served until you publish.</p>
     <ul>
-      <li><strong>Claude Code</strong> (terminal and editors): no bypass permissions mode, Claude's file tools can't read common credential files, and a short CLAUDE.md for your organization. <em>Model pins</em> for <span class="mono">haiku</span> and <span class="mono">fable</span> get the first such model in your model list. Without one, they get the newest if the built-in models are on and every provider is Anthropic's API or a proxy for it, without a <span class="mono">models</span> list of its own. Otherwise they stay blank.</li>
+      <li><strong>Claude Code</strong> (terminal and editors): no bypass permissions mode, Claude's file tools can't read common credential files, shell commands run in a sandbox on a Mac, Linux and WSL 2, which each person may have to approve once, and where they can, without asking, change files in the session's folder and read files that no Read rule covers, every shell command outside of a sandbox asks, as on Windows, and a short CLAUDE.md for your organization. <em>Model pins</em> for <span class="mono">haiku</span> and <span class="mono">fable</span> get the first such model in your model list. Without one, they get the newest if the built-in models are on and every provider is Anthropic's API or a proxy for it, without a <span class="mono">models</span> list of its own. Otherwise they stay blank.</li>
       <li><strong>MCP servers in Claude Code</strong>: only those you allow under <em>MCP allowlist</em>. The list starts empty, so servers that people already use stop loading until you add them there. A few built-in ones, such as the IDE's own, aren't covered.</li>
       {% if base.document.fleet %}
       <li><strong>Claude Desktop</strong>: your settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> are kept, and the gateway starts to serve them to Claude Desktop when you publish. Bypass permissions mode is turned off there, unless you already set it.</li>
@@ -70,6 +70,35 @@
       {% elif name == 'permissions' %}
         <div class="form-field"><label for="p-ask">Ask first, one rule per line <span class="mono text-secondary">ask</span></label><textarea id="p-ask" name="ask" rows="8" class="mono">{{ f.ask }}</textarea></div>
         <div class="form-field"><label for="p-deny">Never allow, one rule per line <span class="mono text-secondary">deny</span></label><textarea id="p-deny" name="deny" rows="8" class="mono">{{ f.deny }}</textarea></div>
+      {% elif name == 'protection' %}
+        <p>Claude Code in a terminal or an editor gets these. The Code tab of Claude Desktop gets them only if you choose it under <em>Gateway lane</em>. On a Mac, Claude Desktop has a sandbox of its own there, but can have none if its allowed websites contain <span class="mono">*</span>.</p>
+        {% set fits = template_of(f) %}
+        <p>The saved switches match {% if fits == 'Custom' %}no template (<strong>Custom</strong>){% else %}the template <strong>{{ fits }}</strong>{% endif %}.</p>
+        <div class="form-field" hidden><label for="s-template">Template</label>
+          <select id="s-template" data-switch-template aria-describedby="s-template-hint">
+            {% for text, on in protection_templates.items() %}
+            <option value="{{ on|join(' ') }}"{% if fits == text %} selected{% endif %}>{{ text }}</option>
+            {% endfor %}
+            <option value="custom" disabled{% if fits == 'Custom' %} selected{% endif %}>Custom</option>
+          </select>
+          <div class="form-field__hint" id="s-template-hint">Fills the first five switches. Custom means that they fit no template. The other two work with every template.</div></div>
+        {% for field, label, key, hint in [
+          ('sandbox', 'Run shell commands in a sandbox', 'sandbox.enabled', "On a Mac, Linux and WSL 2, the system keeps commands and scripts from the files that a Read rule covers. People and repositories can exclude commands from it, and those then run without a sandbox, some without a question unless Bash always asks. The price: commands can't write outside of the session's folders and a temporary folder, git init and git config can fail, new websites ask, and tools that need a saved login or their own connection, such as kubectl, aws, docker, gh or Git over SSH, can fail. No effect on Windows outside of WSL 2. Linux needs bubblewrap and socat. Without them, commands run without a sandbox. Where the system forbids namespaces, as in a plain container, every Bash command fails. On Linux and in WSL 2, a rule that starts with //**/ covers nothing in the sandbox, so add one such as Read(//home/**/.env), and commands can't read .env.example either."),
+          ('sandbox_auto', 'Sandboxed commands run without asking', 'sandbox.autoAllowBashIfSandboxed', "Fewer questions where the sandbox runs, also when Bash always asks. In plan mode and auto mode it approves nothing. The price: Claude can change files in the folder, and read any file that no Read rule covers, without asking. Claude Code 2.1.353 and later asks each person in a terminal to approve this setting, and exits if they refuse. It needs the sandbox: when that is off and Bash always asks, a save turns this off too. Off is stored, so that a repository can't turn this on."),
+          ('rerun_asks', 'Retries outside the sandbox always ask', 'permissions.ask', "When the sandbox blocks a command, Claude can try it again outside. Without this, an allow rule or auto mode can approve that without a question. It doesn't cover commands that somebody excluded from the sandbox. Bash always asks covers both, so this isn't needed then. The price: a question for each retry, and claude -p can't run them."),
+          ('powershell_asks', 'PowerShell always asks', 'permissions.ask', "No PowerShell command runs without an approval. The price: a question for every command, and claude -p can't use PowerShell. Whoever approves a command that reads a secret file shows it to Claude."),
+          ('bash_asks', 'Bash always asks', 'permissions.ask', "The same for Bash, which Windows also has with Git for Windows. The price: a question for every command on every system, and claude -p can't use Bash. Where sandboxed commands run without asking, this counts only outside the sandbox, in plan mode and in auto mode."),
+          ('powershell_blocks', 'Block PowerShell commands that get around a Read rule', 'permissions.deny', "Blocks Select-String, Get-Content, Format-Hex, git grep and git diff --no-index in PowerShell, for every file. This is never complete: other commands and scripts can still read the files. Claude's own search tool still works, and keeps to the Read rules."),
+          ('desktop_tools', "Claude Desktop's own tools run without asking", 'permissions.allow', "Stops two needless questions in the Code tab, about the plan and the end of a turn. They come up while allowManagedPermissionRulesOnly is on."),
+        ] %}
+        <div class="form-field"><label for="s-{{ field }}">{{ label }} <span class="mono text-secondary">{{ key }}</span></label>
+          <select id="s-{{ field }}" name="{{ field }}" aria-describedby="s-{{ field }}-hint"{% if field in template_switches %} data-template-switch{% endif %}>
+            {% for value, text in [('on', 'On'), ('off', 'Off')] %}
+            <option value="{{ value }}"{% if f[field] == value %} selected{% endif %}>{{ text }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-field__hint" id="s-{{ field }}-hint">{{ hint }}</div></div>
+        {% endfor %}
       {% elif name == 'mcp_allowlist' %}
         <div class="form-field"><label for="m-e">Servers, one per line</label><textarea id="m-e" name="entries" rows="10" class="mono">{{ f.entries }}</textarea></div>
       {% elif name == 'claude_md' %}
