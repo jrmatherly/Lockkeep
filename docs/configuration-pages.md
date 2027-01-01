@@ -455,8 +455,8 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 
   Anthropic says that `permissions.defaultMode` can set the start mode too. On Managed policy, it didn't change the Code
   tab in our tests, even when those settings went there. Anthropic's reference doesn't list `codeDefaultPermissionMode`,
-  so test it on your version, and again after an update of Claude Desktop. It worked with 20.12914 on Windows and on a
-  Mac, both with Auto mode turned off.
+  so test it on your version, and again after an update of Claude Desktop. It worked with 20.12914 on Windows, both
+  with Auto mode available and with it turned off. On a Mac, we tested it only with Auto mode turned off.
 - **`disabledBuiltinTools`**: a rule with a relative path, such as `Read(**/.env)`, covers only the project
   folder in the Code tab. For Cowork tasks too, start the path with `//`, as in `Read(//**/.env)`, and test this
   on your version.
