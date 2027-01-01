@@ -396,6 +396,14 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   time. If people already use Claude Desktop with this gateway, **Start with recommended settings** keeps the ID that you
   have, and adds none if you have none. To add one yourself, make it with `uuidgen` and save it here. What people already
   have in Claude Desktop may stay behind then, so do it early.
+- **`claudeAiImport`** lets people
+  [bring earlier chats and projects into Claude Desktop](https://claude.com/docs/third-party/claude-desktop/configuration#claudeaiimport).
+  `enabled` turns the import on. `exportEnabled` adds the export, and does nothing without `enabled`. `bannerBehavior`
+  is `off`, `detect` or `show`.
+  `automatic3pImport` is for a deployment ID that you add later, and works without `enabled`.
+  `allowedOrganizationUuids` limits `enabled` to people who sign in to one of these claude.ai organizations, and
+  [turns off the import from a file](https://claude.com/docs/third-party/claude-desktop/import). An empty list allows
+  none. To set no limit, leave the field out: the console refuses `null`.
 - **`builtinToolPolicy`**: `ask` prompts in every permission mode, Auto mode included. In a Cowork
   task, `ask` on a tool that works with files may block the tool instead, so test this on your version. This
   isn't a security boundary, because Claude can often do the same thing through the shell. To be asked about

@@ -253,7 +253,8 @@ PERMITTED_POLICY_KEYS = _GROUP6_KEYS | frozenset({
     #     `required` only from 1.49585.0 -- earlier versions read it as `disabled`
     #     and fall back to browser sign-in, the OPPOSITE posture (vendor connectors-m365.md).
     #     The gateway takes `required` from 2.1.281; 2.1.272 refuses to boot with it.
-    #   claudeAiImport                {enabled, automatic3pImport, exportEnabled, bannerBehavior};
+    #   claudeAiImport                {enabled, automatic3pImport, exportEnabled, bannerBehavior,
+    #     allowedOrganizationUuids};
     #     a NEW inbound data path (claude.ai history onto the device), so decide before you
     #     publish it.
     #   relaunchEnforcementHours / configRecheckIntervalMinutes  how soon a change reaches a
@@ -409,18 +410,29 @@ def _one_of(*values: str):
 # The one boolean row, shared by every boolean key (a plain tuple, so sharing is safe).
 _BOOL = (lambda v: isinstance(v, bool),
          "must be true or false")
-_IMPORT_KEYS = {"enabled", "automatic3pImport", "exportEnabled", "bannerBehavior"}
+_IMPORT_KEYS = {"enabled", "automatic3pImport", "exportEnabled", "bannerBehavior",
+                "allowedOrganizationUuids"}
+_UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _uuids(v) -> bool:
+    """The gateway refuses the whole config for one entry that isn't a UUID with its dashes."""
+    return isinstance(v, list) and all(isinstance(i, str) and _UUID.fullmatch(i) for i in v)
 
 
 def _claude_ai_import(v) -> bool:
-    """claudeAiImport is ONE object key (vendor import page): three booleans and a
-    bannerBehavior enum, every field optional, the vendor default for each boolean false.
+    """claudeAiImport is ONE object key (vendor import page): three booleans, a
+    bannerBehavior enum and a list of organization UUIDs, every field optional, the vendor
+    default for each boolean false. A null list is refused: the gateway drops it, which would
+    leave the import open to every organization.
     NARROWER THAN THE REGISTRY ON PURPOSE: Desktop 1.52386.0 also carries url / oauthIssuer /
     oauthClientId (undocumented, user-consent-gated, all three together = a remote pull of
     claude.ai history onto the device). An undocumented inbound OAuth path is refused; so is
     `{}`, a no-op value."""
     return (isinstance(v, dict) and bool(v) and set(v) <= _IMPORT_KEYS
-            and all(isinstance(v[k], bool) for k in v if k != "bannerBehavior")
+            and all(isinstance(v[k], bool)
+                    for k in v.keys() - {"bannerBehavior", "allowedOrganizationUuids"})
+            and _uuids(v.get("allowedOrganizationUuids", []))
             and v.get("bannerBehavior", "off") in ("off", "detect", "show"))
 
 
@@ -906,8 +918,9 @@ _POLICY_VALUE_CHECKS = {
     # Vendor: a non-empty value it does not recognise (e.g. "Standard") is read as off.
     "desktopHome": (lambda v: v in ("standard", "off"), 'must be "standard" or "off"'),
     "claudeAiImport": (_claude_ai_import,
-                       "must be an object of enabled/automatic3pImport/exportEnabled booleans "
-                       'and bannerBehavior "off"|"detect"|"show" (at least one field)'),
+                       "must be an object of enabled/automatic3pImport/exportEnabled booleans, "
+                       'bannerBehavior "off"|"detect"|"show", and allowedOrganizationUuids a '
+                       "list of UUIDs (at least one field)"),
     "relaunchEnforcementHours": (_int_between(0, 336),
                                  "must be a whole number of hours 0-336 (0 = restart at once)"),
     "configRecheckIntervalMinutes": (_int_between(2, 30),
