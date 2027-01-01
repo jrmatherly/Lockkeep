@@ -1283,7 +1283,10 @@ def test_bypass_mode_can_not_be_the_starting_mode(settings):
 def test_desktop_s_starting_mode_is_one_that_desktop_knows():
     where = ("managed", "policies", -1, "desktop", "codeDefaultPermissionMode")
     for mode in ("manual", "acceptEdits", "plan", "auto", "dontAsk"):
-        assert v.validate_text(changed(FULL, put(*where, mode))) == []
+        text = changed(FULL, put(*where, mode))
+        assert v.validate_text(text) == []
+        warned = [w for w in v.warn_text(text) if "desktop.codeDefaultPermissionMode" in w]
+        assert len(warned) == (mode in ("acceptEdits", "auto")), mode
     for mode in ("bypassPermissions", "BypassPermissions", "bypassPermissions ", "default", "",
                  ["bypassPermissions"], None):
         assert any("desktop.codeDefaultPermissionMode may only be manual, acceptEdits, plan, auto,"

@@ -905,8 +905,12 @@ def _desktop(base: dict, here: str, refuse, warn) -> None:
         return
     for key in sorted(DESKTOP_REFUSED & set(desktop)):
         refuse(f"{here} desktop.{key} stops the gateway from starting; the gateway sets it itself")
-    if desktop.get("codeDefaultPermissionMode", "manual") not in DESKTOP_MODES:
+    mode = desktop.get("codeDefaultPermissionMode", "manual")
+    if mode not in DESKTOP_MODES:
         refuse(f"{here} desktop.codeDefaultPermissionMode may only be {', '.join(DESKTOP_MODES)}")
+    elif mode in ("acceptEdits", "auto"):
+        warn(f"{here} desktop.codeDefaultPermissionMode is {mode}, so new sessions in the Code "
+             "tab change files without asking")
     tools = desktop.get("builtinToolPolicy", {})
     if not isinstance(tools, dict) or any(p not in TOOL_POLICIES for p in tools.values()):
         refuse(f"{here} desktop.builtinToolPolicy must map tool names to allow or ask")

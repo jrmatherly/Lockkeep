@@ -57,6 +57,7 @@
       "builtinToolPolicy": {
         "Task": "ask"
       },
+      "codeDefaultPermissionMode": "manual",
       "disableBypassPermissionsMode": true
     },
     "mcp": {
