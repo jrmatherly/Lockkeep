@@ -47,6 +47,26 @@
     update();
   });
 
+  // Managed policy: a template turns the switches of its form on or off, and a changed switch shows
+  // the template that fits. The value of an option is the names of the switches that are on.
+  var template = document.querySelector("[data-switch-template]");
+  if (template) {
+    var switches = Array.from(template.form.querySelectorAll("[data-template-switch]"));
+    var showTemplate = function () {
+      template.value = switches.filter(function (s) { return s.value === "on"; })
+        .map(function (s) { return s.name; }).join(" ");
+      if (template.selectedIndex === -1) template.value = "custom";
+    };
+    template.addEventListener("change", function () {
+      var on = template.value.split(" ");
+      switches.forEach(function (s) { s.value = on.includes(s.name) ? "on" : "off"; });
+    });
+    switches.forEach(function (s) { s.addEventListener("change", showTemplate); });
+    window.addEventListener("pageshow", showTemplate);   // Back restores the switches without an event
+    showTemplate();
+    template.closest(".form-field").hidden = false;
+  }
+
   // Setup: ask every 2 seconds whether the gateway has tried the answers, then show the result.
   // With a state in data-setup-wait, wait until every replica runs the active version, or until
   // the state changes.

@@ -15,7 +15,8 @@ from app.control_plane.model import (
     import_gateway_yaml,
     render_checked,
 )
-from app.control_plane.policy.sections import SECTIONS, apply_section, section_form
+from app.control_plane.policy.sections import (SECTIONS, apply_section, section_form,
+                                               template_of)
 from app.control_plane.policy.validate import REQUIRED
 from app.control_plane.starter import starter_sections
 from app.main import app
@@ -33,12 +34,15 @@ managed:
 """
 
 
-def test_the_starter_with_the_minimal_config_has_no_warnings_from_its_sections():
+def test_the_starter_with_the_minimal_config_has_one_warning_from_its_sections():
     doc = import_gateway_yaml(MINIMAL)
     before = document_warnings(doc, render_checked(doc))
     assert any("no desktop block" in w for w in before)
     new = attach_policy(doc, **starter_sections({}))
     after = document_warnings(new, render_checked(new))
+    # Without a sandbox on Windows, the recommended settings can't do more there.
+    [windows] = [w for w in after if "Bash from Git for Windows runs without the sandbox" in w]
+    after.remove(windows)
     # Sign-in limits and fail closed belong to the gateway section.
     assert after == [w for w in before if w.startswith(("oidc:", "enforcement:"))]
 
@@ -64,6 +68,10 @@ def test_the_starter_serves_what_the_page_promises():
     assert cli["allowManagedMcpServersOnly"] is True and cli["allowedMcpServers"] == []
     assert cli["parentSettingsBehavior"] == "merge"
     assert cli["env"] == {}
+    # A repository could turn it on, and Claude could leave the sandbox without asking.
+    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": False}
+    assert cli["permissions"]["ask"] == ["Bash(dangerouslyDisableSandbox:true)", "PowerShell"]
+    assert template_of(section_form(doc["policy"], "protection")) == "Sandbox"
     # Without the mode, new sessions in the Code tab can change files without asking.
     assert policy["desktop"] == {"builtinToolPolicy": {"Task": "ask"},
                                  "codeDefaultPermissionMode": "manual",

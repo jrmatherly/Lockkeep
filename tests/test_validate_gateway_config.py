@@ -1374,3 +1374,40 @@ def sandbox_warnings(sandbox):
 def test_a_sandbox_says_what_it_does_on_windows(sandbox, text):
     found = [w for w in sandbox_warnings(sandbox) if "sandbox" in w]
     assert len(found) == (text is not None) and all(text in w for w in found)
+
+
+NO_BWRAP = "On Linux and WSL 2 without bubblewrap and socat, commands run without the sandbox too"
+
+
+@pytest.mark.parametrize("ask,text", [
+    (["Bash"], "on Windows outside of WSL 2, commands run without the sandbox. "),
+    (["PowerShell(git *)"], "on Windows outside of WSL 2, commands run without the sandbox. "),
+    (["PowerShell"], "on Windows outside of WSL 2, Bash from Git for Windows runs without the "
+                     "sandbox. PowerShell always asks there. "),
+    (["Bash", "PowerShell"], "on Windows outside of WSL 2, there is no sandbox, and every command "
+                             "asks first. "),
+    (["Bash(*)", "PowerShell(*)"], "there is no sandbox, and every command asks first. "),
+])
+def test_a_sandbox_says_what_is_left_when_shells_always_ask(ask, text):
+    warnings = v.warn_text(changed(FULL, put(*CLI, "sandbox", {"enabled": True}),
+                                   put(*CLI, "permissions", "ask", ask)))
+    [found] = [w for w in warnings if "sandbox" in w]
+    assert text + NO_BWRAP in found
+
+
+def test_a_sandbox_that_must_start_names_linux_too():
+    [found] = [w for w in sandbox_warnings({"enabled": True, "failIfUnavailable": True})
+               if "sandbox" in w]
+    assert "or on Linux and WSL 2 without bubblewrap and socat" in found and NO_BWRAP not in found
+
+
+@pytest.mark.parametrize("sandbox,warned", [
+    ({"enabled": True, "autoAllowBashIfSandboxed": True}, True),
+    ({"enabled": True, "autoAllowBashIfSandboxed": False}, False),
+    ({"enabled": True}, False),
+    ({"autoAllowBashIfSandboxed": True}, False),
+])
+def test_sandboxed_commands_that_do_not_ask_warn(sandbox, warned):
+    found = [w for w in sandbox_warnings(sandbox) if "autoAllowBashIfSandboxed" in w]
+    assert len(found) == warned
+    assert all("change files in the session's folder without a question" in w for w in found)

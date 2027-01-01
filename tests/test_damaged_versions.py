@@ -21,6 +21,7 @@ FORM = {**entry_form(name="a", label="b"), **INFERENCE_FORM, **ORG, "key": "disa
         "grants": "[]", "models_json": "[]", "mcp_json": MCP_TEXT, "policy_json": POLICY_TEXT,
         "yaml": MINIMAL.read_text(), "json": "{}"}
 FORM |= {field: "" for fields in FIELDS.values() for field in fields} | {"settings_under": "cli"}
+FORM |= dict.fromkeys(FIELDS["protection"], "off")
 SAVES = sorted(r.path.replace("{section}", section) for r in router.routes
                if "POST" in r.methods and "{version_id}" not in r.path
                for section in (("security", *FIELDS) if "{section}" in r.path else ("",)))

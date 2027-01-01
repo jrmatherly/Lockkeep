@@ -314,9 +314,10 @@ its files:
 This also turns off WebSearch in all of Claude Desktop. The model and the provider in Claude Desktop don't come from
 **Managed policy**, so **Model pins** don't choose the model there.
 
-**A rule isn't a wall.** `Read(./.env)` stops Claude's own tools for files, but
-[not a script that Claude starts](https://code.claude.com/docs/en/permissions#read-and-edit). A sandbox limits that, if you
-turn it on. On Windows, Claude Code has one only in WSL2.
+**A rule isn't a wall.** `Read(./.env)` stops Claude's own tools for files, but not a search of the whole folder in a
+shell, nor a script that somebody approves. On **Managed policy**,
+[Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) has the switches for that, and
+what each one costs.
 
 For your rules to reach the Code tab, Anthropic names
 [four conditions](https://code.claude.com/docs/en/claude-apps-gateway-config#apply-code-settings-in-the-code-tab):

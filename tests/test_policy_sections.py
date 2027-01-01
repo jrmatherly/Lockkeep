@@ -9,7 +9,8 @@ from collections import defaultdict
 import pytest
 
 from app.control_plane.policy.fragments import PolicyError
-from app.control_plane.policy.sections import SECTIONS, apply_section, section_form
+from app.control_plane.policy.sections import (SECTIONS, TEMPLATES, apply_section, section_form,
+                                               template_of)
 from app.control_plane.policy.validate import validate_policy
 from tests.test_policy_merge import policy_with_lane
 
@@ -145,3 +146,117 @@ def test_the_raw_base_section_sets_what_no_form_has():
     saved = apply_section(policy, "base_raw", {"json": json.dumps(value)})
     assert saved["base"] == value and saved == {**policy, "base": value}
     assert json.loads(section_form(saved, "base_raw")["json"]) == value
+
+
+READ = "Read(**/.env)"
+BLOCKS = ["PowerShell(Select-String *)", "PowerShell(Get-Content *)", "PowerShell(Format-Hex *)",
+          "PowerShell(git grep *)", "PowerShell(git diff --no-index *)"]
+RERUN = "Bash(dangerouslyDisableSandbox:true)"
+DESKTOP_TOOLS = ["mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up"]
+
+
+def with_security(**security) -> dict:
+    return {**policy_with_lane(), "security": security}
+
+
+def switched(policy: dict, **changed: str) -> dict:
+    """The security part after a save of the switches, which changes nothing else."""
+    out = apply_section(policy, "protection", {**section_form(policy, "protection"), **changed})
+    validate_policy(out)
+    assert {**out, "security": policy["security"]} == policy
+    return out["security"]
+
+
+@pytest.mark.parametrize("name, security", [
+    ("Rules only", {"permissions": {"deny": [READ]}}),
+    ("Sandbox", {"permissions": {"deny": [READ], "ask": [RERUN, "PowerShell"]},
+                 "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": False}}),
+    ("Sandbox, fewer questions", {
+        "permissions": {"deny": [READ], "ask": ["PowerShell", "Bash"]},
+        "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True}}),
+    ("Ask before every command", {"permissions": {"deny": [READ], "ask": ["PowerShell", "Bash"]}}),
+])
+def test_each_template_round_trips_through_the_form(name, security):
+    rules_only = with_security(permissions={"deny": [READ]})
+    off = section_form(rules_only, "protection")
+    assert set(off.values()) == {"off"}
+    form = {**off, **dict.fromkeys(TEMPLATES[name], "on")}
+    saved = {**rules_only, "security": switched(rules_only, **form)}
+    assert saved["security"] == security
+    assert section_form(saved, "protection") == form and template_of(form) == name
+    assert switched(saved, **off) == rules_only["security"]
+
+
+def test_a_mix_that_fits_no_template_is_custom():
+    form = section_form(with_security(sandbox={"enabled": True}), "protection")
+    assert form["sandbox"] == "on" and template_of(form) == "Custom"
+    # The other two switches work with any template.
+    assert template_of({**form, "rerun_asks": "on", "powershell_asks": "on",
+                        "powershell_blocks": "on", "desktop_tools": "on"}) == "Sandbox"
+
+
+def test_a_sandbox_that_asks_stores_it_so_that_a_repository_cannot_change_it():
+    policy = with_security(sandbox={"enabled": True})
+    assert switched(policy) == {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": False}}
+    on = {"enabled": True, "autoAllowBashIfSandboxed": True}
+    assert switched(policy, sandbox_auto="on") == {"sandbox": on}
+    assert switched(with_security(sandbox=on), sandbox_auto="off") == switched(policy)
+
+
+def test_a_rule_for_the_whole_tool_may_end_in_a_star():
+    policy = with_security(permissions={"ask": ["PowerShell(*)", "Bash(*)", "Bash(ls *)"]})
+    form = section_form(policy, "protection")
+    assert template_of(form) == "Ask before every command"
+    assert switched(policy) == policy["security"]
+    assert switched(policy, powershell_asks="off", bash_asks="off") == {
+        "permissions": {"ask": ["Bash(ls *)"]}}
+
+
+FULL_SECURITY = {
+    "allowManagedHooksOnly": True,
+    "permissions": {"ask": ["Bash(git push *)", RERUN, "PowerShell", "Bash", "WebFetch"],
+                    "deny": [READ, *BLOCKS, "WebSearch"],
+                    "allow": ["Bash(ls)", *DESKTOP_TOOLS, "Glob"]},
+    "sandbox": {"network": {"allowedDomains": ["example.com"]}, "enabled": True,
+                "autoAllowBashIfSandboxed": True}}
+
+
+@pytest.mark.parametrize("field, parent, key, left", [
+    ("sandbox", "sandbox", "enabled", None),
+    ("sandbox_auto", "sandbox", "autoAllowBashIfSandboxed", False),
+    ("rerun_asks", "permissions", "ask", ["Bash(git push *)", "PowerShell", "Bash", "WebFetch"]),
+    ("powershell_asks", "permissions", "ask", ["Bash(git push *)", RERUN, "Bash", "WebFetch"]),
+    ("bash_asks", "permissions", "ask", ["Bash(git push *)", RERUN, "PowerShell", "WebFetch"]),
+    ("powershell_blocks", "permissions", "deny", [READ, "WebSearch"]),
+    ("desktop_tools", "permissions", "allow", ["Bash(ls)", "Glob"]),
+])
+def test_a_switch_that_goes_off_removes_only_its_own(field, parent, key, left):
+    policy = with_security(**FULL_SECURITY)
+    assert set(section_form(policy, "protection").values()) == {"on"}
+    rest = {k: v for k, v in FULL_SECURITY[parent].items() if k != key}
+    assert switched(policy, **{field: "off"}) == {
+        **FULL_SECURITY, parent: rest if left is None else {**rest, key: left}}
+
+
+def test_a_switch_that_goes_on_adds_only_the_missing_rules_at_the_end():
+    policy = with_security(permissions={"deny": [BLOCKS[1], READ]}, sandbox={"enabled": False})
+    assert switched(policy, powershell_blocks="on", sandbox="on") == {
+        "permissions": {"deny": [BLOCKS[1], READ, BLOCKS[0], *BLOCKS[2:]]},
+        "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": False}}
+
+
+@pytest.mark.parametrize("security", [
+    {}, FULL_SECURITY, {"permissions": {"ask": [], "deny": BLOCKS[:3]}},
+    {"sandbox": {}}, {"sandbox": {"enabled": False, "autoAllowBashIfSandboxed": False}}])
+def test_a_save_of_the_switches_without_a_change_keeps_the_policy(security):
+    assert switched(with_security(**security)) == security
+
+
+@pytest.mark.parametrize("value", ["", "ON", "CorrectHorseBattery"])
+def test_a_switch_takes_only_on_or_off(value):
+    policy = with_security()
+    form = section_form(policy, "protection")
+    for field in form:
+        with pytest.raises(PolicyError) as e:
+            apply_section(policy, "protection", {**form, field: value})
+        assert str(e.value) == f"{field} may only be on or off"
