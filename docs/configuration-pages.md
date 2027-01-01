@@ -399,7 +399,8 @@ What to know for each system:
 
 - **Windows** has no sandbox for Claude Code outside of WSL 2, so there a person's approval is the protection. With Git
   for Windows, Bash runs without a sandbox too: choose **Sandbox, fewer questions**, or turn on **Bash always asks**. For
-  work with secret files, WSL 2 is the stronger choice.
+  work with secret files, WSL 2 is the stronger choice. While the sandbox is on, Claude Code there says "Sandbox
+  disabled" at each start.
 - **Linux and WSL 2** need the packages `bubblewrap` and `socat`. Without them, Claude Code says "Sandbox disabled" when it
   starts and runs every command without the sandbox. On Ubuntu,
   [AppArmor can stop it too](https://code.claude.com/docs/en/sandbox-troubleshooting). In a container that may not create
@@ -424,8 +425,9 @@ No setting replaces this: keep secret files out of the folders that people open 
 [where their account can't read them](https://claude.com/docs/third-party/claude-desktop/code-sandbox). A hook that hides
 the values of `.env` files is possible, but it needs a script on every device, and parts of a value still get through.
 
-An existing version changes only when you save this section. The sandbox was tried on a Mac and in a Linux container, not
-in WSL 2. The PowerShell blocks, and **Bash always asks** with Git for Windows, weren't tried on Windows yet.
+An existing version changes only when you save this section. Both sandbox templates were tried on a Mac and on Windows,
+in a terminal and in the Code tab, and in a Linux container. The PowerShell blocks were tried in a terminal on Windows.
+Not tried: WSL 2, auto mode, and Windows with Git for Windows.
 
 ## MCP catalog
 
