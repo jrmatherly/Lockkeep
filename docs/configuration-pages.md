@@ -398,21 +398,24 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
 
   To add one yourself, make the ID with `uuidgen`, or with `[guid]::NewGuid()` in PowerShell. Then:
 
-  1. Decide what may come along. Claude Desktop copies what people already have without asking, also their memory,
-     their uploaded plugins and their scheduled tasks, which run if they were on. To keep tasks out of Auto mode, set
-     `autoModeEnabled` to `false`. To leave the plugins out, set `userPluginUploadsEnabled` to `false`.
-  2. Save the ID here, in double quotes.
-  3. On the draft that follows, set `claudeAiImport` to `{"automatic3pImport": true}`. Without it, everything stays
-     behind.
-  4. Publish only this last draft. It has all the changes.
+  1. Update Claude Desktop to 5.11492.0 or later on every device. Older versions copy less or nothing, and
+     [a later update brings back little of it](https://claude.com/docs/third-party/claude-desktop/admin-console-migration#devices-that-migrated-on-an-earlier-release).
+  2. Decide what may come along. Claude Desktop copies without asking. The copy includes people's memory, saved skills,
+     uploaded plugins, folders that Claude can then read and change, and scheduled tasks, which run if they were on.
+     To keep tasks out of Auto mode, set `autoModeEnabled` to `false`. To leave the plugins out, set
+     `userPluginUploadsEnabled` to `false`. Both settings also limit what people do later, and the plugins don't follow
+     when you allow uploads again.
+  3. Save the ID here, in double quotes.
+  4. On the draft that follows, set `claudeAiImport` to `{"automatic3pImport": true}`. Without it, nothing comes along by
+     itself.
+  5. Publish only this last draft. It has all the changes.
 
   If you wrote the `managed` block yourself, put these keys into its `desktop` part instead.
 
   Claude Desktop then
   [copies the earlier sessions](https://claude.com/docs/third-party/claude-desktop/import#automatic-import-of-earlier-third-party-sessions)
   to the new ID, shortly after it starts. Each computer copies only once, so don't try it with another ID first. What
-  people make after an ID is set isn't copied, so this doesn't help you change an ID. Versions before 5.11492.0 bring
-  less, and no version brings
+  people make after an ID is set isn't copied, so this doesn't help you change an ID. No version brings
   [everything](https://claude.com/docs/third-party/claude-desktop/admin-console-migration#what-is-not-migrated).
 - **`claudeAiImport`** lets people
   [bring earlier chats and projects into Claude Desktop](https://claude.com/docs/third-party/claude-desktop/configuration#claudeaiimport).

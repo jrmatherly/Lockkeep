@@ -18,8 +18,9 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
   and the Code tab.
 - Claude Code 2.1.358 with the file for Linux, in a container.
 
-**Not tried yet:** apps that Intune installs as **Required** (ours were **Available** in Company Portal), App Control,
-`Remove.ps1` from Intune, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop, the files for
+**Not tried yet:** apps that Intune installs as **Required** (on Windows, ours were **Available** in Company Portal), apps
+that Intune installs on a Mac (we installed them by hand), App Control, `Remove.ps1` from Intune, taking the profile away
+from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop, the files for
 [only this gateway](#allow-only-this-gateway) with Claude Desktop, and
 [your rules in the Code tab](#let-your-rules-reach-the-code-tab). Start with one device of each kind.
 
@@ -377,10 +378,10 @@ again.
 - **Windows:** replace the script in Intune. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. The new `Set.ps1`
   replaces its own earlier values.
 - **Mac:** edit the same Intune policy, choose the new file and keep the **Custom configuration profile name**, because
-  Intune makes the profile's identifier from it. The Mac then replaces the profile. If only other settings changed,
-  people stay signed in. After a change of the DNS prefix, the identifiers inside our file are others, and we don't know
-  whether a new file is enough. To be safe, unassign the old policy, wait until the profile is gone, and create a new
-  policy.
+  Intune makes the profile's identifier from it. The Mac then replaces the profile. When we added one setting for
+  Claude Code, people stayed signed in. After a change of the DNS prefix, the identifiers inside our file are others, and
+  we don't know whether a new file is enough. To be safe, unassign the old policy, wait until the profile is gone, and
+  create a new policy.
 - **Linux:** replace the file.
 
 ## Take the settings away
