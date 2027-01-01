@@ -1188,7 +1188,8 @@ def test_claude_ai_import_is_a_bounded_object():
     for bad in ({}, {"enabled": "false"}, {"extra": True},
                 {"bannerBehavior": "off", "enabled": 1}, [], True,
                 *({"enabled": True, "allowedOrganizationUuids": ids} for ids in (
-                    "00000000-0000-4000-8000-0000000000aa", ["example"], [1], [""], None,
+                    "00000000-0000-4000-8000-0000000000aa", ["example"], [1], [""], None, "", {},
+                    ["00000000-0000-4000-8000-0000000000aa", "example"],
                     ["000000000000400080000000000000aa"],
                     ["00000000-0000-4000-8000-0000000000aa\n"]))):
         f["policy"]["claudeAiImport"] = bad
