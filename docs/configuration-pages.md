@@ -394,8 +394,16 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   one](https://claude.com/docs/third-party/claude-desktop/configuration#deploymentorganizationuuid). The setup and
   **Start with recommended settings** make one from the gateway's address when they let Claude Desktop in for the first
   time. If people already use Claude Desktop with this gateway, **Start with recommended settings** keeps the ID that you
-  have, and adds none if you have none. To add one yourself, make it with `uuidgen` and save it here. What people already
-  have in Claude Desktop may stay behind then, so do it early.
+  have, and adds none if you have none. To add one yourself, make it with `uuidgen` and save it here, in double quotes. Then
+  set `claudeAiImport` to `{"automatic3pImport": true}` on the draft that follows, and publish only that one. Claude
+  Desktop then
+  [copies what people already have](https://claude.com/docs/third-party/claude-desktop/import#automatic-import-of-earlier-third-party-sessions)
+  to the new ID, shortly after it starts. Without that setting, it stays behind. Each computer copies only once, so
+  don't try it with another ID first. What people make after an ID is set isn't copied, so this doesn't help you change
+  an ID. Versions before 5.11492.0 bring less, and no version brings
+  [everything](https://claude.com/docs/third-party/claude-desktop/admin-console-migration#what-is-not-migrated).
+  The copy doesn't ask. It includes memory, scheduled tasks, which run if they were on, and uploaded plugins. To keep
+  tasks out of Auto mode or plugins out, first set `autoModeEnabled` or `userPluginUploadsEnabled` to `false`.
 - **`claudeAiImport`** lets people
   [bring earlier chats and projects into Claude Desktop](https://claude.com/docs/third-party/claude-desktop/configuration#claudeaiimport).
   `enabled` turns the import on. `exportEnabled` adds the export, and does nothing without `enabled`. `bannerBehavior`
