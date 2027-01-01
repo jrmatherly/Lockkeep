@@ -55,7 +55,7 @@ def test_the_starter_serves_what_the_page_promises():
     assert {"Read(~/.ssh/**)", "Read(**/.git-credentials)", "Read(~/.git-credentials)",
             "Read(~/.config/git/credentials)"} <= set(deny)
     # The same holds for .env. `.env.*` keeps the short form: `!` can't carve from a `//` rule.
-    # `**/.env` stays too: in the sandbox on Linux, a path that starts with `/**/` covers nothing.
+    # `**/.env` stays too: on Linux, a sandbox path that starts with `/**/` covers nothing.
     assert {"Read(//**/.env)", "Read(**/.env)", "Read(**/.env.*)"} <= set(deny)
     assert "Read(//**/.env.*)" not in deny
     # A carve-out works only after the rule that it carves from.
