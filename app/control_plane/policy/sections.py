@@ -223,12 +223,10 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
             # Only a change is written, so a save keeps the rest, except the false below.
             if (on := form[field] == "on") != _is_on(p["security"], switch):
                 _turn(p["security"], switch, on)
-        if form["sandbox_auto"] == "off":
-            # Without a stored false, a repository can turn it on, and older versions do it.
-            if form["sandbox"] == "on":
-                p["security"]["sandbox"][PROTECTION["sandbox_auto"].key] = False
-            elif _is_on(policy["security"], PROTECTION["sandbox"]):
-                _turn(p["security"], PROTECTION["sandbox_auto"], False)
+        if form["sandbox_auto"] == "off" and "on" in (form["sandbox"], form["bash_asks"]):
+            # Without a stored false, a repository can turn it on, also with a sandbox of its own,
+            # and older versions do it by themselves.
+            p["security"].setdefault("sandbox", {})[PROTECTION["sandbox_auto"].key] = False
     elif section == "mcp_allowlist":
         entries = []
         for n, raw in enumerate(form["entries"].splitlines(), 1):

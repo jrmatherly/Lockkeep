@@ -174,7 +174,8 @@ def switched(policy: dict, **changed: str) -> dict:
     ("Sandbox, fewer questions", {
         "permissions": {"deny": [READ], "ask": ["PowerShell", "Bash"]},
         "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True}}),
-    ("Ask before every command", {"permissions": {"deny": [READ], "ask": ["PowerShell", "Bash"]}}),
+    ("Ask before every command", {"permissions": {"deny": [READ], "ask": ["PowerShell", "Bash"]},
+                                  "sandbox": {"autoAllowBashIfSandboxed": False}}),
 ])
 def test_each_template_round_trips_through_the_form(name, security):
     rules_only = with_security(permissions={"deny": [READ]})
@@ -184,7 +185,10 @@ def test_each_template_round_trips_through_the_form(name, security):
     saved = {**rules_only, "security": switched(rules_only, **form)}
     assert saved["security"] == security
     assert section_form(saved, "protection") == form and template_of(form) == name
-    assert switched(saved, **off) == rules_only["security"]
+    # The stored false stays: it is a lock, and it does nothing without a sandbox.
+    left = {} if name.startswith(("Rules", "Sandbox,")) else {
+        "sandbox": {"autoAllowBashIfSandboxed": False}}
+    assert switched(saved, **off) == {**rules_only["security"], **left}
 
 
 def test_a_mix_that_fits_no_template_is_custom():
@@ -203,11 +207,20 @@ def test_a_sandbox_that_asks_stores_it_so_that_a_repository_cannot_change_it():
     assert switched(with_security(sandbox=on), sandbox_auto="off") == switched(policy)
 
 
+def test_a_repository_cannot_silence_bash_always_asks_with_a_sandbox_of_its_own():
+    policy = with_security(permissions={"ask": ["Bash"]})
+    lock = {"autoAllowBashIfSandboxed": False}
+    assert switched(policy) == {**policy["security"], "sandbox": lock}
+    # Somebody's own lock stays when the sandbox goes off.
+    assert switched(with_security(sandbox={"enabled": True, **lock}), sandbox="off") == {
+        "sandbox": lock}
+
+
 def test_a_rule_for_the_whole_tool_may_end_in_a_star():
     policy = with_security(permissions={"ask": ["PowerShell(*)", "Bash(*)", "Bash(ls *)"]})
     form = section_form(policy, "protection")
     assert template_of(form) == "Ask before every command"
-    assert switched(policy) == policy["security"]
+    assert switched(policy)["permissions"] == policy["security"]["permissions"]
     assert switched(policy, powershell_asks="off", bash_asks="off") == {
         "permissions": {"ask": ["Bash(ls *)"]}}
 
