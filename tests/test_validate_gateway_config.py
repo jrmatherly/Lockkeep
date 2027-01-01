@@ -1395,6 +1395,14 @@ def test_a_sandbox_says_what_is_left_when_shells_always_ask(ask, text):
     assert text + NO_BWRAP in found
 
 
+def test_a_sandbox_that_nothing_leaves_says_so_also_when_the_shells_ask():
+    sandbox = {"enabled": True, "allowUnsandboxedCommands": False}
+    warnings = v.warn_text(changed(FULL, put(*CLI, "sandbox", sandbox),
+                                   put(*CLI, "permissions", "ask", ["Bash", "PowerShell"])))
+    [found] = [w for w in warnings if "sandbox" in w]
+    assert "most PowerShell commands don't run" in found
+
+
 def test_a_sandbox_that_must_start_names_linux_too():
     [found] = [w for w in sandbox_warnings({"enabled": True, "failIfUnavailable": True})
                if "sandbox" in w]
@@ -1403,6 +1411,7 @@ def test_a_sandbox_that_must_start_names_linux_too():
 
 @pytest.mark.parametrize("sandbox,warned", [
     ({"enabled": True, "autoAllowBashIfSandboxed": True}, True),
+    ({"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True}, True),
     ({"enabled": True, "autoAllowBashIfSandboxed": False}, False),
     ({"enabled": True}, False),
     ({"autoAllowBashIfSandboxed": True}, False),
@@ -1411,4 +1420,6 @@ def test_sandboxed_commands_that_do_not_ask_warn(sandbox, warned):
     found = [w for w in sandbox_warnings(sandbox) if "autoAllowBashIfSandboxed" in w]
     assert len(found) == warned
     assert all("change files in the session's folder without a question" in w
-               and "read any file that no Read rule covers" in w for w in found)
+               and "read any file that no Read rule covers" in w
+               and "except in plan mode and auto mode" in w and "asks each person" in w
+               and "On Linux and WSL 2, a rule that starts with //**/" in w for w in found)

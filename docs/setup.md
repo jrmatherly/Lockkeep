@@ -232,7 +232,10 @@ doesn't have, a failed test is normal. You can then
 - The recommended settings from the setup block every MCP server that a person added. They also turn off the mode that
   skips all permission questions. On [Managed policy](configuration-pages.md#managed-policy), you can change both.
 - They run shell commands in a sandbox on a Mac, on Linux and in WSL 2. There, Claude can change files in the session's
-  folder and read files that no rule covers without asking, and some commands, such as `git init`, fail. On Windows, every shell command asks.
+  folder and read files that no rule covers without asking, and some commands, such as `git init`, can fail. Claude Code
+  may ask you first to approve your organization's settings, and exits if you refuse. In a terminal or an editor on
+  Windows outside of WSL 2, every shell command asks. The Code tab of Claude Desktop doesn't get these settings until you
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab).
   [Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) says what you can change.
 - Web search and Remote Control don't work through a gateway.
 - Claude Code exits at its start while the gateway can't be reached.

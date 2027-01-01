@@ -838,8 +838,10 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
         if sandbox.get("autoAllowBashIfSandboxed") is True:
             warn(f"{here}.sandbox.autoAllowBashIfSandboxed is on, so Claude can change files in "
                  "the session's folder without a question, and read any file that no Read rule "
-                 "covers, except in plan mode and auto mode. On Linux, a rule that starts with "
-                 "//**/ covers nothing for these commands")
+                 "covers, except in plan mode and auto mode. Claude Code 2.1.353 and later asks "
+                 "each person in a terminal to approve the setting, and exits if they refuse. On "
+                 "Linux and WSL 2, a rule that starts with //**/ covers nothing for these "
+                 "commands")
 
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):

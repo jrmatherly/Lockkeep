@@ -223,7 +223,8 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
             # Only a change is written, so a save keeps the rest, except the false below.
             if (on := form[field] == "on") != _is_on(p["security"], switch):
                 _turn(p["security"], switch, on)
-        if form["sandbox_auto"] == "off" and "on" in (form["sandbox"], form["bash_asks"]):
+        auto = form["sandbox"] == form["sandbox_auto"] == "on"
+        if not auto and "on" in (form["sandbox"], form["bash_asks"]):
             # Without a stored false, a repository can turn it on, also with a sandbox of its own,
             # and older versions do it by themselves.
             p["security"].setdefault("sandbox", {})[PROTECTION["sandbox_auto"].key] = False

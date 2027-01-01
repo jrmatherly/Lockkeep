@@ -15,7 +15,7 @@ from app.control_plane.model import (
     render_gateway_yaml,
     sha256_of,
 )
-from app.control_plane.policy.sections import FIELDS, TEMPLATE_SWITCHES
+from app.control_plane.policy.sections import FIELDS, TEMPLATE_SWITCHES, TEMPLATES
 from app.control_plane.store import Store
 from app.main import app
 from tests.conftest import TEST_DB, admin_claims, requires_db, session_cookie
@@ -444,6 +444,8 @@ def test_the_switches_for_shell_commands_are_saved_and_name_their_template(trunc
         # The script joins these names in the order of the page to find the template.
         assert tuple(re.findall(r'<select[^>]* name="(\w+)"[^>]* data-template-switch', form)
                      ) == TEMPLATE_SWITCHES
+        assert re.findall(r'<option value="([^"]*)"', form.split("</select>")[0]) == [
+            *map(" ".join, TEMPLATES.values()), "custom"]
         # Each field has its label and its hint.
         for field in re.findall(r"<select[^>]*>", form):
             name, hint = (re.search(rf' {a}="([^"]+)"', field)[1]
@@ -452,6 +454,11 @@ def test_the_switches_for_shell_commands_are_saved_and_name_their_template(trunc
         assert "success=" in saves(vid, sandbox="on", rerun_asks="on",
                                    powershell_asks="on")
         assert "match the template <strong>Sandbox</strong>." in section(vid + 1)
+        # A field that showed the wrong value would save it the next time.
+        shown = re.findall(r'<select[^>]* name="(\w+)".*?<option value="(\w+)" selected>',
+                           section(vid + 1), re.S)
+        on = ("sandbox", "rerun_asks", "powershell_asks")
+        assert dict(shown) == {f: "on" if f in on else "off" for f in FIELDS["protection"]}
         assert "success=" in saves(vid + 1, sandbox="on")
         assert "match no template (<strong>Custom</strong>)." in section(vid + 2)
         location = saves(vid, sandbox="CorrectHorseBattery")

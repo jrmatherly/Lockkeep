@@ -235,7 +235,9 @@ FULL_SECURITY = {
 
 
 @pytest.mark.parametrize("field, parent, key, left", [
-    ("sandbox", "sandbox", "enabled", None),
+    # Without the sandbox, auto-allow would only help a repository that brings its own.
+    ("sandbox", "sandbox", None, {"network": {"allowedDomains": ["example.com"]},
+                                  "autoAllowBashIfSandboxed": False}),
     ("sandbox_auto", "sandbox", "autoAllowBashIfSandboxed", False),
     ("rerun_asks", "permissions", "ask", ["Bash(git push *)", "PowerShell", "Bash", "WebFetch"]),
     ("powershell_asks", "permissions", "ask", ["Bash(git push *)", RERUN, "Bash", "WebFetch"]),
@@ -246,9 +248,8 @@ FULL_SECURITY = {
 def test_a_switch_that_goes_off_removes_only_its_own(field, parent, key, left):
     policy = with_security(**FULL_SECURITY)
     assert set(section_form(policy, "protection").values()) == {"on"}
-    rest = {k: v for k, v in FULL_SECURITY[parent].items() if k != key}
-    assert switched(policy, **{field: "off"}) == {
-        **FULL_SECURITY, parent: rest if left is None else {**rest, key: left}}
+    left = left if key is None else {**FULL_SECURITY[parent], key: left}
+    assert switched(policy, **{field: "off"}) == {**FULL_SECURITY, parent: left}
 
 
 def test_a_switch_that_goes_on_adds_only_the_missing_rules_at_the_end():
