@@ -443,17 +443,20 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   device that has its own managed settings for Claude Code. See
   [Anthropic's reference](https://claude.com/docs/third-party/claude-desktop/configuration#builtintoolpolicy).
 - **`codeDefaultPermissionMode`** is the mode that new sessions in the Code tab start in: `manual`, `acceptEdits`,
-  `plan`, `auto` or `dontAsk`. Without it, they started in "Accept edits" in our tests, where Claude changes files
-  without asking. The recommended settings use `manual`. An existing version doesn't get it by itself: save `"manual"`
-  here and publish. It works after Claude Desktop restarts.
+  `plan`, `auto` or `dontAsk`. Without it, they
+  [normally start in Auto mode](https://claude.com/docs/third-party/claude-desktop/configuration#automodeenabled). With
+  `autoModeEnabled` set to `false`, they started in "Accept edits" in our tests. Claude changes files without asking in
+  both. The recommended settings use `manual`. An existing version doesn't get it by itself: save `"manual"` here and
+  publish. It works after Claude Desktop restarts.
 
   This isn't a lock. People can pick another mode, which Claude Desktop
   [remembers for each folder](https://code.claude.com/docs/en/desktop#choose-a-permission-mode), except Plan. **Always
   allow** on a question about a file can switch that session to "Accept edits".
 
-  `permissions.defaultMode` on Managed policy didn't change the start mode of the Code tab in our tests, even when those
-  settings went to the Code tab. Anthropic's reference doesn't list `codeDefaultPermissionMode`, so test it after an
-  update of Claude Desktop. It worked with 20.12914 on Windows and on a Mac.
+  Anthropic says that `permissions.defaultMode` can set the start mode too. On Managed policy, it didn't change the Code
+  tab in our tests, even when those settings went there. Anthropic's reference doesn't list `codeDefaultPermissionMode`,
+  so test it on your version, and again after an update of Claude Desktop. It worked with 20.12914 on Windows and on a
+  Mac, both with Auto mode turned off.
 - **`disabledBuiltinTools`**: a rule with a relative path, such as `Read(**/.env)`, covers only the project
   folder in the Code tab. For Cowork tasks too, start the path with `//`, as in `Read(//**/.env)`, and test this
   on your version.
