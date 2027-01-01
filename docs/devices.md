@@ -6,13 +6,23 @@ You will download a few small files from the console and give them to Intune or 
 on those devices then requires the sign-in of your gateway, and Claude Desktop offers it. For one computer,
 [connect Claude Code by hand](setup.md#what-to-do-next) instead.
 
-**What was tried:** the Windows scripts, on Windows Server with Windows PowerShell 5.1. `Set.ps1` as a platform script in
-Intune, on one computer with Windows 11 Pro: the settings arrived. Claude Code 2.1.358 with the file for Linux, in a
-container.
+**What was tried:**
 
-**Not tried yet:** a Remediation, the [requirement rule](#on-windows-with-intune) that keeps an app back until the settings are
-there, App Control, `Remove.ps1` from Intune, a Mac that Intune manages, Claude Code on Windows or a Mac with these
-settings, and Claude Desktop with these files. Start with one device of each kind.
+- The Windows scripts, on Windows Server with Windows PowerShell 5.1.
+- Intune with one computer with Windows 11 Pro: `Set.ps1` as a platform script, a Remediation that puts a deleted value
+  back and refuses a changed one, and the [requirement rule](#on-windows-with-intune) that keeps an app back until the
+  settings are there.
+- Intune with one Mac, a virtual machine with macOS 27.2.1: the profile, and a changed profile that replaces it without
+  a new sign-in.
+- Claude Code 2.1.358 and Claude Desktop on both, with the sign-in of the gateway and answers in the terminal, the chat
+  and the Code tab.
+- Claude Code 2.1.358 with the file for Linux, in a container.
+
+**Not tried yet:** apps that Intune installs as **Required** (on Windows, ours were **Available** in Company Portal), apps
+that Intune installs on a Mac (we installed them by hand), App Control, `Remove.ps1` from Intune, taking the profile away
+from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop, the files for
+[only this gateway](#allow-only-this-gateway) with Claude Desktop, and
+[your rules in the Code tab](#let-your-rules-reach-the-code-tab). Start with one device of each kind.
 
 ## What the files do
 
@@ -140,10 +150,11 @@ Until then, you can't create a script package. Then:
 
 1. Select **Devices** > **Manage devices** > **Scripts and remediations** > **Create script package**.
 2. In **Settings**, choose `Detect.ps1` as the detection script and `Set.ps1` as the remediation script.
-3. Set the same three options as above.
+3. Set the same three options as above. The 64-bit option is **No** at first, so change it.
 4. Assign it to a group with one test device. As the schedule, choose **Hourly** or **Daily**. With **Once**, it repairs
    nothing later. A device gets a new Remediation after a restart, after a sign-in or within 8 hours.
-5. The result is under the Remediation's **Device status**.
+5. To run it at once, open the device under **Devices** > **All devices**, and select **Run remediation**.
+6. The result is under the Remediation's **Device status**, some minutes after the run.
 
 Microsoft's pages have the details: [platform scripts](https://learn.microsoft.com/intune/device-management/tools/run-powershell-scripts-windows)
 and [Remediations](https://learn.microsoft.com/intune/device-management/tools/deploy-remediations).
@@ -152,8 +163,11 @@ and [Remediations](https://learn.microsoft.com/intune/device-management/tools/de
 
 1. Select **Devices** > **Manage devices** > **Configuration** > **Create** > **New policy**.
 2. Choose the platform **macOS**, the profile type **Templates** and the template **Custom**.
-3. Enter a name. As the **Deployment channel**, choose **Device channel**. You can't change it later.
-4. As the **Configuration profile file**, choose `claude.mobileconfig`.
+3. Enter a name for the policy.
+4. On **Configuration settings**, enter a **Custom configuration profile name**, which
+   [people see on the Mac](https://learn.microsoft.com/intune/device-configuration/templates/configure-custom-settings-apple#custom-configuration-profile-settings).
+   As the **Deployment channel**, choose **Device channel**. You can't change it later. As the **Configuration profile
+   file**, choose `claude.mobileconfig`.
 5. Assign it to a group with one test device, and create it.
 
 Microsoft's pages have the details:
@@ -192,12 +206,13 @@ offer the sign-in of your gateway. Restart an app that was running. Use Anthropi
 | **Requirement type** | **Registry** |
 | **Key path** | `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Claude` |
 | **Value name** | `bootstrapUrl` |
-| **Registry key requirement** | The choice for "exists", not a comparison. We haven't checked its exact name |
+| **Registry key requirement** | **Value exists** |
 | **Associated with a 32-bit app on 64-bit clients** | **No** |
 
 The rule suits both apps, because `Set.ps1` writes the settings for Claude Code before this value. Until the value is
-there, Intune doesn't install the app. We don't know yet what Company Portal shows then. Without the rule, the order is left
-to chance: Microsoft says
+there, Intune doesn't install the app. Company Portal then shows **Requirements not met** and a **Retry** button. After the
+settings arrive, an app that somebody had asked for may install by itself, so wait some minutes before a retry. Without the
+rule, the order is left to chance: Microsoft says
 [not to rely on a script running first](https://learn.microsoft.com/intune/device-management/tools/run-powershell-scripts-windows#before-you-begin).
 
 On a [device with its own policy](#a-device-with-its-own-policy), `Set.ps1` doesn't write this value, so the app waits until
@@ -206,7 +221,7 @@ already has a `bootstrapUrl` of its own, the app doesn't wait: the rule checks o
 address of your gateway.
 
 **Tell people what to expect.** If Intune installs Claude Desktop for the whole computer, somebody who is signed in to
-Windows sees it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
+Windows may see it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
 Company Portal shows a grey placeholder without one.
 
 **Prepare Windows:**
@@ -258,15 +273,22 @@ Company Portal shows a grey placeholder without one.
 | Intune doesn't install an app that has the [requirement rule](#on-windows-with-intune) | Look for `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude`. If it isn't there, `Set.ps1` hasn't run, or it stopped. Look at its result in Intune, and at the rows above |
 | `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` says so and leaves the value alone |
 | Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. The warning on **Site** says where to change that, and [Fleet lane](configuration-pages.md#fleet-lane) has the details. Publish the draft, and sign in again. The device needs no new files |
+| A Mac is in Intune, but the profile doesn't arrive | Look at **Last check-in** on the device's page. If it's empty or old, the Mac hasn't asked. **Sync** reaches it only through [Apple's push service](https://learn.microsoft.com/intune/fundamentals/endpoints#apple-dependencies), which your network has to allow. In a virtual machine, push may not work at all. Ours got a profile only at a restart, some minutes after we saved it |
+| `defaults read com.anthropic.claudecode` says that the domain doesn't exist | Read the managed file: `defaults read "/Library/Managed Preferences/com.anthropic.claudecode"` |
 | Claude Desktop refuses sessions in WSL | On a managed device it does, until `disableWslSessions` is `false` in the [registry](https://claude.com/docs/third-party/claude-desktop/configuration#disablewslsessions). `Set.ps1` leaves this value alone |
 
 For a platform script, Intune shows only that it failed. For a Remediation, **Device status** can also show what the
 scripts wrote. The full reason is on the device, in
 [the logs](https://learn.microsoft.com/intune/device-management/tools/management-extension-windows#intune-management-extension-logs) under
 `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`: `AgentExecutor.log` for a platform script, and
-`HealthScripts.log` for a Remediation. To let the device check for work again, restart the service
-`IntuneManagementExtension`. That doesn't help a platform script that has used up its three retries. Remove the cause on the
-device first. Then delete the script in Intune, and add it again.
+`HealthScripts.log` for a Remediation.
+
+Remove the cause on the device first. Then run the script again:
+
+- **Remediation:** select **Run remediation** on the device's page in Intune. A restart of the service
+  `IntuneManagementExtension` doesn't run one that isn't due.
+- **Platform script:** restart the service `IntuneManagementExtension`. That doesn't help a script that has used up its
+  three retries: delete it in Intune, and add it again.
 
 You can also run the script yourself. Open PowerShell (64-bit) on the device as an administrator. If nothing stops the
 script now, it writes the settings:
@@ -314,7 +336,7 @@ it starts without your rules instead, and says nothing:
 
 The gateway itself has to be 2.1.296 or later. An older one refuses such a version. To go back, choose **Terminal and
 editors** and publish. If devices have the files for [only this gateway](#allow-only-this-gateway), give them the first
-files before that. We didn't try the Code tab yet.
+files before that.
 
 ## Allow only this gateway
 
@@ -355,9 +377,11 @@ again.
 
 - **Windows:** replace the script in Intune. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. The new `Set.ps1`
   replaces its own earlier values.
-- **Mac:** put the new file into the same Intune policy. The Mac replaces the profile, because its identifier stays the
-  same. After a change of the DNS prefix, the identifier is another one. Then unassign the old policy, wait until the
-  profile is gone, and create a new policy.
+- **Mac:** edit the same Intune policy, choose the new file and keep the **Custom configuration profile name**, because
+  Intune makes the profile's identifier from it. The Mac then replaces the profile. When we added one setting for
+  Claude Code, people stayed signed in. After a change of the DNS prefix, the identifiers inside our file are others, and
+  we don't know whether a new file is enough. To be safe, unassign the old policy, wait until the profile is gone, and
+  create a new policy.
 - **Linux:** replace the file.
 
 ## Take the settings away

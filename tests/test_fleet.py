@@ -1178,11 +1178,20 @@ def test_relaunch_window_zero_is_legal_and_bool_is_not():
 def test_claude_ai_import_is_a_bounded_object():
     f = fleet_fixture()
     for good in ({"enabled": False}, {"automatic3pImport": True},
-                 {"enabled": True, "exportEnabled": True, "bannerBehavior": "show"}):
+                 {"enabled": True, "exportEnabled": True, "bannerBehavior": "show"},
+                 {"enabled": True, "allowedOrganizationUuids": []},
+                 {"enabled": True, "allowedOrganizationUuids": [
+                     "00000000-0000-4000-8000-0000000000aa",
+                     "00000000-0000-4000-8000-0000000000AB"]}):
         f["policy"]["claudeAiImport"] = good
         validate_fleet(f)
     for bad in ({}, {"enabled": "false"}, {"extra": True},
-                {"bannerBehavior": "off", "enabled": 1}, [], True):
+                {"bannerBehavior": "off", "enabled": 1}, [], True,
+                *({"enabled": True, "allowedOrganizationUuids": ids} for ids in (
+                    "00000000-0000-4000-8000-0000000000aa", ["example"], [1], [""], None, "", {},
+                    ["00000000-0000-4000-8000-0000000000aa", "example"],
+                    ["000000000000400080000000000000aa"],
+                    ["00000000-0000-4000-8000-0000000000aa\n"]))):
         f["policy"]["claudeAiImport"] = bad
         with pytest.raises(ConfigError, match="claudeAiImport"):
             validate_fleet(f)
