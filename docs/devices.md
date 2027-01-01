@@ -22,9 +22,10 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 
 **Not tried yet:** apps that Intune installs as **Required** (on Windows, ours were **Available** in Company Portal), apps
 that Intune installs on a Mac (we installed them by hand), App Control, `Remove.ps1` from Intune, taking the profile away
-from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop on a Mac, Claude Code in WSL, and with
-the files for only this gateway, the sign-in screen of Claude Desktop on Windows and the way back to the first files
-with Intune. Start with one device of each kind.
+from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop on a Mac, and Claude Code in WSL.
+With the files for only this gateway, we haven't tried the sign-in screen of Claude Desktop on Windows, a person who is
+signed in to claude.ai there when the files arrive, or the way back to the first files with Intune. Start with one device
+of each kind.
 
 ## What the files do
 
@@ -58,7 +59,8 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
 - They sign in twice, once in Claude Code and once in Claude Desktop. In Claude Code, they also have to accept the
   gateway's certificate. [Send them its fingerprint first](https://code.claude.com/docs/en/claude-apps-gateway#connect-developers).
 - Claude Code needs the gateway from then on. Outside your network or VPN, it exits at its start.
-- Claude Code no longer starts for anybody who uses an API key of their own, until they remove it. A key that an earlier
+- Claude Code no longer starts for anybody who uses an API key of their own and isn't signed in to the gateway yet, until
+  they remove the key. A key that an earlier
   Claude Console sign-in saved counts too. A claude.ai sign-in no longer works in Claude Code either. Leave out computers
   that run Claude Code without a person, such as CI runners.
 
@@ -366,7 +368,7 @@ What a person notices:
 - **Claude Desktop** offers only **Sign in with your organization**. Whoever is signed in through the gateway stays
   signed in.
 
-Before you give out the files, and later:
+What you need to know:
 
 - **Leave out the computer that runs the gateway,** if it isn't in a container: `claude gateway` refuses to start with this
   list.
@@ -381,7 +383,7 @@ Before you give out the files, and later:
 
 We tried this on a Mac and on Windows 11, both with Intune, with Claude Code 2.1.358 and Claude Desktop 20.12914. For
 Claude Code, the other provider was Amazon Bedrock, and on the Mac, with the sign-in to the gateway, also an API key in
-`ANTHROPIC_API_KEY`. We saw the sign-in screen of Claude Desktop on the Mac only. The chat and the Code tab answered on
+`ANTHROPIC_API_KEY`. We used `claude -p` on both, and a normal start on the Mac. We saw the sign-in screen of Claude Desktop on the Mac only. The chat and the Code tab answered on
 both, and a task (Cowork) ran on Windows.
 
 ## Change the address
