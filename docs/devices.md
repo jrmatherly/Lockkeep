@@ -10,7 +10,7 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 Intune, on one computer with Windows 11 Pro: the settings arrived. Claude Code 2.1.358 with the file for Linux, in a
 container.
 
-**Not tried yet:** a Remediation, the [requirement rule](#install-the-apps) that keeps an app back until the settings are
+**Not tried yet:** a Remediation, the [requirement rule](#on-windows-with-intune) that keeps an app back until the settings are
 there, App Control, `Remove.ps1` from Intune, a Mac that Intune manages, Claude Code on Windows or a Mac with these
 settings, and Claude Desktop with these files. Start with one device of each kind.
 
@@ -196,11 +196,14 @@ offer the sign-in of your gateway. Restart an app that was running. Use Anthropi
 | **Associated with a 32-bit app on 64-bit clients** | **No** |
 
 The rule suits both apps, because `Set.ps1` writes the settings for Claude Code before this value. Until the value is
-there, Intune doesn't install the app. We don't know yet what Company Portal shows then.
+there, Intune doesn't install the app. We don't know yet what Company Portal shows then. Without the rule, the order is left
+to chance: Microsoft says
+[not to rely on a script running first](https://learn.microsoft.com/intune/device-management/tools/run-powershell-scripts-windows#before-you-begin).
 
-On a [device with its own policy](#a-device-with-its-own-policy), nothing writes this value before you do step 3 there. Do
-that step also when the device gets only Claude Code, or leave the rule out for it. The rule checks only that a value
-exists, not that it is the address of your gateway.
+On a [device with its own policy](#a-device-with-its-own-policy), `Set.ps1` doesn't write this value, so the app waits until
+you do step 3 there. Do that step also when the device gets only Claude Code, or leave the rule out for it. If that policy
+already has a `bootstrapUrl` of its own, the app doesn't wait: the rule checks only that a value exists, not that it is the
+address of your gateway.
 
 **Tell people what to expect.** If Intune installs Claude Desktop for the whole computer, somebody who is signed in to
 Windows sees it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
@@ -208,13 +211,23 @@ Company Portal shows a grey placeholder without one.
 
 **Prepare Windows:**
 
-- **Tasks (Cowork) in Claude Desktop** need the Windows feature **Virtual Machine Platform**. Turning it on takes an
-  administrator and a restart. Anthropic names it for tasks only.
+- **Claude Desktop** comes as an app package from outside the Microsoft Store. If your security baseline sets **Allow all
+  trusted apps to install**, [set it to enabled](https://claude.com/docs/third-party/claude-desktop/installation#prepare-windows-devices).
+  Otherwise the installation can fail with `0x80073CFF`.
+- **Tasks (Cowork) in Claude Desktop** need the Windows feature **Virtual Machine Platform** to run commands and to create
+  Word, Excel, PowerPoint or PDF files. Before version 20.3155.0, most devices without it
+  [run no tasks at all](https://claude.com/docs/third-party/claude-desktop/installation#tasks-without-the-virtual-machine).
+  Turning it on takes an administrator and a restart.
 - **Git for Windows** is [optional](https://code.claude.com/docs/en/setup#install-on-native-windows). Without it, Claude
   Code runs its commands in PowerShell. With it, Claude Code can have both tools. A rule for `Bash` doesn't limit
-  PowerShell, so write a rule for `PowerShell` in both cases.
-- **App Control for Business:** if you enforce it, allow both apps by their publisher. Trust in Intune as a managed
-  installer isn't enough, because it
+  PowerShell, so write a rule for `PowerShell` in both cases. Deny there everything that you deny for `Bash`: with Git for
+  Windows, a deny rule for `Bash` alone
+  [turns the PowerShell tool off](https://code.claude.com/docs/en/tools-reference#bash-deny-rules-also-turn-off-the-powershell-tool),
+  and a narrow rule for `PowerShell` keeps it on.
+- **App Control for Business:** if you enforce it, allow both apps by their publisher, `Anthropic, PBC`. If your policy has
+  any rule by package family name, Claude Desktop needs one too, for `Claude_pzs8sxrjxfjjc`, because
+  [the two kinds can't be mixed](https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/manage-packaged-apps-with-appcontrol#using-app-control-to-manage-packaged-apps)
+  for app packages. Trust in Intune as a managed installer isn't enough, because it
   [doesn't cover apps that update themselves](https://learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/configure-authorized-apps-deployed-with-a-managed-installer#known-limitations-with-managed-installer).
 
 ## Check a device
@@ -226,6 +239,8 @@ Company Portal shows a grey placeholder without one.
    gateway sends no settings for Claude Code, **Setting sources** shows the device's source instead. If neither line
    shows it, the files didn't arrive.
 3. Open Claude Desktop. Its first page offers the sign-in of your gateway.
+4. When the test device works, assign the same script, Remediation or profile, and the apps, to the groups with your other
+   devices.
 
 ## When it doesn't work
 
@@ -240,6 +255,7 @@ Company Portal shows a grey placeholder without one.
 | `Set.ps1`: `already has a value … that these files did not write` | Another policy owns that value. See [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Desktop already has a policy` | The text names the settings that are there. Remove them at their source, or see [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Code already has a policy in …` | A file has the rules for Claude Code. See [A device with its own policy](#a-device-with-its-own-policy) |
+| Intune doesn't install an app that has the [requirement rule](#on-windows-with-intune) | Look for `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude`. If it isn't there, `Set.ps1` hasn't run, or it stopped. Look at its result in Intune, and at the rows above |
 | `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` says so and leaves the value alone |
 | Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. The warning on **Site** says where to change that, and [Fleet lane](configuration-pages.md#fleet-lane) has the details. Publish the draft, and sign in again. The device needs no new files |
 | Claude Desktop refuses sessions in WSL | On a managed device it does, until `disableWslSessions` is `false` in the [registry](https://claude.com/docs/third-party/claude-desktop/configuration#disablewslsessions). `Set.ps1` leaves this value alone |
@@ -249,8 +265,8 @@ scripts wrote. The full reason is on the device, in
 [the logs](https://learn.microsoft.com/intune/device-management/tools/management-extension-windows#intune-management-extension-logs) under
 `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs`: `AgentExecutor.log` for a platform script, and
 `HealthScripts.log` for a Remediation. To let the device check for work again, restart the service
-`IntuneManagementExtension`. That doesn't help a platform script that has used up its three retries: change it, or delete
-it and add it again.
+`IntuneManagementExtension`. That doesn't help a platform script that has used up its three retries. Remove the cause on the
+device first. Then delete the script in Intune, and add it again.
 
 You can also run the script yourself. Open PowerShell (64-bit) on the device as an administrator. If nothing stops the
 script now, it writes the settings:
@@ -277,10 +293,10 @@ This also turns off WebSearch in all of Claude Desktop. The model and the provid
 **Managed policy**, so **Model pins** don't choose the model there.
 
 **A rule isn't a wall.** `Read(./.env)` stops Claude's own tools for files, but
-[not a script that Claude starts](https://code.claude.com/docs/en/permissions#read-and-edit). A sandbox limits that, and
-on Windows, Claude Code has one only in WSL2.
+[not a script that Claude starts](https://code.claude.com/docs/en/permissions#read-and-edit). A sandbox limits that, if you
+turn it on. On Windows, Claude Code has one only in WSL2.
 
-Anthropic names
+For your rules to reach the Code tab, Anthropic names
 [four conditions](https://code.claude.com/docs/en/claude-apps-gateway-config#apply-code-settings-in-the-code-tab):
 
 - The gateway lets people use Claude Desktop, as under "Check the gateway" [above](#before-you-start).
