@@ -381,8 +381,8 @@ shows **Custom**.
 | Template | Sandbox | Sandboxed commands run without asking | Commands outside the sandbox always ask | PowerShell always asks | Bash always asks |
 |---|---|---|---|---|---|
 | **Rules only** | | | | | |
-| **Sandbox**, in the recommended settings | Yes | | Yes | Yes | |
-| **Sandbox, fewer questions** | Yes | Yes | By **Bash always asks** | Yes | Yes |
+| **Sandbox** | Yes | | Yes | Yes | |
+| **Sandbox, fewer questions**, in the recommended settings | Yes | Yes | By **Bash always asks** | Yes | Yes |
 | **Ask before every command** | | | | Yes | Yes |
 
 | Switch | What it does | Its price |
@@ -425,9 +425,13 @@ No setting replaces this: keep secret files out of the folders that people open 
 [where their account can't read them](https://claude.com/docs/third-party/claude-desktop/code-sandbox). A hook that hides
 the values of `.env` files is possible, but it needs a script on every device, and parts of a value still get through.
 
-An existing version changes only when you save this section. Both sandbox templates were tried on a Mac and on Windows,
-in a terminal and in the Code tab, and in a Linux container. The PowerShell blocks were tried in a terminal on Windows.
-Not tried: WSL 2, auto mode, and Windows with Git for Windows.
+The recommended settings use **Sandbox, fewer questions**, because there a shell command outside of the sandbox always
+asks: on Windows, also with Git for Windows, and when a repository excludes the command. The version page gives two
+warnings about it, one for Windows and one for the changes to files. An existing version changes only when you save this
+section.
+
+Both sandbox templates were tried on a Mac and on Windows, in a terminal and in the Code tab, and in a Linux container.
+The PowerShell blocks were tried in a terminal on Windows. Not tried: WSL 2, auto mode, and Windows with Git for Windows.
 
 ## MCP catalog
 

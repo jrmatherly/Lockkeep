@@ -231,8 +231,8 @@ doesn't have, a failed test is normal. You can then
 
 - The recommended settings from the setup block every MCP server that a person added. They also turn off the mode that
   skips all permission questions. On [Managed policy](configuration-pages.md#managed-policy), you can change both.
-- They run shell commands in a sandbox on a Mac, on Linux and in WSL 2, and PowerShell always asks. Some commands, such
-  as `git init`, fail in the sandbox.
+- They run shell commands in a sandbox on a Mac, on Linux and in WSL 2. There, Claude can change files in the session's
+  folder without asking, and some commands, such as `git init`, fail. On Windows, every shell command asks.
   [Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) says what you can change.
 - Web search and Remote Control don't work through a gateway.
 - Claude Code exits at its start while the gateway can't be reached.

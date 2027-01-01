@@ -34,15 +34,17 @@ managed:
 """
 
 
-def test_the_starter_with_the_minimal_config_has_one_warning_from_its_sections():
+def test_the_starter_with_the_minimal_config_has_two_warnings_from_its_sections():
     doc = import_gateway_yaml(MINIMAL)
     before = document_warnings(doc, render_checked(doc))
     assert any("no desktop block" in w for w in before)
     new = attach_policy(doc, **starter_sections({}))
     after = document_warnings(new, render_checked(new))
-    # Without a sandbox on Windows, the recommended settings can't do more there.
-    [windows] = [w for w in after if "Bash from Git for Windows runs without the sandbox" in w]
+    # Both are the price of the template: no sandbox on Windows, no questions inside of one.
+    [windows] = [w for w in after if "there is no sandbox, and every command asks first" in w]
+    [auto] = [w for w in after if "sandbox.autoAllowBashIfSandboxed is on" in w]
     after.remove(windows)
+    after.remove(auto)
     # Sign-in limits and fail closed belong to the gateway section.
     assert after == [w for w in before if w.startswith(("oidc:", "enforcement:"))]
 
@@ -68,10 +70,11 @@ def test_the_starter_serves_what_the_page_promises():
     assert cli["allowManagedMcpServersOnly"] is True and cli["allowedMcpServers"] == []
     assert cli["parentSettingsBehavior"] == "merge"
     assert cli["env"] == {}
-    # A repository could turn it on, and Claude could leave the sandbox without asking.
-    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": False}
-    assert cli["permissions"]["ask"] == ["Bash(dangerouslyDisableSandbox:true)", "PowerShell"]
-    assert template_of(section_form(doc["policy"], "protection")) == "Sandbox"
+    # Bash asks where no sandbox runs: Git for Windows, and commands that leave the sandbox or
+    # that a repository excludes from it.
+    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True}
+    assert cli["permissions"]["ask"] == ["PowerShell", "Bash"]
+    assert template_of(section_form(doc["policy"], "protection")) == "Sandbox, fewer questions"
     # Without the mode, new sessions in the Code tab can change files without asking.
     assert policy["desktop"] == {"builtinToolPolicy": {"Task": "ask"},
                                  "codeDefaultPermissionMode": "manual",

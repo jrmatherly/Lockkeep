@@ -8,8 +8,8 @@
     "security": {
       "permissions": {
         "ask": [
-          "Bash(dangerouslyDisableSandbox:true)",
-          "PowerShell"
+          "PowerShell",
+          "Bash"
         ],
         "deny": [
           "Read(//**/.env)",
@@ -40,7 +40,7 @@
       },
       "sandbox": {
         "enabled": true,
-        "autoAllowBashIfSandboxed": false
+        "autoAllowBashIfSandboxed": true
       }
     },
     "mcp": {
