@@ -64,7 +64,9 @@ def test_the_starter_serves_what_the_page_promises():
     assert cli["allowManagedMcpServersOnly"] is True and cli["allowedMcpServers"] == []
     assert cli["parentSettingsBehavior"] == "merge"
     assert cli["env"] == {}
+    # Without the mode, new sessions in the Code tab can change files without asking.
     assert policy["desktop"] == {"builtinToolPolicy": {"Task": "ask"},
+                                 "codeDefaultPermissionMode": "manual",
                                  "disableBypassPermissionsMode": True}
     assert doc["mcp"] == {"catalog": {}, "grants": []}
 

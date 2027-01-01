@@ -342,7 +342,7 @@ in the recommended settings.
 | Setting | Section | What it does |
 |---|---|---|
 | [`disableAutoMode`](https://code.claude.com/docs/en/settings-reference#disableautomode) | 20-security | `"disable"` removes auto mode from Claude Code. For Claude Desktop, also set `autoModeEnabled` to `false` on Fleet lane |
-| [`allowManagedPermissionRulesOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly) | 20-security | `true` ignores the permission rules in people's own files and in projects, also their `deny` rules. Copy the ones that you rely on into **Permissions** first |
+| [`allowManagedPermissionRulesOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedpermissionrulesonly) | 20-security | `true` ignores the permission rules in people's own files and in projects, also their `deny` rules. Copy the ones that you rely on into **Permissions** first. If these settings reach Claude Desktop's Code tab, it may ask "Allow Claude to update its plan?". To stop that, add `"allow": ["mcp__ccd_turn__update_plan"]` to `permissions` in the same section |
 | [`allowManagedHooksOnly`](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly) | 20-security | `true` blocks the hooks of people, projects and most plugins. The `/goal` command stops working too |
 | [`sandbox`](https://code.claude.com/docs/en/settings-reference#sandbox) | 20-security | Limits what shell commands can read, change and connect to. The gateway checks what is inside when a replica tries the version |
 | [`disableSideloadFlags`](https://code.claude.com/docs/en/settings-reference#disablesideloadflags) | 30-mcp | `true` refuses the flags that load a plugin, an agent or an MCP server for one run |
@@ -442,6 +442,21 @@ No key is required. A key that isn't set uses Claude Desktop's own default. Read
   a rule with an argument, such as `Bash(curl *)`, may not prompt in a Cowork task, on an older version, or on a
   device that has its own managed settings for Claude Code. See
   [Anthropic's reference](https://claude.com/docs/third-party/claude-desktop/configuration#builtintoolpolicy).
+- **`codeDefaultPermissionMode`** is the mode that new sessions in the Code tab start in: `manual`, `acceptEdits`,
+  `plan`, `auto` or `dontAsk`. Without it, they
+  [normally start in Auto mode](https://claude.com/docs/third-party/claude-desktop/configuration#automodeenabled). With
+  `autoModeEnabled` set to `false`, they started in "Accept edits" in our tests. Claude changes files without asking in
+  both. The recommended settings use `manual`. An existing version doesn't get it by itself: save `"manual"` here and
+  publish. It works after Claude Desktop restarts.
+
+  This isn't a lock. People can pick another mode, which Claude Desktop
+  [remembers for each folder](https://code.claude.com/docs/en/desktop#choose-a-permission-mode), except Plan. **Always
+  allow** on a question about a file can switch that session to "Accept edits".
+
+  Anthropic says that `permissions.defaultMode` can set the start mode too. On Managed policy, it didn't change the Code
+  tab in our tests, even when those settings went there. Anthropic's reference doesn't list `codeDefaultPermissionMode`,
+  so test it on your version, and again after an update of Claude Desktop. It worked with 20.12914 on Windows and on a
+  Mac, both with Auto mode turned off.
 - **`disabledBuiltinTools`**: a rule with a relative path, such as `Read(**/.env)`, covers only the project
   folder in the Code tab. For Cowork tasks too, start the path with `//`, as in `Read(//**/.env)`, and test this
   on your version.
