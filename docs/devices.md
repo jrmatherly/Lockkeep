@@ -18,7 +18,8 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
   and the Code tab.
 - Claude Code 2.1.358 with the file for Linux, in a container.
 
-**Not tried yet:** App Control, `Remove.ps1` from Intune, a Mac that isn't a virtual machine, the files for
+**Not tried yet:** apps that Intune installs as **Required** (ours were **Available** in Company Portal), App Control,
+`Remove.ps1` from Intune, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop, the files for
 [only this gateway](#allow-only-this-gateway) with Claude Desktop, and
 [your rules in the Code tab](#let-your-rules-reach-the-code-tab). Start with one device of each kind.
 
@@ -219,7 +220,7 @@ already has a `bootstrapUrl` of its own, the app doesn't wait: the rule checks o
 address of your gateway.
 
 **Tell people what to expect.** If Intune installs Claude Desktop for the whole computer, somebody who is signed in to
-Windows sees it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
+Windows may see it only after the next sign-in. Say so in the app's description. Upload a logo for each app too, because
 Company Portal shows a grey placeholder without one.
 
 **Prepare Windows:**
@@ -377,8 +378,9 @@ again.
   replaces its own earlier values.
 - **Mac:** edit the same Intune policy, choose the new file and keep the **Custom configuration profile name**, because
   Intune makes the profile's identifier from it. The Mac then replaces the profile. If only other settings changed,
-  people stay signed in. After a change of the DNS prefix, the identifier in our file is another one. Then unassign the
-  old policy, wait until the profile is gone, and create a new policy. We didn't try that.
+  people stay signed in. After a change of the DNS prefix, the identifiers inside our file are others, and we don't know
+  whether a new file is enough. To be safe, unassign the old policy, wait until the profile is gone, and create a new
+  policy.
 - **Linux:** replace the file.
 
 ## Take the settings away
