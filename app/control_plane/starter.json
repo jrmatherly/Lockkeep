@@ -13,6 +13,8 @@
         ],
         "deny": [
           "Read(//**/.env)",
+          "Read(//home/**/.env)",
+          "Read(//root/**/.env)",
           "Read(**/.env)",
           "Read(**/.env.*)",
           "Read(!**/.env.example)",

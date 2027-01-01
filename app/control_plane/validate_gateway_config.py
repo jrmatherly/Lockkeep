@@ -837,7 +837,9 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
         warn(f"{here}.sandbox is on, and {effect}")
         if sandbox.get("autoAllowBashIfSandboxed") is True:
             warn(f"{here}.sandbox.autoAllowBashIfSandboxed is on, so Claude can change files in "
-                 "the session's folder without a question, except in plan mode and auto mode")
+                 "the session's folder without a question, and read any file that no Read rule "
+                 "covers, except in plan mode and auto mode. On Linux, a rule that starts with "
+                 "//**/ covers nothing for these commands")
 
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):

@@ -353,7 +353,8 @@ setting. With `failIfUnavailable`, which the recommended settings leave out, Cla
 [doesn't start there](https://code.claude.com/docs/en/sandbox-admin-config), and on Linux and in WSL 2 it doesn't start
 without the packages `bubblewrap` and `socat`. Without `failIfUnavailable`, commands run without the sandbox, and most
 PowerShell commands don't run if `allowUnsandboxedCommands` is `false`. The version page also warns when sandboxed
-commands run without asking, because Claude can then change files in the session's folder without a question.
+commands run without asking, because Claude can then change files in the session's folder, and read any file that no
+`Read` rule covers, without a question.
 
 If the version has a `fleet` section, the websites in `network.allowedDomains` also become the allowed websites of chats,
 tasks and the Code tab's sandbox [in Claude Desktop](https://claude.com/docs/third-party/claude-desktop/configuration#allowedegresshosts).
@@ -388,7 +389,7 @@ shows **Custom**.
 | Switch | What it does | Its price |
 |---|---|---|
 | **Run shell commands in a sandbox** | On a Mac, on Linux and in WSL 2, the system itself keeps commands and scripts from files that a `Read` rule covers | Commands can't write outside of the session's folder, `git init` and `git config` fail, and new websites ask. Tools that need a saved login or their own connection, such as `kubectl`, `aws`, `docker`, `gh` or Git over SSH, [can fail](https://code.claude.com/docs/en/sandbox-troubleshooting). On Linux, commands can't read `.env.example` either |
-| **Sandboxed commands run without asking** | Fewer questions where the sandbox runs. Needs the sandbox | Claude can change files in the folder without asking. In plan mode and auto mode, [it approves nothing](https://code.claude.com/docs/en/permissions#how-permissions-interact-with-sandboxing). With the sandbox on, or with **Bash always asks**, a save of this section stores "off" too. Otherwise a repository can turn this on, also together with a sandbox of its own |
+| **Sandboxed commands run without asking** | Fewer questions where the sandbox runs. Needs the sandbox | Claude can change files in the folder, and read any file that no `Read` rule covers, without asking. In plan mode and auto mode, [it approves nothing](https://code.claude.com/docs/en/permissions#how-permissions-interact-with-sandboxing). With the sandbox on, or with **Bash always asks**, a save of this section stores "off" too. Otherwise a repository can turn this on, also together with a sandbox of its own |
 | **Commands outside the sandbox always ask** | When the sandbox blocks a command, Claude can [try it again outside](https://code.claude.com/docs/en/sandbox-setup#the-unsandboxed-retry-escape-hatch). Without this switch, an allow rule or auto mode can approve that without a question | A question for each such command, and `claude -p` can't run them |
 | **PowerShell always asks** | On Windows, no PowerShell command runs without an approval | A question for every command, and `claude -p` can't use PowerShell. Whoever approves a command that reads the file shows it to Claude |
 | **Bash always asks** | The same for Bash, which is also on Windows when Git for Windows is installed | A question for every command on every system, and `claude -p` can't use Bash. Where sandboxed commands run without asking, it counts only outside the sandbox, in plan mode and in auto mode |
@@ -406,8 +407,12 @@ What to know for each system:
   [AppArmor can stop it too](https://code.claude.com/docs/en/sandbox-troubleshooting). In a container that may not create
   namespaces, every Bash command fails.
 - **On Linux, the sandbox covers fewer files.** A path that starts with `//**/` covers nothing in it, so `Read(**/.env)`
-  protects the folder that the session starts in, with its subfolders. To protect the home folders too, add
-  `Read(//home/**/.env)` under **Permissions**, in **Never allow**.
+  protects the folder that the session starts in, with its subfolders. The recommended settings protect the home folders
+  too, with `Read(//home/**/.env)` and `Read(//root/**/.env)`. A template doesn't add rules, so add these two to an
+  existing version under **Permissions**, in **Never allow**. Add one for each other top folder with such files, as in
+  `Read(//srv/**/.env)`.
+- **A file without a rule stays readable.** One example is a `.env.local` outside of the session's folder, which the
+  recommended rules don't cover. With **Sandboxed commands run without asking**, a script then reads it without a question.
 - **Your own `Read` rules count in the sandbox too.** The recommended ones cover the saved logins of Git, `gh`, `docker`
   and `kubectl`, and `.pem` files in the session's folder, also the certificates that a tool there may need. If a tool
   fails, remove its rule, or name the command under
@@ -427,7 +432,7 @@ the values of `.env` files is possible, but it needs a script on every device, a
 
 The recommended settings use **Sandbox, fewer questions**, because there a shell command outside of the sandbox always
 asks: on Windows, also with Git for Windows, and when a repository excludes the command. The version page gives two
-warnings about it, one for Windows and one for the changes to files. An existing version changes only when you save this
+warnings about it, one for Windows and one for what sandboxed commands can do without a question. An existing version changes only when you save this
 section.
 
 Both sandbox templates were tried on a Mac and on Windows, in a terminal and in the Code tab, and in a Linux container.

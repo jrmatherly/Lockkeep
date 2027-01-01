@@ -1410,4 +1410,5 @@ def test_a_sandbox_that_must_start_names_linux_too():
 def test_sandboxed_commands_that_do_not_ask_warn(sandbox, warned):
     found = [w for w in sandbox_warnings(sandbox) if "autoAllowBashIfSandboxed" in w]
     assert len(found) == warned
-    assert all("change files in the session's folder without a question" in w for w in found)
+    assert all("change files in the session's folder without a question" in w
+               and "read any file that no Read rule covers" in w for w in found)

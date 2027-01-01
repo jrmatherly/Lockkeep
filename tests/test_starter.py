@@ -64,6 +64,8 @@ def test_the_starter_serves_what_the_page_promises():
     # `**/.env` stays too: on Linux, a sandbox path that starts with `/**/` covers nothing.
     assert {"Read(//**/.env)", "Read(**/.env)", "Read(**/.env.*)"} <= set(deny)
     assert "Read(//**/.env.*)" not in deny
+    # Sandboxed commands don't ask, so on Linux these two keep them from .env outside the folder.
+    assert {"Read(//home/**/.env)", "Read(//root/**/.env)"} <= set(deny)
     # A carve-out works only after the rule that it carves from.
     assert deny.index("Read(!**/.env.example)") > deny.index("Read(**/.env.*)")
     # The flag blocks nothing while allowedMcpServers is absent.
