@@ -440,8 +440,18 @@ The version page gives two warnings about it, one for computers where the sandbo
 sandboxed commands can do without a question. An existing version changes only when you save this section.
 
 Both sandbox templates were tried on a Mac and on Windows, with `claude -p` and in the Code tab, and in a Linux
-container. The PowerShell blocks were tried with `claude -p` on Windows. Not tried: the question that approves the
-setting, WSL 2, auto mode, and Windows with Git for Windows.
+container. The PowerShell blocks were tried with `claude -p` on Windows. Not tried: WSL 2, auto mode, and Windows with Git
+for Windows.
+
+**Tell people about the approval before you publish Sandbox, fewer questions.** When they next start `claude` in a
+terminal, it says "Managed settings require approval", names `sandbox.autoAllowBashIfSandboxed`, and warns that such
+settings can run code. A session that is already open
+[asks within about an hour](https://code.claude.com/docs/en/claude-apps-gateway-config). **No, exit Claude Code** is
+selected first, so whoever only presses Enter leaves Claude Code. They choose **Yes, I trust these settings**. Claude
+Code 2.1.358 asked this at the start on a Mac and on Windows, and a second start didn't ask again. An open session wasn't
+tried. The question [comes back](https://code.claude.com/docs/en/server-managed-settings#approval-memory) when the
+settings that need an approval change, or the gateway or its certificate does. The other templates don't cause it, but
+other settings can, such as hooks or an address for telemetry.
 
 ## MCP catalog
 
