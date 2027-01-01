@@ -317,6 +317,13 @@ settings that the console accepts.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
   such as `WebFetch`, also turns that tool off in Claude Desktop. Gateway lane can send all the rules to its Code tab.
+- A file rule such as `Read(**/.env)` covers only the folders of the session. Start the path with `//` to cover the whole
+  disk, as in `Read(//**/.env)`. A path that starts with `!` can't make an exception from a `//` rule, so
+  `Read(//**/.env.*)` would block `.env.example` too. That is why the recommended settings keep Claude's file tools from
+  `.env` on the whole disk, but from `.env.local` and similar files only in the folders of the session. They can't
+  create or change a file that a `Read` rule covers, but [a script that Claude starts can still read
+  it](https://code.claude.com/docs/en/permissions#read-and-edit). An existing version doesn't get `Read(//**/.env)` by
+  itself: add it under **Permissions**, in **Never allow**.
 - While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
