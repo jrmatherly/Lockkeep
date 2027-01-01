@@ -15,14 +15,17 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 - Intune with one Mac, a virtual machine with macOS 27.2.1: the profile, and a changed profile that replaces it without
   a new sign-in.
 - Claude Code 2.1.358 and Claude Desktop on both, with the sign-in of the gateway and answers in the terminal, the chat
-  and the Code tab.
+  and the Code tab. On Windows, also a task that runs a command (Cowork).
+- [Your rules in the Code tab](#let-your-rules-reach-the-code-tab) and the files for
+  [only this gateway](#allow-only-this-gateway), on both.
 - Claude Code 2.1.358 with the file for Linux, in a container.
 
 **Not tried yet:** apps that Intune installs as **Required** (on Windows, ours were **Available** in Company Portal), apps
 that Intune installs on a Mac (we installed them by hand), App Control, `Remove.ps1` from Intune, taking the profile away
-from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop, the files for
-[only this gateway](#allow-only-this-gateway) with Claude Desktop, and
-[your rules in the Code tab](#let-your-rules-reach-the-code-tab). Start with one device of each kind.
+from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop on a Mac, and Claude Code in WSL.
+With the files for only this gateway, we haven't tried the sign-in screen of Claude Desktop on Windows, a person who is
+signed in to claude.ai there when the files arrive, or the way back to the first files with Intune. Start with one device
+of each kind.
 
 ## What the files do
 
@@ -56,7 +59,8 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
 - They sign in twice, once in Claude Code and once in Claude Desktop. In Claude Code, they also have to accept the
   gateway's certificate. [Send them its fingerprint first](https://code.claude.com/docs/en/claude-apps-gateway#connect-developers).
 - Claude Code needs the gateway from then on. Outside your network or VPN, it exits at its start.
-- Claude Code no longer starts for anybody who uses an API key of their own, until they remove it. A key that an earlier
+- Claude Code no longer starts for anybody who uses an API key of their own and isn't signed in to the gateway yet, until
+  they remove the key. A key that an earlier
   Claude Console sign-in saved counts too. A claude.ai sign-in no longer works in Claude Code either. Leave out computers
   that run Claude Code without a person, such as CI runners.
 
@@ -349,10 +353,22 @@ The files have the same names and go to the same places. They add one setting fo
 
 | Product | Setting | What stops | Oldest version that obeys |
 |---|---|---|---|
-| Claude Code | `allowedProviders: ["gateway"]` | Every other provider: the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry or another proxy. Claude Code refuses to start with one | 2.1.285 |
+| Claude Code | `allowedProviders: ["gateway"]` | Every other provider: the Claude API, Amazon Bedrock, Google Cloud, Microsoft Foundry or another proxy | 2.1.285 |
 | Claude Desktop | `deploymentMode` with the value `3p` | The choice of claude.ai at the sign-in | 4.16336.0 |
 
 An older version ignores its setting and says nothing, so update the apps first.
+
+What a person notices:
+
+- **Claude Code without a sign-in to the gateway** refuses to start with another provider, and names the setting to
+  remove, such as `CLAUDE_CODE_USE_BEDROCK`.
+- **Claude Code with that sign-in** stays on the gateway and
+  [ignores the other provider](https://code.claude.com/docs/en/authentication#authentication-precedence). People should
+  still remove its settings, because after a sign-out Claude Code no longer starts with them.
+- **Claude Desktop** offers only **Sign in with your organization**. Whoever is signed in through the gateway stays
+  signed in.
+
+What you need to know:
 
 - **Leave out the computer that runs the gateway,** if it isn't in a container: `claude gateway` refuses to start with this
   list.
@@ -365,8 +381,10 @@ An older version ignores its setting and says nothing, so update the apps first.
 - **When `deploymentMode` already has another value on Windows,** `Set.ps1` stops without a change and names it.
 - **Linux** gets only the setting for Claude Code.
 
-We tried this with Claude Code 2.1.358 and Amazon Bedrock in a container, and with the scripts on Windows Server. We didn't
-try it with Claude Desktop.
+We tried this on a Mac and on Windows 11, both with Intune, with Claude Code 2.1.358 and Claude Desktop 20.12914. For
+Claude Code, the other provider was Amazon Bedrock, and on the Mac, with the sign-in to the gateway, also an API key in
+`ANTHROPIC_API_KEY`. We used `claude -p` on both, and a normal start on the Mac. We saw the sign-in screen of Claude Desktop on the Mac only. The chat and the Code tab answered on
+both, and a task (Cowork) ran on Windows.
 
 ## Change the address
 
