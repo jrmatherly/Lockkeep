@@ -610,7 +610,8 @@ the less strict one. The warning compares only these locks, as the groups get th
 **Check one person** names every setting that differs between two rows.
 
 **What a tier in a row doesn't set:** the settings that every tier has, such as the `Read` rules, come from Managed
-policy. Your own **MCP allowlist** also counts for a row with Company or Regulated.
+policy. Your own **MCP allowlist** stays too if it has entries. In a row with Personal or Team, people can add other
+servers to it in their own settings.
 
 **Company and Regulated need two more things.** Their locks reach the Code tab of Claude Desktop only if you
 [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. That is one choice for
@@ -624,7 +625,8 @@ Some settings can't be undone for a group once the policy for everyone has them:
 switches of [Shell commands and secret files](#shell-commands-and-secret-files) write. If a row is less strict in one of
 them, the console moves them out of that policy, into a policy that names everybody who can sign in. So
 `oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
-console refuses the save and names the settings.
+console refuses the save and names the settings. For `allowedMcpServers`, this is so only if everybody has an empty list,
+because a list with entries stays in every row that doesn't name servers of its own.
 
 **After you take a group out of `oidc.allowed_groups`,** its members keep their sign-in until the gateway next refreshes
 it, at most `session.ttl_hours`. Until then, they get the settings for everybody, but without the ones that such a row
@@ -648,7 +650,8 @@ Fleet lane with the badge **Both lanes**, and `isLocalDevMcpEnabled`. A row with
   [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay,
   because the gateway adds such rules up. `permissions.deny` adds rules too.
 - **`builtinToolPolicy`:** a tool that asks for everybody keeps asking, also if the row has `Task` set to `allow`.
-- **An empty `allowedMcpServers`** means the list that everybody has, if there is one.
+- **`allowedMcpServers`** as `null` or `[]` keeps the list that everybody has, if it has entries. Otherwise, `null` means
+  no list, and `[]` an empty one.
 - **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers then
   reach nobody, and the version gets a warning.
 

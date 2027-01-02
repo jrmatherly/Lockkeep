@@ -531,18 +531,38 @@ def test_a_row_writes_the_whole_sandbox_block():
         "network": {"allowedDomains": ["example.org"], "allowManagedDomainsOnly": True}}
 
 
-def test_a_strict_row_has_the_servers_that_an_admin_listed_for_everybody():
-    """The list of a tier is empty, and would block the servers that the admin allowed."""
-    doc = rows("Company", grant("legal", "Regulated"), grant("lab", "Personal"),
-               allowed_groups=["legal", "lab"])
-    assert policies(doc)[0]["code"]["allowedMcpServers"] == []
+@pytest.mark.parametrize("default", TIERS)
+def test_a_row_keeps_the_servers_that_an_admin_listed_for_everybody(default):
+    """A tier's own value, null or an empty list, would drop them or block them."""
+    own, unset = {"serverName": "own"}, {"claude": {"allowedMcpServers": None}}
+    doc = rows(default, *(grant(name, name) for name in TIERS),
+               {"group": "unset", "servers": [], "settings": unset},
+               {"group": "own", "servers": [], "settings": claude(allowedMcpServers=[own])},
+               allowed_groups=[*TIERS, "unset", "own"])
     doc["policy"]["mcp"]["allowedMcpServers"] = [SERVER]
-    legal, lab, everybody, _ = policies(doc)
-    assert legal["code"]["allowedMcpServers"] == [SERVER] == everybody["code"]["allowedMcpServers"]
-    assert "allowedMcpServers" not in lab["code"]
-    own = {"serverName": "own"}
-    doc["mcp"]["grants"][0]["settings"]["claude"]["allowedMcpServers"] = [own]
-    assert policies(doc)[0]["code"]["allowedMcpServers"] == [own]
+    *served, base = policies(doc)
+    got = [_effective(base, policy)["code"].get("allowedMcpServers") for policy in served]
+    assert got == [[SERVER]] * 5 + [[own]] + [[SERVER]] * (len(served) - 6)
+
+
+def test_without_a_list_for_everybody_null_is_not_set_and_an_empty_one_blocks():
+    for default in ("Personal", "Company"):
+        lab, legal, *_ = policies(rows(
+            default, grant("lab", "Personal"), grant("legal", "Company"),
+            allowed_groups=["lab", "legal"]))
+        assert "allowedMcpServers" not in lab["code"]
+        assert legal["code"]["allowedMcpServers"] == []
+
+
+def test_a_list_for_everybody_makes_no_row_looser():
+    def listed(doc: dict) -> dict:
+        doc["policy"]["mcp"]["allowedMcpServers"] = [SERVER]
+        return doc
+    for name in TIERS:
+        assert looser(name, grant("lab", name), listed) == []
+    unset = {"group": "lab", "servers": [], "settings": {"claude": {"allowedMcpServers": None}}}
+    assert looser("Company", unset, listed) == []
+    assert looser("Company", unset) == ["allowedMcpServers"]
 
 
 def test_servers_for_everybody_are_in_each_row_once():

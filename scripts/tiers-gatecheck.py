@@ -9,8 +9,10 @@ The image is dev-gateway, which the dev stack builds, or any other with the same
 PyJWT signs the tokens and isn't a dependency of the console, so the part that needs the console's
 own packages runs in .venv. Needs the dev stack's database (dev/docker-compose.yml) and the
 internet, because the gateway reads its issuer's discovery document when it starts.
-Prints one line for each person, and exits with 1 on a difference and 2 if a gateway didn't start.
+Prints one line for each person, and exits with 1 on a difference and 2 if a gateway didn't start
+or stopped answering.
 """
+import http.client
 import json
 import os
 import subprocess
@@ -30,9 +32,8 @@ ENV = {"GATEWAY_POSTGRES_URL": "postgresql://postgres:dev@postgres:5432/claude_g
 START_SECONDS = 45
 # What the gateway adds for Claude Desktop from other parts of the config. Any other key is a
 # difference.
-ADDED = {"coworkEgressAllowedHosts", "expiresAt", "inferenceCredentialKind",
-         "inferenceGatewayBaseUrl", "inferenceGatewayManagedClaudeCode", "inferenceModels",
-         "inferenceProvider"}
+ADDED = {"expiresAt", "inferenceCredentialKind", "inferenceGatewayBaseUrl",
+         "inferenceGatewayManagedClaudeCode", "inferenceModels", "inferenceProvider"}
 
 
 def starts() -> dict[str, dict]:
@@ -54,6 +55,8 @@ def starts() -> dict[str, dict]:
                    "desktop": {"userPluginUploadsEnabled": True}}},
                {"group": "own-mcp-list", "servers": [], "settings": {
                    "claude": {"allowedMcpServers": [{"serverName": "own"}]}}},
+               {"group": "own-websites", "servers": [], "settings": {
+                   "claude": {"sandbox": {"network": {"allowedDomains": ["example.net"]}}}}},
                {"group": "only-servers", "servers": ["crm"]},
                {"group": "same-as-default", "servers": [], "settings": {}}]
     people = {grant["group"]: [grant["group"]] for grant in grants}
@@ -94,6 +97,8 @@ def starts() -> dict[str, dict]:
         "Company", {"allowed_email_domains": ["example.com", "example.org"]},
         emails=("demo@example.com", "demo@example.org"),
         allowedMcpServers=[{"serverName": "example"}])
+    found |= {f"{name} as the default, with an MCP list": start(
+        name, by_group, allowedMcpServers=[{"serverName": "example"}]) for name in TIERS}
     return found
 
 
@@ -144,13 +149,20 @@ def check(name: str, start: dict, image: str, place: int) -> tuple[int, list[str
         port = docker("port", container, "8080").rpartition(":")[2]
         lines, code = [], 0
         for person in start["asks"]:
-            settings = ask(port, "/managed/settings", person)
-            bootstrap = ask(port, "/user/bootstrap", person)
+            try:
+                settings = ask(port, "/managed/settings", person)
+                bootstrap = ask(port, "/user/bootstrap", person)
+            except (OSError, http.client.HTTPException) as e:
+                log = docker("logs", container)
+                return 2, [*lines, f"NO ANSWER {name}: {person['who']}: {e!r}\n{log[-2000:]}"]
             half = "code" if "code" in person["expected"] else "cli"
+            sandbox = person["expected"][half].get("sandbox", {})
+            websites = sandbox.get("network", {}).get("allowedDomains")
+            desktop = {"coworkEgressAllowedHosts": websites} if websites else {}
             wrong = [f"{half}.{key}" for key in different(
                 person["expected"][half], settings.get("settings", settings), set())]
             wrong += [f"desktop.{key}" for key in different(
-                person["expected"]["desktop"], bootstrap, ADDED)]
+                desktop | person["expected"]["desktop"], bootstrap, ADDED)]
             code = code or int(bool(wrong))
             lines.append(f"{'DIFFERENT' if wrong else 'same     '} {name}: {person['who']}"
                          + (f": {', '.join(wrong)}" if wrong else ""))

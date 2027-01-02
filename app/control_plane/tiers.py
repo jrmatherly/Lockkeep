@@ -3,7 +3,8 @@ tier's name. A version has the tier whose values the gateway would serve from it
 page, or a release that changes a tier, shows up as a difference.
 
 Also the rows: groups with settings of their own, in `mcp.grants`. In `settings`, a key that is
-missing means the same as for everybody, and None means not set for this group.
+missing means the same as for everybody, and None means not set for this group. But a list of MCP
+servers that everybody has stays, also if a row has None or an empty list there.
 
 Pure functions. They read stored documents, which may hold any shape: most functions then raise,
 tier_of says Custom, and row_warnings has nothing to say."""
@@ -267,7 +268,8 @@ def _looser(default: dict, grant: dict) -> list[str]:
     settings = grant.get("settings", {})
     claude, desktop = settings.get("claude", {}), settings.get("desktop", {})
     served = _settings(default)[1]
-    names = [key for key in HELD_OUT_CLAUDE if key in served and claude.get(key, "") is None]
+    names = [key for key in HELD_OUT_CLAUDE if key in served and claude.get(key, "") is None
+             and not _is_own_list(key, served[key])]
     if (own := _at(claude, "permissions", "ask")) is not None:
         rules = {rule.removesuffix("(*)") for rule in own}
         if any(rules.isdisjoint((rule.removesuffix("(*)"), rule.split("(")[0]))
@@ -307,8 +309,9 @@ def _row_policy(grant: dict, policy: dict, default: dict, held: dict) -> dict:
     claude = _over(held.get(name, {}), settings.get("claude", {}))
     if "sandbox" in claude:                     # the gateway replaces the whole block
         claude["sandbox"] = _over(served.get("sandbox"), claude["sandbox"])
-    if claude.get("allowedMcpServers") == []:   # a tier's, and it would block the admin's own list
-        claude["allowedMcpServers"] = copy.deepcopy(served.get("allowedMcpServers", []))
+    # A tier's value, null or an empty list, says nothing about a list that the admin wrote.
+    if not claude.get("allowedMcpServers", True) and (own := served.get("allowedMcpServers")):
+        claude["allowedMcpServers"] = copy.deepcopy(own)
     desktop = held.get("desktop", {}) | settings.get("desktop", {}) | policy.get("desktop", {})
     if "settings" in grant and "desktop" not in default:
         desktop = {}                # or this group alone would get into Claude Desktop
