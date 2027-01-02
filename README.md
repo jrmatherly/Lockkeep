@@ -3,7 +3,7 @@
 A web console for the [Claude apps gateway](https://code.claude.com/docs/en/claude-apps-gateway). Admins use
 it to set spend caps and to change what the gateway serves to Claude Code and Claude Desktop.
 
-> **This is version 0.1.** The config format can still change before version 1.0. An update keeps your data: see
+> **This is version 0.2.** The config format can still change before version 1.0. An update keeps your data: see
 > [Update to a new version](docs/setup.md#update-to-a-new-version).
 
 ![The page Effective spend: a table of users with their groups, spend, cap and status, such as Over
@@ -20,13 +20,15 @@ cap](docs/images/effective-spend.png)
 - **Spend.** It shows what each person has spent, and sets caps for one user, each member of a group, or
   everybody.
 - **Device settings.** It makes the files that connect Claude Code and Claude Desktop to your gateway, for Intune
-  or another device manager. This needs version 0.2 or later.
+  or another device manager.
 - **No stored gateway key.** Admins sign in through the gateway, and the console uses their own token.
 
 It works with any OpenID Connect sign-in provider and any model provider that the gateway supports.
 
 **What was tried.** Sign-in with Microsoft Entra ID, Keycloak, Pocket ID and Dex, and real answers from a model
 through a proxy that works like Anthropic's API. Every other sign-in provider and model provider is untested.
+The device settings were tried with Intune, on one computer with Windows 11 and one Mac (a virtual machine).
+[Connect devices to the gateway](docs/devices.md) says what wasn't tried there.
 
 ## Install it
 
@@ -40,7 +42,7 @@ Get the code, and run one command in its folder. It prints two addresses and a s
 in the browser. [Set up a new install](docs/setup.md) explains each step.
 
 ```bash
-git clone --branch v0.1.2 https://github.com/jrmatherly/Lockkeep.git
+git clone --branch v0.2.0 https://github.com/jrmatherly/Lockkeep.git
 cd Lockkeep
 ./install.sh
 ```
@@ -56,8 +58,6 @@ has its own sign-in provider. You need Docker and [uv](https://docs.astral.sh/uv
 
 ## What isn't there yet
 
-- A full try of the device settings on managed devices. [Connect devices to the gateway](docs/devices.md) says what was
-  tried.
 - An install with Docker on Linux or Windows that somebody tried. The install guide was tested on a Mac.
 - A Helm chart. `kubernetes/` has plain manifests.
 - The Office service, which configures the Claude add-in for Microsoft 365. The console's Fleet lane page
