@@ -348,12 +348,13 @@ def document_warnings(document: dict, rendered: str) -> list[str]:
             warnings.append("fleet.policy: this version has no policy section, so the gateway "
                             "doesn't serve the Fleet lane settings")
         policies = _at(document, "gateway", "managed", "policies")
-        # Only the last policy, the catch-all, may set these keys.
-        if isinstance(policies, list) and policies:
-            block = _at(policies[-1], "desktop")
+        for i, policy in enumerate(policies if isinstance(policies, list) else ()):
+            block = _at(policy, "desktop")
             if isinstance(block, dict):
+                everyone = _at(policies[-1], "desktop")
+                served = {**(everyone if isinstance(everyone, dict) else {}), **block}
                 warnings += ended_key_warnings(
-                    f"managed.policies[{len(policies) - 1}].desktop", block, block,
+                    f"managed.policies[{i}].desktop", block, served,
                     home="in the same block and import it again")
     return warnings + fleet_warnings(fleet)
 

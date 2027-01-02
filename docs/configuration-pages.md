@@ -696,6 +696,13 @@ A warning is different. The version is saved and you can publish it, but a setti
 recommended one, or worth a second look. The version's page lists its warnings, and **Publish** and **Roll
 back to this** show how many there are.
 
+A `managed` block that you wrote yourself can hold policies for groups (`match.groups`) or an email domain
+(`match.email_domain`) before the one with `match: {}`. The check reads each of them together with the policy for
+everyone, [as the gateway combines them](https://code.claude.com/docs/en/claude-apps-gateway-config#managed), and a
+message names the policy by its place in the list, from 0. What is already wrong in the policy for everyone is said
+only there. All policies must use the same one of `code`, `cli` and `settings`. With `policy_mode: layered`, a person
+gets every policy that matches. That gets a warning, because the check doesn't combine more than two.
+
 One warning names the Claude Code settings that can run programs on people's computers, such as `hooks`,
 `statusLine`, `otelHeadersHelper` and the variable `CLAUDE_CODE_SHELL_PREFIX`. Claude Code asks each person first in
 an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and Claude Desktop's Code
@@ -703,8 +710,8 @@ tab,
 [usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs).
 Publish such a version only if you trust each of those programs.
 
-Another warning says that `enabledPlugins` turns on a plugin for everyone. A plugin can bring hooks and MCP servers, and
-`allowManagedHooksOnly` [doesn't stop the hooks of such a plugin](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+Another warning says that `enabledPlugins` turns on a plugin for everyone who gets the policy. A plugin can bring
+hooks and MCP servers, and `allowManagedHooksOnly` [doesn't stop the hooks of such a plugin](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
 The console can't see what a plugin holds. Have the marketplace
 [pin each plugin to a commit](https://code.claude.com/docs/en/plugin-marketplaces) with `sha`, because the address of a
 marketplace takes only a branch or a tag.

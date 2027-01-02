@@ -215,6 +215,13 @@ def test_the_warning_names_the_catch_all_policy_of_an_import():
     assert len(found) == 1 and "managed.policies[1].desktop.chatTabEnabled" in found[0]
 
 
+def test_the_warning_names_a_group_s_policy_that_has_the_key_itself():
+    row = {"match": {"groups": ["g"]}, "desktop": {"chatTabEnabled": False}}
+    [found] = _imported_warnings(row, {"match": {}, "desktop": {}})
+    assert "managed.policies[0].desktop.chatTabEnabled" in found
+    assert _imported_warnings(row, {"match": {}, "desktop": {"desktopHome": "off"}}) == []
+
+
 def test_an_import_with_desktop_home_gets_no_tab_warning():
     assert _imported_warnings({"match": {}, "desktop": {
         "chatTabEnabled": False, "desktopHome": "off"}}) == []

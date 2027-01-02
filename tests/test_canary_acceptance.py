@@ -164,3 +164,25 @@ def test_another_upstream_publishes_through_the_canary_over_a_policy_bearing_act
             [sys.executable, str(ROOT / "scripts" / "validate-gateway-config.py"), "-"],
             input=served["yaml"], capture_output=True, text=True)
         assert proof.returncode == 0, proof.stderr
+
+
+@requires_db
+def test_the_settings_of_a_group_reach_active_through_the_canary(truncate_db):
+    d = yaml.safe_load(FIXTURE.read_text())
+    row = {"match": {"groups": d["oidc"]["allowed_groups"][:1]},
+           "cli": {"permissions": {"deny": ["WebFetch"]}}, "desktop": {"chatTabEnabled": True}}
+    d["managed"]["policies"].insert(0, row)
+    with signed_in() as c:
+        r = c.post("/config/import", data={"yaml": yaml.safe_dump(d), "note": "a group"},
+                   follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+        c.post("/config/versions/1/publish", follow_redirects=False)
+        c.get("/internal/config/candidate", params={"pod": "p"}, headers=AUTH)
+        c.post("/internal/config/1/report", json={"pod": "p", "ok": True}, headers=AUTH)
+        assert yaml.safe_load(active(c)["yaml"])["managed"]["policies"][0] == row
+
+        row["cli"]["apiKeyHelper"] = "x"
+        r = c.post("/config/import", data={"yaml": yaml.safe_dump(d), "note": "refused"},
+                   follow_redirects=False)
+        assert "managed.policies[0]: cli must not set apiKeyHelper" in unquote(
+            r.headers["location"])
