@@ -4,6 +4,7 @@ and as rows. For each person it asks /managed/settings and /user/bootstrap, and 
 with `_effective` in validate_gateway_config.py.
 
 Usage: uv run --no-project --with pyjwt --with pyyaml scripts/tiers-gatecheck.py [image]
+The image is dev-gateway, which the dev stack builds, or any other with the same gateway program.
 
 PyJWT signs the tokens and isn't a dependency of the console, so the part that needs the console's
 own packages runs in .venv. Needs the dev stack's database (dev/docker-compose.yml) and the
@@ -21,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-IMAGE = "ghcr.io/jrmatherly/lockkeep-gateway:0.1.1"
+IMAGE = "dev-gateway"
 JWT_SECRET = "dev-jwt-secret-at-least-32-bytes-long-000"
 ENV = {"GATEWAY_POSTGRES_URL": "postgresql://postgres:dev@postgres:5432/claude_gateway",
        "GATEWAY_JWT_SECRET": JWT_SECRET, "GATEWAY_OIDC_CLIENT_SECRET": "dev",
@@ -51,13 +52,16 @@ def starts() -> dict[str, dict]:
     grants += [{"group": "one-key", "servers": [], "settings": {
                    "claude": {"sandbox": {"autoAllowBashIfSandboxed": False}},
                    "desktop": {"userPluginUploadsEnabled": True}}},
+               {"group": "own-mcp-list", "servers": [], "settings": {
+                   "claude": {"allowedMcpServers": [{"serverName": "own"}]}}},
                {"group": "only-servers", "servers": ["crm"]},
                {"group": "same-as-default", "servers": [], "settings": {}}]
     people = {grant["group"]: [grant["group"]] for grant in grants}
     people |= {"no row": ["staff"], "two rows, the looser first": ["regulated", "personal"],
                "a row and none": ["staff", "company"]}
 
-    def start(default: str, sign_in: dict, emails=("demo@example.com",), **mcp) -> dict:
+    def start(default: str, sign_in: dict, emails=("demo@example.com",), under="code",
+              **mcp) -> dict:
         doc = attach_policy({"gateway": {**gateway, "oidc": {**gateway["oidc"], **sign_in}}},
                             **starter_sections(gateway))
         security = doc["policy"]["security"]
@@ -66,7 +70,7 @@ def starts() -> dict[str, dict]:
                                 "network": {"allowedDomains": ["example.com"]}}
         doc["policy"]["mcp"] |= mcp
         doc = apply_tier(doc, default)
-        doc["policy"]["lanes"]["gateway"]["settings_under"] = "code"
+        doc["policy"]["lanes"]["gateway"]["settings_under"] = under
         doc["mcp"] = {"grants": grants, "everyone": ["docs"], "catalog": {
             name: {"transport": "http", "url": f"https://{name}.example.com/mcp",
                    "toolPolicy": {"*": "ask"}} for name in ("docs", "crm")}}
@@ -85,6 +89,7 @@ def starts() -> dict[str, dict]:
 
     by_group = {"allowed_groups": [*(grant["group"] for grant in grants), "staff"]}
     found = {f"{name} as the default": start(name, by_group) for name in TIERS}
+    found["Company as the default, under cli"] = start("Company", by_group, under="cli")
     found["Company as the default, by email domain"] = start(
         "Company", {"allowed_email_domains": ["example.com", "example.org"]},
         emails=("demo@example.com", "demo@example.org"),
@@ -141,8 +146,9 @@ def check(name: str, start: dict, image: str, place: int) -> tuple[int, list[str
         for person in start["asks"]:
             settings = ask(port, "/managed/settings", person)
             bootstrap = ask(port, "/user/bootstrap", person)
-            wrong = [f"code.{key}" for key in different(
-                person["expected"]["code"], settings.get("settings", settings), set())]
+            half = "code" if "code" in person["expected"] else "cli"
+            wrong = [f"{half}.{key}" for key in different(
+                person["expected"][half], settings.get("settings", settings), set())]
             wrong += [f"desktop.{key}" for key in different(
                 person["expected"]["desktop"], bootstrap, ADDED)]
             code = code or int(bool(wrong))
