@@ -21,6 +21,12 @@ def test_saving_the_empty_mcp_allowlist_box_does_not_make_a_list():
     assert apply_section(p, "mcp_allowlist", section_form(p, "mcp_allowlist")) == p
 
 
+def test_an_empty_text_for_claude_stays_empty():
+    p = {**policy_with_lane(), "claude_md": ""}
+    assert apply_section(p, "claude_md", section_form(p, "claude_md")) == p
+    assert apply_section(p, "claude_md", {"text": "# Ours"})["claude_md"] == "# Ours\n"
+
+
 def test_clearing_the_mcp_allowlist_box_is_refused():
     """The risk: an empty allowlist denies every MCP server
     on every managed device -- and validate_policy accepts it, because a list of nothing is

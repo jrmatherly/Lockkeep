@@ -79,6 +79,7 @@ def test_page_without_a_section_offers_the_start_and_the_import(truncate_db):
     with signed_in() as c:
         r = c.get("/config/fleet")
         assert r.status_code == 200 and START in r.text
+        assert "aren't the settings of a tier" in r.text       # or a lock is missed without a word
         assert "Import the fleet lane" in r.text and "Grants" not in r.text
 
 

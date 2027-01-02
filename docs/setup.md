@@ -176,22 +176,19 @@ are untested here. After the setup, you can send a test message to see whether y
 
 ## 7. Extras and keys
 
-**Extras** first asks for a **tier**, a set of settings that everybody starts with. You have to choose one:
-
-| Tier | For | What people notice |
-|---|---|---|
-| Personal | One person, as at home | They can use auto mode, and add their own permission rules, hooks, MCP servers and plugins |
-| Team | Small teams that trust each other | The same as Personal, but Claude also gets a first text with rules. In Claude Desktop, people can't add their own plugins |
-| Company | Most companies | No auto mode. Claude Code ignores people's own permission rules and hooks, and runs only the MCP servers that you allow. In Claude Desktop, people can't add their own plugins or local MCP servers |
-| Regulated | Regulated work | The same as Company, but Claude Code can't read files outside of the session's folder, and Claude Desktop's nonessential services are off |
-
-A tier is a starting point. After the setup, you can change each setting on
+**Extras** first asks for a **tier**, which is a set of settings that everybody starts with. You have to choose one:
+**Personal**, **Team**, **Company** or **Regulated**. The page says who each one is for and what people notice.
+[Tiers](configuration-pages.md#tiers) lists the settings and the costs. After the setup, you can change each setting on
 [Managed policy](configuration-pages.md#managed-policy) and [Fleet lane](configuration-pages.md#fleet-lane), or choose
-another tier on Managed policy. [Tiers](configuration-pages.md#tiers) lists the settings, and says what each tier costs.
+another tier on Managed policy.
 
-**Company and Regulated also reach the Code tab of Claude Desktop,** if you set up Claude Desktop. Web search then turns
-off in all of Claude Desktop. Give each device [its files](devices.md) before people use the Code tab. Without them, it
-doesn't start, or starts without your settings and says nothing.
+**If you choose Company or Regulated and set up Claude Desktop,** web search turns off in all of Claude Desktop. The
+settings for Claude Code then also count in the Code tab, under three conditions:
+
+- The device reaches the gateway at an `https://` address on a private network. With `http://localhost:8091`, the Code
+  tab starts without your settings and says nothing.
+- The device has [its files](devices.md).
+- Claude Desktop is 2.9939.2 or later.
 
 The other two settings are optional. Keep them as they are if you aren't sure.
 
@@ -251,12 +248,13 @@ doesn't have, a failed test is normal. You can then
   [Managed policy](configuration-pages.md#managed-policy), you can change all three.
 - Every tier runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. Some commands, such as `git init`, can fail
   there. With Company and Regulated, commands in the sandbox run without asking, so Claude can change files in the
-  session's folder. Claude Code may then ask you first to approve your organization's settings, and exits if you refuse.
+  session's folder. With Company, it can also read files that no rule covers. Claude Code may then ask you first to
+  approve your organization's settings, and exits if you refuse.
 - Windows outside of WSL 2 has no sandbox. There, every PowerShell command asks. With Company and Regulated, every Bash
   command asks too.
 - The Code tab of Claude Desktop doesn't get the settings of Personal and Team for Claude Code until you
-  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab). With Company and Regulated, it gets them on
-  each device that has its files.
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab). With Company and Regulated, it gets them
+  under the [three conditions above](#7-extras-and-keys).
 - [Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) says what you can change there.
 - Web search and Remote Control don't work through a gateway.
 - Claude Code exits at its start while the gateway can't be reached.

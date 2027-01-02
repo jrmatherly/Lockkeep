@@ -59,7 +59,7 @@ in the database and in the logs:
 .venv/bin/python dev/check_setup.py
 ```
 
-It chooses the tier Personal. To try another one, add its name, as in `dev/check_setup.py Regulated`. It prints a line
+It chooses the tier **Personal**. To try another one, add its name to the command, such as `Regulated`. It prints a line
 for each step, and exits with 0 only if every step passes. It makes three versions, so the numbers below are higher.
 
 To see the mistakes yourself, enter the issuer `http://localhost:5556/dex/wrong` or the admin group

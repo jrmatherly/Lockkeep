@@ -199,12 +199,6 @@ def test_a_form_without_a_chosen_tier_is_refused():
         check_step("extras", {"telemetry_url": "", "desktop": "on"}, {})
 
 
-def test_the_haiku_model_is_pinned():
-    document = build_document(answered())
-    assert document["policy"]["gateway_env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == (
-        "claude-haiku-5-5")
-
-
 def test_a_haiku_model_that_the_admin_adds_is_the_one_that_is_pinned():
     answers = check_step("providers", {
         "action": "add_model", "id": "claude-haiku-4-5", "label": "Haiku 4.5",

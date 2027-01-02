@@ -263,7 +263,7 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
             p["mcp"]["allowedMcpServers"] = entries
     elif section == "claude_md":
         p["claude_md"] = form["text"].replace("\r\n", "\n")
-        if not p["claude_md"].endswith("\n"):
+        if p["claude_md"] and not p["claude_md"].endswith("\n"):
             p["claude_md"] += "\n"
     elif section == "lane":
         lane = p.setdefault("lanes", {}).setdefault("gateway", {"cli": {}, "desktop": {}})
