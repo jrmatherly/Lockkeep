@@ -329,6 +329,37 @@ def test_a_tier_becomes_an_audited_draft(truncate_db):
     event = _store_run(lambda s: s.list_audit(1))[0]
     assert event["action"] == "policy_edit" and event["version_id"] == vid + 1
     assert event["detail"] == {"section": "tier", "base_version": vid}
+    assert event["actor"] == new["created_by"] == "oidc:admin-sub-1"
+
+
+def test_a_tier_changes_the_draft_that_the_page_shows(truncate_db):
+    seed_recommended()
+    draft = seed_recommended(publish=False, settings_under="code")
+    with signed_in() as c:
+        card = tier_card(c.get(f"/config/policy?version={draft}").text)
+        action = re.search(r'<form method="post" action="([^"]+)"', card)[1]
+        assert action == f"/config/policy/tier?version={draft}"
+        c.post(action, data={"tier": "Company"})
+    new = _store_run(lambda s: s.get_version(draft + 1))
+    assert new["document"]["policy"]["lanes"]["gateway"]["settings_under"] == "code"
+    assert _store_run(lambda s: s.list_audit(1))[0]["detail"]["base_version"] == draft
+
+
+def test_a_blank_mcp_allowlist_says_what_it_does(truncate_db):
+    empty, missing = "The saved list is empty", "No list is saved"
+    with signed_in() as c:
+        seed_recommended()
+        page = c.get("/config/policy").text
+        assert empty in page and missing not in page
+        c.post("/config/policy/tier", data={"tier": "Personal"})
+        page = c.get("/config/policy?version=2").text
+        assert missing in page and empty not in page
+        c.post("/config/policy/mcp_allowlist?version=2", data={"entries": "name example"})
+        page = c.get("/config/policy?version=3").text
+        assert missing not in page and empty not in page
+        draft = seed_recommended(publish=False, cli={"drop_keys": ["allowedMcpServers"]})
+        page = c.get(f"/config/policy?version={draft}").text
+        assert "Gateway lane leaves this list out" in page and empty not in page
 
 
 def test_the_page_shows_what_each_tier_would_change(truncate_db):

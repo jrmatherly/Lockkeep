@@ -5,8 +5,8 @@ import pytest
 
 from app.control_plane.model import (attach_policy, import_gateway_yaml, render_served_block,
                                      validate_document)
-from app.control_plane.policy.sections import (TEMPLATE_SWITCHES, TEMPLATES, apply_section,
-                                               section_form)
+from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TEMPLATES,
+                                               apply_section, section_form)
 from app.control_plane.starter import starter_sections
 from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, TIERS,
                                      apply_tier, differences, row_settings, tier_of)
@@ -34,6 +34,24 @@ def test_the_tiers_hold_the_same_keys_and_only_a_held_out_one_may_be_unset():
         assert all(set(v) == set(values[0]) for v in values)
         assert {k for v in values for k in v if v[k] is None} == set(held_out)
     assert [tier.claude_md for tier in TIERS.values()] == [False, True, True, True]
+
+
+def test_the_tiers_have_the_values_of_the_guide():
+    def values(half: str, key: str) -> list:
+        return [getattr(tier, half)[key] for tier in TIERS.values()]
+    for key in ("allowManagedPermissionRulesOnly", "allowManagedHooksOnly",
+                "allowManagedMcpServersOnly"):
+        assert values("claude", key) == [False, False, True, True], key
+    assert values("claude", "disableAutoMode") == [None, None, "disable", "disable"]
+    for key, expected in {
+            "autoModeEnabled": [None, None, False, False],
+            "isLocalDevMcpEnabled": [True, True, False, False],
+            "userPluginMarketplacesEnabled": [True, False, False, False],
+            "userPluginUploadsEnabled": [True, False, False, False],
+            # Off when unset. False would also stop the bundles of the organization's own plugins.
+            "isDesktopExtensionEnabled": [None] * 4,
+            "autoUpdaterEnforcementHours": [None, None, 24, 24]}.items():
+        assert values("desktop", key) == expected, key
 
 
 @pytest.mark.parametrize("name", TIERS)
@@ -88,6 +106,44 @@ def test_choosing_a_tier_again_keeps_what_the_organization_wrote():
     assert security["sandbox"]["network"] == {"allowedDomains": ["example.com"]}
     assert new["fleet"]["policy"]["builtinToolPolicy"] == {"WebFetch": "ask", "Task": "ask"}
     assert "autoModeEnabled" not in new["fleet"]["policy"]
+
+
+@pytest.mark.parametrize("name", TIERS)
+def test_a_tier_changes_only_the_settings_of_its_table(name):
+    doc = document()
+    doc["site"] = {"organization": {"name": "Example"}}
+    policy = doc["policy"]
+    policy["gateway_env"] = {"DISABLE_TELEMETRY": "1"}
+    policy["otel"] = {"env": {"OTEL_LOG_USER_PROMPTS": "0"}}
+    policy["mcp"]["deniedMcpServers"] = [SERVER]
+    security = policy["security"]
+    security["hooks"] = {"Stop": []}
+    security["sandbox"]["excludedCommands"] = ["docker *"]
+    security["permissions"]["allow"] = ["Bash(ls)"]
+    security["permissions"]["deny"] += PROTECTION["powershell_blocks"].rules
+    lane = policy["lanes"]["gateway"]
+    lane |= {"settings_under": "code", "cli": {"drop_env": ["A"], "set_env": {"B": "1"}}}
+    doc["fleet"]["policy"]["chatTabEnabled"] = False
+
+    new = apply_tier(doc, name)
+    after = new["policy"]
+    assert new["site"] == doc["site"]
+    assert [after[part] for part in ("gateway_env", "otel")] == [
+        policy[part] for part in ("gateway_env", "otel")]
+    assert after["mcp"]["deniedMcpServers"] == [SERVER]
+    assert after["security"]["hooks"] == {"Stop": []}
+    assert after["security"]["sandbox"]["excludedCommands"] == ["docker *"]
+    assert "Bash(ls)" in after["security"]["permissions"]["allow"]
+    assert section_form(after, "protection")["powershell_blocks"] == "on"
+    assert after["lanes"]["gateway"]["settings_under"] == "code"
+    assert after["lanes"]["gateway"]["cli"] == lane["cli"]
+    assert new["fleet"]["policy"]["chatTabEnabled"] is False
+
+
+def test_a_setting_that_a_tier_leaves_unset_counts_when_it_is_stored():
+    doc = apply_tier(document(), "Personal")
+    doc["fleet"]["policy"] |= {"autoModeEnabled": False, "autoUpdaterEnforcementHours": 24}
+    assert differences(doc, "Personal") == ["autoModeEnabled", "autoUpdaterEnforcementHours"]
 
 
 def deny_rules(doc: dict) -> list[str]:
@@ -183,6 +239,16 @@ def test_a_list_of_mcp_servers_that_an_admin_wrote_stays(name):
     assert new["policy"]["mcp"]["allowedMcpServers"] == [SERVER] and tier_of(new) == name
 
 
+@pytest.mark.parametrize("name", ["Personal", "Team"])
+def test_a_list_of_mcp_servers_that_the_lane_leaves_out_stays_left_out(name):
+    doc = document()
+    doc["policy"]["mcp"]["allowedMcpServers"] = [SERVER]
+    doc["policy"]["lanes"]["gateway"]["cli"] = {"drop_keys": ["allowedMcpServers"]}
+    new = apply_tier(doc, name)
+    assert "allowedMcpServers" not in served(new) and tier_of(new) == name
+    assert served(apply_tier(new, "Company"))["allowedMcpServers"] == [SERVER]
+
+
 def test_the_mcp_allowlist_differs_only_by_being_empty_or_missing():
     personal, company = (apply_tier(document(), name) for name in ("Personal", "Company"))
     personal["policy"]["mcp"]["allowedMcpServers"] = []
@@ -232,7 +298,7 @@ def test_the_differences_have_the_names_that_the_pages_use():
         "Bash always asks", "Claude Desktop's own tools run without asking",
         "allowManagedMcpServersOnly", "MCP allowlist",
         "isLocalDevMcpEnabled", "userPluginMarketplacesEnabled", "userPluginUploadsEnabled",
-        "isDesktopExtensionEnabled", "disableNonessentialServices"]
+        "disableNonessentialServices"]
     assert differences(apply_tier(doc, "Company"), "Regulated") == [
         "Claude can't read outside of the session's folder", "disableNonessentialServices"]
 

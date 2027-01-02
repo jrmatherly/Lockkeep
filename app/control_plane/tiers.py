@@ -19,7 +19,8 @@ from app.control_plane.starter import starter_sections
 
 class Tier(NamedTuple):
     """Every tier has the same keys, and None means that the key isn't set. A dot goes one level
-    down. `claude_md` says whether a new install gets a text for everybody: no tier removes one."""
+    down. `claude_md` says whether the tier comes with a text for everybody. Nothing reads it yet,
+    and no tier removes a text."""
     claude: dict
     desktop: dict
     claude_md: bool
@@ -43,7 +44,8 @@ _PERSONAL = Tier(
         "isLocalDevMcpEnabled": True,
         "userPluginMarketplacesEnabled": True,
         "userPluginUploadsEnabled": True,
-        "isDesktopExtensionEnabled": False,
+        # Off when unset. False would also stop the bundles of the organization's own plugins.
+        "isDesktopExtensionEnabled": None,
         "disableNonessentialServices": False,
         "autoUpdaterEnforcementHours": None,
     },
@@ -67,7 +69,7 @@ TIERS = {"Personal": _PERSONAL, "Team": _TEAM, "Company": _COMPANY, "Regulated":
 # What a policy for one group can't undo once the policy for everyone has it: the gateway takes no
 # null there, and adds the `ask` rules up.
 HELD_OUT_CLAUDE = ("disableAutoMode", "allowedMcpServers")
-HELD_OUT_DESKTOP = ("autoModeEnabled", "autoUpdaterEnforcementHours")
+HELD_OUT_DESKTOP = ("autoModeEnabled", "isDesktopExtensionEnabled", "autoUpdaterEnforcementHours")
 HELD_OUT_ASK = tuple(rule for field in ("rerun_asks", "powershell_asks", "bash_asks")
                      for rule in PROTECTION[field].rules)
 
@@ -125,8 +127,9 @@ def apply_tier(document: dict, name: str) -> dict:
     lane_cli = lane.get("cli", {})
     for key, value in (_FLOOR_CLAUDE | tier.claude).items():
         top = key.split(".")[0]
-        # The lane may leave a key out or replace it, and the tier wouldn't be served.
-        if "drop_keys" in lane_cli:
+        # The lane may leave a key out or replace it, and the tier wouldn't be served. One that the
+        # tier doesn't set can stay left out.
+        if value is not None and "drop_keys" in lane_cli:
             lane_cli["drop_keys"] = [k for k in lane_cli["drop_keys"] if k != top]
         lane_cli.get("set", {}).pop(top, None)
         node = policy[next(part for part, keys in KNOWN_KEYS.items() if top in keys)]
