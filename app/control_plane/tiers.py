@@ -511,14 +511,16 @@ def row_warnings(document: dict) -> list[str]:
                                     f"{', '.join(unknown)}. Allowed: {', '.join(_GRANT_KEYS)}")
                 if "settings" not in grant:
                     continue
+                is_custom = row_tier(grant) == "Custom"      # a tier always has both halves
+                desktop = is_custom and grant["settings"].get("desktop")
                 lost = [name for name, value in (
-                    ("servers", grant["servers"]),
-                    ("settings for Claude Desktop", grant["settings"].get("desktop"))) if value]
+                    ("servers", grant["servers"]), ("settings for Claude Desktop", desktop))
+                        if value]
                 if lost and "fleet" not in document:
                     warnings.append(f"{here} has {' and '.join(lost)}, but this version has no "
                                     "fleet section. A row with settings then doesn't let its "
                                     "group into Claude Desktop, so nobody gets them")
-                if row_tier(grant) == "Custom":
+                if is_custom:
                     warnings += _custom_row_warnings(here, grant, served, default)
                 warnings += [f"{here}: {warning}" for warning in
                              _section_warnings(_with_row(document, default, grant))

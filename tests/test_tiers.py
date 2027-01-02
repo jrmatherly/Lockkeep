@@ -648,14 +648,13 @@ def test_a_row_without_claude_desktop_has_only_its_claude_code_half():
     served = policies(doc)
     assert len(served) == 3 and not any("desktop" in policy for policy in served)
     found = "Who gets what, row 1 has {}, but this version has no fleet section"
-    assert warned(doc, found.format("servers and settings for Claude Desktop"))
-    settings = doc["mcp"]["grants"][0]["settings"]
-    del settings["desktop"]
     assert warned(doc, found.format("servers"))
+    doc["mcp"]["grants"][0]["servers"] = []
+    assert not warned(doc, "no fleet section")           # a tier always has both halves
     doc["mcp"]["grants"][0] = {**OPS, "group": "lab"}
     assert warned(doc, found.format("settings for Claude Desktop"))
-    doc["mcp"]["grants"][0]["settings"] = settings
-    assert not warned(doc, "no fleet section")
+    doc["mcp"]["grants"][0]["servers"] = ["a"]
+    assert warned(doc, found.format("servers and settings for Claude Desktop"))
 
 
 @pytest.mark.parametrize("lane", [{}, {"drop_keys": ["sandbox", "permissions"]},
