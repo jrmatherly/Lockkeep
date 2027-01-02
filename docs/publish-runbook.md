@@ -116,6 +116,10 @@ Being ready means that the gateway started. Check these yourself after a publish
 - **Somebody whose groups changed** at your sign-in provider gets another row of
   [Who gets what](configuration-pages.md#who-gets-what) only when the gateway next refreshes their sign-in, at most
   `session.ttl_hours` later. Claude Code then needs up to an hour more.
+- **Somebody whose group you take out of `oidc.allowed_groups`,** and who is in none of the others, keeps working until
+  that refresh. If a row
+  [is less strict than the settings for everybody](configuration-pages.md#a-row-that-is-less-strict) in a setting that
+  a group can't undo, the gateway refuses their requests to a model as soon as it runs the version.
 - **Claude Desktop** keeps most of its settings until it restarts. `configRecheckIntervalMinutes` and
   `relaunchEnforcementHours` on Fleet lane decide how soon that is.
 - **The Office service** picks up a new version on its next poll.

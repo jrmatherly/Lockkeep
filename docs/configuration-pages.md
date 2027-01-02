@@ -31,10 +31,10 @@ point at it. It isn't published yet.
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
 | `site` | The organization's own details | Site |
 
-The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
-one policy for each row of Who gets what, then one for everyone. Between them can be policies that name everybody who
-can sign in, see [A row that is less strict](#a-row-that-is-less-strict). A document without a `policy` section keeps
-the `managed` block that you imported.
+The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds one policy
+for each row of Who gets what, then one for everyone. Between them can be a policy that names everybody who can sign
+in, and then each upstream gets a list of groups too, see [A row that is less strict](#a-row-that-is-less-strict). A
+document without a `policy` section keeps the `managed` block that you imported.
 
 ## Site
 
@@ -633,13 +633,28 @@ Some settings can't be undone for a group once the policy for everyone has them:
 `autoModeEnabled`, `isDesktopExtensionEnabled`, `autoUpdaterEnforcementHours`, and the rules under `ask` that the
 switches of [Shell commands and secret files](#shell-commands-and-secret-files) write. If a row is less strict in one of
 them, the console moves them out of that policy, into a policy that names everybody who can sign in. So
-`oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
-console refuses the save and names the settings. For `allowedMcpServers`, this is so only if everybody has an empty list,
-because a list with entries stays in every row that doesn't name servers of its own.
+`oidc.allowed_groups` must be set then, with every name written out. Otherwise the console refuses the save and names
+the settings. A list of email domains alone isn't enough. For `allowedMcpServers`, this is so only if everybody has an
+empty list, because a list with entries stays in every row that doesn't name servers of its own.
 
-**After you take a group out of `oidc.allowed_groups`,** its members keep their sign-in until the gateway next refreshes
-it, at most `session.ttl_hours`. Until then, they get the settings for everybody, but without the ones that such a row
-moved out. The same is true for a domain that you take out of `oidc.allowed_email_domains`.
+**Then only the groups of `oidc.allowed_groups` reach a model.** The gateway checks that list at the sign-in and when it
+refreshes one, at most `session.ttl_hours` later. If you take a group out of the list, somebody who is in none of the
+others would keep working until then, without the settings that such a row moved out. So the console also writes the
+list as `groups` into each upstream of `gateway.yaml`, and the gateway answers that person's next request with an error
+(400): "you aren't in a group that can use this gateway". This needs Claude Code 2.1.314 or later as the gateway.
+
+- **An upstream with a `groups` list of its own** keeps it. Every group in it must be in `oidc.allowed_groups` too, or
+  the console refuses the save.
+- **Your own prices no longer reach Claude Code.** The gateway
+  [doesn't send the prices of `pricing.overrides`](https://code.claude.com/docs/en/claude-apps-gateway-config#send-the-rates-to-signed-in-clients)
+  for a model whose first upstream has a `groups` list. `/usage` then shows Claude Code's own prices, times your
+  `multiplier`. Effective spend and the spend limits still use yours. The version's page warns about this.
+- **The `gateway.yaml` on a version's page, and the one in an export, have these lists.** If you copy it, change it and
+  import it, the console takes out the ones that it wrote itself, and the message after the import names the upstreams.
+  Any other list stays as your own, and doesn't follow `oidc.allowed_groups`. That is also so for a list from an older
+  version or another install. Delete it if you didn't write it, unless you import the `managed` block with it: then the
+  lists keep out people whose group you took away. The version's page warns when a list has
+  a group that can't sign in, and when every upstream has a list and a group that can sign in is in none of them.
 
 ### Rows as JSON
 
@@ -797,7 +812,8 @@ A `managed` block that you wrote yourself can hold policies for groups (`match.g
 (`match.email_domain`) before the one with `match: {}`. The check reads each of them together with the policy for
 everyone, [as the gateway combines them](https://code.claude.com/docs/en/claude-apps-gateway-config#managed), and a
 message names the policy by its place in the list, from 0. A value that a group only inherits, or repeats, is named
-once, for the policy for everyone. If policies before that one name everybody who can sign in, nobody gets it alone. The
+once, for the policy for everyone. If policies before that one name everybody who can sign in, somebody gets it alone
+only after you take their group or domain out of the sign-in list, until the gateway refreshes their sign-in. The
 warnings then name the first of those policies, and the refusals still cover the last one. A value of its own is named
 for the group too. All policies must use the same one of `code`, `cli` and `settings`. With `policy_mode: layered`, a
 person gets every policy that matches. That gets a warning, because the check doesn't combine more than two.

@@ -16,7 +16,8 @@ from typing import NamedTuple
 from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, PERMITTED_POLICY_KEYS,
                                      _validate_policy, fleet_warnings)
 from app.control_plane.mcp import grant_policies, render_servers
-from app.control_plane.model import ConfigError, _at, document_mcp, validate_document
+from app.control_plane.model import (ConfigError, _at, document_fleet, document_mcp,
+                                     validate_document)
 from app.control_plane.policy.fragments import PolicyError, stored_part
 from app.control_plane.policy.keys import KNOWN_KEYS
 from app.control_plane.policy.merge import render_managed_block, settings_under
@@ -207,7 +208,7 @@ def apply_tier(document: dict, name: str) -> dict:
 
 def _default(document: dict) -> dict:
     """The policy for everybody, as the gateway would serve it without rows."""
-    fleet_policy = document["fleet"]["policy"] if "fleet" in document else None
+    fleet_policy = (document_fleet(document) or {}).get("policy")
     return render_managed_block(document["policy"], fleet_policy)["policies"][0]
 
 
@@ -284,20 +285,45 @@ def _looser(default: dict, grant: dict) -> list[str]:
                     if key in default.get("desktop", {}) and desktop.get(key, "") is None]
 
 
-def _everybody(document: dict, looser: list[str]) -> list[dict]:
-    """The matches that together name everybody who can sign in, for the settings in `looser`."""
-    oidc = _at(document, "gateway", "oidc")
-    for key in ("allowed_groups", "allowed_email_domains"):
-        if not (isinstance(names := _at(oidc, key), list) and names):
-            continue
-        if any("${" in str(name) for name in names):
-            raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, so "
-                              f"oidc.{key} can't hold a ${{NAME}} reference. Write the names out")
-        return ([{"groups": sign_in_names(names)}] if key == "allowed_groups"
-                else [{"email_domain": name} for name in names])
-    raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, and the gateway "
-                      "can't name everybody else. Set oidc.allowed_groups or "
-                      "oidc.allowed_email_domains, or make the default looser")
+def _looser_rows(default: dict, grants: list[dict]) -> list[str]:
+    return list(dict.fromkeys(name for grant in grants for name in _looser(default, grant)))
+
+
+def _everybody(document: dict, looser: list[str]) -> list[str]:
+    """The groups that together are everybody who can sign in, for the settings in `looser`."""
+    gateway = document["gateway"]
+    names = _at(gateway, "oidc", "allowed_groups")
+    row = f"a row is looser than the default in {', '.join(looser)}, "
+    if not (isinstance(names, list) and names):
+        raise ConfigError(f"{row}and the gateway can't name everybody else. Set "
+                          "oidc.allowed_groups, or make the default looser. "
+                          "oidc.allowed_email_domains isn't enough")
+    if any("${" in str(name) for name in names):
+        raise ConfigError(f"{row}so oidc.allowed_groups can't hold a ${{NAME}} reference. Write "
+                          "the names out")
+    groups = sign_in_names(names)
+    upstreams = gateway.get("upstreams")
+    for i, upstream in enumerate(upstreams if isinstance(upstreams, list) else ()):
+        own = upstream.get("groups", groups) if isinstance(upstream, dict) else groups
+        if not (isinstance(own, list) and own) or any(name not in groups for name in own):
+            raise ConfigError(f"{row}so upstreams[{i}].groups can only hold groups of "
+                              "oidc.allowed_groups. If you didn't write that list, remove it")
+    return groups
+
+
+def limit_upstreams(document: dict) -> list | None:
+    """The upstreams as the gateway gets them. Beside a looser row, each one serves only the groups
+    that can sign in. The gateway checks oidc.allowed_groups only at the sign-in and the refresh.
+    Until then, somebody whose group left that list would get the policy for everyone without the
+    settings that moved out of it, and still reach a model."""
+    upstreams = document["gateway"].get("upstreams")
+    grants = (document_mcp(document) or {}).get("grants", [])
+    looser = _looser_rows(_default(document), grants)
+    if not looser or not isinstance(upstreams, list):
+        return upstreams
+    groups = _everybody(document, looser)
+    return [{**upstream, "groups": upstream.get("groups", list(groups))}
+            if isinstance(upstream, dict) else upstream for upstream in upstreams]
 
 
 def _over(below, above):
@@ -334,10 +360,9 @@ def render_rows(document: dict, default: dict) -> list[dict]:
     if everyone := mcp.get("everyone"):
         default["desktop"]["managedMcpServers"] = render_servers(mcp, everyone)
     rest, held, between = default, {}, []
-    if looser := list(dict.fromkeys(name for g in grants for name in _looser(default, g))):
+    if looser := _looser_rows(default, grants):
         rest, held = held_out(default)
-        between = [{"match": match, **copy.deepcopy(held)}
-                   for match in _everybody(document, looser)]
+        between = [{"match": {"groups": _everybody(document, looser)}, **copy.deepcopy(held)}]
     rows = [_row_policy(grant, policy, default, held)
             for grant, policy in zip(grants, grant_policies(mcp))]
     return [*rows, *between, rest]
@@ -525,6 +550,12 @@ def row_warnings(document: dict) -> list[str]:
                 warnings += [f"{here}: {warning}" for warning in
                              _section_warnings(_with_row(document, default, grant))
                              if warning not in known]
+            if (_at(document, "gateway", "pricing", "overrides")
+                    and _looser_rows(default, grants)):
+                warnings.append("Who gets what: a row is less strict than the settings for "
+                                "everybody, so each upstream gets a groups list. The gateway then "
+                                "doesn't send the prices of pricing.overrides to Claude Code, and "
+                                "/usage shows other amounts than Effective spend")
             for i, below in looser_above(document):
                 rows = " and ".join(f"row {j + 1}" for j in below)
                 warnings.append(f"Who gets what, row {i + 1} is less strict than {rows}. Somebody "

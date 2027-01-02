@@ -57,6 +57,39 @@ def import_gateway_yaml(text: str) -> dict:
     return {"gateway": data}
 
 
+def drop_rendered_groups(gateway: dict, base: dict) -> list[str]:
+    """Take the lists that `limit_upstreams` wrote out of a pasted `gateway`, and name their
+    upstreams. Somebody who copied a version's YAML to change it didn't write them, and a stored
+    list wouldn't follow oidc.allowed_groups."""
+    def lists(part) -> list[tuple]:
+        found = _at(part, "upstreams")
+        return [(validate_gateway_config._upstream_name(upstream), upstream.get("groups"))
+                for upstream in (found if isinstance(found, list) else [])
+                if isinstance(upstream, dict)]
+
+    def everybody(part) -> list[str]:
+        return validate_gateway_config.sign_in_names(_at(part, "oidc", "allowed_groups"))
+
+    try:
+        rendered = yaml.safe_load(base["rendered"])
+    except Exception:                   # noqa: BLE001 -- damaged, and not only a YAMLError
+        return []
+    own = [name for name, groups in lists(base["document"].get("gateway")) if groups is not None]
+    if not any(groups and groups == everybody(rendered) and name not in own
+               for name, groups in lists(rendered)):
+        return []                       # the console wrote none
+    dropped = []
+    for upstream in gateway["upstreams"] if isinstance(gateway["upstreams"], list) else []:
+        # The second one is for a text from a later draft, whose lists name the groups of that.
+        if (groups := _at(upstream, "groups")) and groups in (everybody(rendered),
+                                                              everybody(gateway)):
+            name = validate_gateway_config._upstream_name(upstream)
+            if name not in own:
+                del upstream["groups"]
+                dropped.append(str(name))
+    return dropped
+
+
 def document_gateway(document: dict) -> dict:
     """The `gateway` section, which every version needs. A stored one can be damaged."""
     gateway = document.get("gateway")
@@ -349,10 +382,12 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
 
 def served_gateway(document: dict) -> dict:
     """The gateway section as it is served. With a policy section, `managed:` is DERIVED from it
-    and appended last."""
+    and appended last, and a looser row limits who reaches the upstreams."""
+    from app.control_plane.tiers import limit_upstreams
     gateway = document["gateway"]
     if document_has_policy(document):
         gateway = {**{k: v for k, v in gateway.items() if k != "managed"},
+                   "upstreams": limit_upstreams(document),
                    "managed": render_served_block(document)}
     return gateway
 

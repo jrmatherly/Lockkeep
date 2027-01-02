@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compare what the real gateway serves with what the console expects, for the tiers as the default
 and as rows. For each person it asks /managed/settings and /user/bootstrap, and compares the answer
-with `_effective` in validate_gateway_config.py.
+with `_effective` in validate_gateway_config.py. It also sends a message: nobody may reach a model
+with fewer locks than the settings for everybody have, unless a row says so.
 
 Usage: uv run --no-project --with pyjwt --with pyyaml scripts/tiers-gatecheck.py [image]
 The image is dev-gateway, which the dev stack builds, or any other with the same gateway program.
@@ -29,6 +30,8 @@ JWT_SECRET = "dev-jwt-secret-at-least-32-bytes-long-000"
 ENV = {"GATEWAY_POSTGRES_URL": "postgresql://postgres:dev@postgres:5432/claude_gateway",
        "GATEWAY_JWT_SECRET": JWT_SECRET, "GATEWAY_OIDC_CLIENT_SECRET": "dev",
        "GATEWAY_UPSTREAM_KEY": "dev"}
+MESSAGE = {"model": "claude-sonnet-5", "max_tokens": 1,
+           "messages": [{"role": "user", "content": "hi"}]}
 START_SECONDS = 45
 # What the gateway adds for Claude Desktop from other parts of the config. Any other key is a
 # difference.
@@ -41,7 +44,8 @@ def starts() -> dict[str, dict]:
     sys.path.insert(0, str(ROOT))
     import yaml
 
-    from app.control_plane.model import attach_policy, render_checked, validate_document
+    from app.control_plane.model import (attach_policy, render_checked, render_served_block,
+                                         validate_document)
     from app.control_plane.starter import starter_sections
     from app.control_plane.tiers import TIERS, apply_tier, row_settings
     from app.control_plane.validate_gateway_config import _effective
@@ -61,12 +65,17 @@ def starts() -> dict[str, dict]:
                {"group": "same-as-default", "servers": [], "settings": {}}]
     people = {grant["group"]: [grant["group"]] for grant in grants}
     people |= {"no row": ["staff"], "two rows, the looser first": ["regulated", "personal"],
-               "a row and none": ["staff", "company"]}
+               "a row and none": ["staff", "company"],
+               # A session keeps its groups until the refresh, and may have none.
+               "group taken out": ["gone"], "no groups": []}
+    allowed = [*(grant["group"] for grant in grants), "staff"]
+    first = gateway["upstreams"][0]
+    gateway["upstreams"] = [{**first, "name": "for-staff", "groups": ["staff"]}, first]
 
-    def start(default: str, sign_in: dict, emails=("demo@example.com",), under="code",
-              **mcp) -> dict:
-        doc = attach_policy({"gateway": {**gateway, "oidc": {**gateway["oidc"], **sign_in}}},
-                            **starter_sections(gateway))
+    def start(default: str, under="code", **mcp) -> dict:
+        doc = attach_policy(
+            {"gateway": {**gateway, "oidc": {**gateway["oidc"], "allowed_groups": allowed}}},
+            **starter_sections(gateway))
         security = doc["policy"]["security"]
         security["permissions"]["ask"].append("Bash(git push *)")
         security["sandbox"] |= {"excludedCommands": ["docker *"],
@@ -80,25 +89,20 @@ def starts() -> dict[str, dict]:
         validate_document(doc)
         text = render_checked(doc)
         *rows, base = yaml.safe_load(text)["managed"]["policies"]
+        without_rows = {**doc, "mcp": {**doc["mcp"], "grants": []}}
+        whole = base == render_served_block(without_rows)["policies"][-1]
         asks = []
-        for email in emails:
-            for who, groups in people.items():
-                own = next((p for p in rows if set(p["match"].get("groups", ())) & set(groups)
-                            or p["match"].get("email_domain") == email.split("@")[1]), base)
-                asks.append({"who": who if len(emails) == 1 else f"{who}, {email}",
-                             "groups": groups, "email": email,
-                             "expected": base if own is base else _effective(base, own)})
+        for who, groups in people.items():
+            own = next((p for p in rows if set(p["match"]["groups"]) & set(groups)), None)
+            asks.append({"who": who, "groups": groups,
+                         "expected": _effective(base, own) if own else base,
+                         "reaches_model": bool(own) or whole})
         return {"config": text, "asks": asks}
 
-    by_group = {"allowed_groups": [*(grant["group"] for grant in grants), "staff"]}
-    found = {f"{name} as the default": start(name, by_group) for name in TIERS}
-    found["Company as the default, under cli"] = start("Company", by_group, under="cli")
-    found["Company as the default, by email domain"] = start(
-        "Company", {"allowed_email_domains": ["example.com", "example.org"]},
-        emails=("demo@example.com", "demo@example.org"),
-        allowedMcpServers=[{"serverName": "example"}])
+    found = {f"{name} as the default": start(name) for name in TIERS}
+    found["Company as the default, under cli"] = start("Company", under="cli")
     found |= {f"{name} as the default, with an MCP list": start(
-        name, by_group, allowedMcpServers=[{"serverName": "example"}]) for name in TIERS}
+        name, allowedMcpServers=[{"serverName": "example"}]) for name in TIERS}
     return found
 
 
@@ -107,19 +111,29 @@ def docker(*args: str) -> str:
     return (done.stdout + done.stderr).strip()
 
 
-def ask(port: str, path: str, person: dict) -> dict:
+def ask(port: str, path: str, person: dict, message: dict | None = None) -> dict:
     import jwt
     now = int(time.time())
-    token = jwt.encode({"sub": "demo", "email": person["email"], "groups": person["groups"],
+    token = jwt.encode({"sub": "demo", "email": "demo@example.com", "groups": person["groups"],
                         "iss": "http://localhost:8091", "aud": "claude-gateway", "iat": now,
                         "exp": now + 600}, JWT_SECRET)
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
-                                     headers={"Authorization": f"Bearer {token}"})
+                                     data=json.dumps(message).encode() if message else None,
+                                     headers={"Authorization": f"Bearer {token}",
+                                              "Content-Type": "application/json",
+                                              "anthropic-version": "2023-06-01"})
     try:
         with urllib.request.urlopen(request, timeout=10) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as e:
-        return {"HTTP": e.code}
+        return {"HTTP": e.code, "text": e.read().decode()}
+
+
+def reaches_model(answer: dict) -> bool | None:
+    """The stand-in for the provider never answers, so a request that reaches it ends in a 502."""
+    if answer.get("HTTP") == 400 and "aren't in a group" in answer["text"]:
+        return False
+    return True if answer.get("HTTP") == 502 else None
 
 
 def different(expected: dict, served: dict, added: set[str]) -> list[str]:
@@ -152,6 +166,7 @@ def check(name: str, start: dict, image: str, place: int) -> tuple[int, list[str
             try:
                 settings = ask(port, "/managed/settings", person)
                 bootstrap = ask(port, "/user/bootstrap", person)
+                answer = ask(port, "/v1/messages", person, MESSAGE)
             except (OSError, http.client.HTTPException) as e:
                 log = docker("logs", container)
                 return 2, [*lines, f"NO ANSWER {name}: {person['who']}: {e!r}\n{log[-2000:]}"]
@@ -163,6 +178,8 @@ def check(name: str, start: dict, image: str, place: int) -> tuple[int, list[str
                 person["expected"][half], settings.get("settings", settings), set())]
             wrong += [f"desktop.{key}" for key in different(
                 desktop | person["expected"]["desktop"], bootstrap, ADDED)]
+            if reaches_model(answer) is not person["reaches_model"]:
+                wrong.append("who reaches a model")
             code = code or int(bool(wrong))
             lines.append(f"{'DIFFERENT' if wrong else 'same     '} {name}: {person['who']}"
                          + (f": {', '.join(wrong)}" if wrong else ""))
