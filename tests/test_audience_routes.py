@@ -271,6 +271,34 @@ def test_an_import_keeps_a_list_that_the_admin_wrote(truncate_db):
     assert upstreams[0]["groups"] == ["lab"] and "groups" not in upstreams[1]
 
 
+def test_an_import_with_its_managed_block_keeps_the_lists_beside_it(truncate_db):
+    """The console doesn't build that block, so it wouldn't write the lists again."""
+    doc = company(grant("lab", "Personal"))
+    text = render_checked(doc)
+    _store_run(lambda s: s.create_version(doc, text, sha256_of(text), "oidc:seed", "a draft"))
+    with signed_in() as c:
+        said = unquote(c.post("/config/import", data={"yaml": text},
+                              follow_redirects=False).headers["location"])
+    assert "saved as a draft" in said and "leaves out" not in said
+
+    async def stored(s):
+        return (await s.get_version(2))["document"]
+    document = _store_run(stored)
+    assert "policy" not in document
+    assert [u["groups"] for u in document["gateway"]["upstreams"]] == [GROUPS, GROUPS]
+
+
+@pytest.mark.parametrize("damaged", [None, "x", [None], ["x"]])
+def test_an_import_with_damaged_upstreams_is_refused(truncate_db, damaged):
+    seed(company(grant("lab", "Personal")))
+    text = yaml.safe_load(render_checked(company(STAFF)))
+    del text["managed"]
+    with signed_in() as c:
+        where = c.post("/config/import", data={"yaml": yaml.safe_dump(
+            text | {"upstreams": damaged})}, follow_redirects=False).headers["location"]
+    assert "Import rejected" in unquote(where).replace("+", " ")
+
+
 def test_without_a_looser_row_every_list_of_an_import_is_the_admins(truncate_db):
     seed(company(STAFF))
     upstreams = paste(lambda text: text["upstreams"][0].update(groups=list(GROUPS)))

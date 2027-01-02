@@ -587,18 +587,21 @@ def _upstreams(d: dict, refuse, warn) -> None:
     lists = {i: set(groups) for i, upstream in enumerate(d["upstreams"])
              if _is_text_list(groups := _get(upstream, "groups"))}
     listed = set().union(*lists.values())
-    if not allowed or any("${" in name for name in (*allowed, *listed)):
+    if not allowed or any("${" in name for name in allowed):
         return
     for i, groups in lists.items():
-        if groups - set(allowed):
-            warn(f"upstreams[{i}]: groups has a group that is not in oidc.allowed_groups. Its "
-                 "members can't sign in, but those who are still signed in keep reaching a model "
-                 "until the gateway refreshes their sign-in")
-    if len(lists) == len(d["upstreams"]) and set(allowed) - listed:
+        if any(name not in allowed and "${" not in name for name in groups):
+            warn(f"upstreams[{i}]: groups has a group that is not in oidc.allowed_groups. "
+                 "Somebody who is in no allowed group can't sign in, but this list lets them "
+                 "reach a model until the gateway refreshes a sign-in that they still have")
+    if (len(lists) == len(d["upstreams"]) and set(allowed) - listed
+            and not any("${" in name for name in listed)):
         warn("upstreams: every upstream has a groups list, and oidc.allowed_groups has a group "
              "that none of them names. Somebody who is only in that group can sign in, but each "
-             "request to a model gets an error (400). The gateway.yaml on a version's page and in "
-             "an export can have such lists: if you didn't write them, remove them")
+             "request to a model gets an error (400). Add the group to a list. If the console "
+             "wrote the lists and you copied them from a version's page or an export, you can "
+             "remove them instead, but not from a version whose managed block you imported: "
+             "there, they keep out people whose group you took away")
 
 
 def _models(d: dict, refuse, warn) -> None:
@@ -775,8 +778,8 @@ def sign_in_names(allowed_groups) -> list[str]:
 
 
 def _names_everybody(d: dict, matches: list) -> list[int]:
-    """The places of the policies that together take everybody who can sign in, so that nobody gets
-    the last policy alone. Empty if there are none."""
+    """The places of the policies that together take everybody who can sign in, or none. Only
+    somebody who can't sign in any more gets the last policy alone, until the refresh."""
     oidc = d.get("oidc", {})
     groups, domains = oidc.get("allowed_groups"), oidc.get("allowed_email_domains")
     by_domain = {}
@@ -860,7 +863,7 @@ def _managed(d: dict, refuse, warn) -> None:
         _desktop(policy, here, *sends)
         for send, message, about in found:
             if i == last and everybody and send is warn:
-                continue                         # nobody gets this policy alone
+                continue                         # said for the policies that name everybody
             rule = (message.removeprefix(here), about)
             if rule in said:                     # a group inherits the value
                 continue

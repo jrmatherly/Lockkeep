@@ -155,8 +155,9 @@ install had a config before:
       file. Replace them with the names in the version that the setup made.
    2. If `gateway.yaml` has `auto_include_builtin_models: false`, first clear **Model pins** on **Managed policy** and
       publish that version, because the setup can pin models that your list doesn't have.
-      On **Gateway config**, paste `gateway.yaml` without its `managed:` block. Select **Save draft**, then
-      **Publish**.
+      On **Gateway config**, paste `gateway.yaml` without its `managed:` block, and without each `groups` list under
+      `upstreams` that you didn't write. The console writes these lists again when a row needs them. Select **Save
+      draft**, then **Publish**.
    3. If the commit has `fleet.json`, split it into two files. `mcp.json` has `catalog` and `grants` from its `mcp`
       part, and `inference`. `policy.json` is its `policy` part. When the version from the step before is
       `active`, import both files on **Fleet lane** and publish the new draft. Don't select **Start with recommended

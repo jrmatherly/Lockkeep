@@ -59,24 +59,32 @@ def import_gateway_yaml(text: str) -> dict:
 
 def drop_rendered_groups(gateway: dict, base: dict) -> list[str]:
     """Take the lists that `limit_upstreams` wrote out of a pasted `gateway`, and name their
-    upstreams. Somebody who copied the YAML of version `base` to change it didn't write them, and a
-    stored list wouldn't follow oidc.allowed_groups."""
-    def groups_of(part) -> list[tuple]:
+    upstreams. Somebody who copied a version's YAML to change it didn't write them, and a stored
+    list wouldn't follow oidc.allowed_groups."""
+    def lists(part) -> list[tuple]:
         found = _at(part, "upstreams")
         return [(validate_gateway_config._upstream_name(upstream), upstream.get("groups"))
                 for upstream in (found if isinstance(found, list) else [])
                 if isinstance(upstream, dict)]
 
+    def everybody(part) -> list[str]:
+        return validate_gateway_config.sign_in_names(_at(part, "oidc", "allowed_groups"))
+
     try:
-        rendered = groups_of(yaml.safe_load(base["rendered"]))
-    except yaml.YAMLError:              # damaged, so nobody copied it
+        rendered = yaml.safe_load(base["rendered"])
+    except Exception:                   # noqa: BLE001 -- damaged, and not only a YAMLError
         return []
-    stored = groups_of(base["document"].get("gateway"))
+    own = [name for name, groups in lists(base["document"].get("gateway")) if groups is not None]
+    if not any(groups and groups == everybody(rendered) and name not in own
+               for name, groups in lists(rendered)):
+        return []                       # the console wrote none
     dropped = []
-    pasted = gateway["upstreams"] if isinstance(gateway["upstreams"], list) else []
-    for upstream in pasted:
-        for name, groups in groups_of({"upstreams": [upstream]}):
-            if groups and (name, groups) in rendered and (name, None) in stored:
+    for upstream in gateway["upstreams"] if isinstance(gateway["upstreams"], list) else []:
+        # The second one is for a text from a later draft, whose lists name the groups of that.
+        if (groups := _at(upstream, "groups")) and groups in (everybody(rendered),
+                                                              everybody(gateway)):
+            name = validate_gateway_config._upstream_name(upstream)
+            if name not in own:
                 del upstream["groups"]
                 dropped.append(str(name))
     return dropped

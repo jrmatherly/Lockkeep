@@ -19,13 +19,13 @@ def check(monkeypatch, tmp_path):
     monkeypatch.setattr(gatecheck, "docker", lambda *args: "listening")
     sandbox = {"network": {"allowedDomains": ["example.com"]}}
 
-    def run(ask):
+    def run(reaches, ask):
         monkeypatch.setattr(gatecheck, "ask", ask)
         return gatecheck.check("Team", {"config": "", "asks": [
             {"who": "lab", "expected": {"code": {"sandbox": sandbox}, "desktop": {}},
-             "reaches_model": True}]}, "i", 0)
-    return lambda hosts, message={"HTTP": 502}: run(
-        hosts if callable(hosts) else lambda port, path, person, *_: {
+             "reaches_model": reaches}]}, "i", 0)
+    return lambda hosts, message={"HTTP": 502}, reaches=True: run(
+        reaches, hosts if callable(hosts) else lambda port, path, person, *_: {
             "/managed/settings": {"settings": {"sandbox": sandbox}}, "/v1/messages": message,
             "/user/bootstrap": {"coworkEgressAllowedHosts": hosts}}[path])
 
@@ -36,6 +36,27 @@ def check(monkeypatch, tmp_path):
 ])
 def test_the_allowed_websites_come_from_the_sandbox(check, hosts, code, line):
     assert check(hosts) == (code, [line])
+
+
+def test_somebody_who_should_not_reach_a_model_and_does_is_a_difference(check):
+    assert check(["example.com"], reaches=False) == (
+        1, ["DIFFERENT Team: lab: who reaches a model"])
+
+
+@pytest.mark.parametrize("answer, reaches", [
+    ({"HTTP": 400, "text": "you aren't in a group that can use this gateway"}, False),
+    ({"HTTP": 400, "text": "another error"}, None), ({"HTTP": 429, "text": ""}, None),
+    ({"HTTP": 502, "text": ""}, True)])
+def test_only_the_answer_about_groups_keeps_somebody_from_a_model(answer, reaches):
+    assert gatecheck.reaches_model(answer) is reaches
+
+
+def test_who_lost_their_group_is_asked_and_stopped_beside_a_looser_row():
+    for name, start in gatecheck.starts().items():
+        asks = {ask["who"]: ask["reaches_model"] for ask in start["asks"]}
+        stopped = name.startswith(("Company", "Regulated"))
+        assert asks["group taken out"] is asks["no groups"] is (not stopped)
+        assert asks["no row"] is True
 
 
 @pytest.mark.parametrize("message", [

@@ -705,6 +705,29 @@ def test_lists_of_upstreams_that_fit_the_sign_in_or_cannot_be_compared_do_not_wa
     assert not [w for w in v.warn_text(text) if w.startswith("upstreams")]
 
 
+@pytest.mark.parametrize("allowed, lists, starts", [
+    (["a"], (["a"], ["a", "typed-group"]), ["upstreams[1]: groups has a group"]),
+    (["a", "b"], (["a"], ["b"]), []),
+    (["a", "b"], (["a"], None), []),
+    (None, (["a"], ["a"]), [])])
+def test_the_lists_of_two_upstreams(allowed, lists, starts):
+    second = {"provider": "bedrock", "region": "us-east-1", "auth": {}}
+    text = changed(FULL, add("upstreams", second), put("oidc", "allowed_groups", allowed),
+                   *(put("upstreams", i, "groups", groups)
+                     for i, groups in enumerate(lists) if groups),
+                   *([] if allowed else [drop("oidc", "allowed_groups")]))
+    found = [w for w in v.warn_text(text) if w.startswith("upstreams")]
+    assert len(found) == len(starts) and all(map(str.startswith, found, starts))
+
+
+def test_a_reference_in_one_list_does_not_hide_what_another_says():
+    second = {"provider": "bedrock", "region": "us-east-1", "auth": {}, "groups": ["${OTHER}"]}
+    text = changed(FULL, put("oidc", "allowed_groups", ["staff"]), add("upstreams", second),
+                   put("upstreams", 0, "groups", ["typed-group"]))
+    [warning] = [w for w in v.warn_text(text) if w.startswith("upstreams")]
+    assert warning.startswith("upstreams[0]: groups has a group") and "typed" not in warning
+
+
 RUNS_PROGRAMS = "holds settings that can run programs on people's computers: "
 TYPED = "typed-by-somebody"
 HOOK = {"PostToolUse": [{"hooks": [{"type": "command", "command": TYPED}]}]}
