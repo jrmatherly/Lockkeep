@@ -23,6 +23,9 @@
 {% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
 {% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
 {% include "_base_note.html" %}
+{% if fleet and base.document.policy is mapping %}
+<p>A tier also sets some of these settings. <a href="/config/policy{{ v }}">Managed policy for version {{ base.id }}</a> shows whether this version fits a tier, and you can choose the tier again there.</p>
+{% endif %}
 {% if base and base.document.policy is not mapping %}
 <div class="alert alert--warning">This version has no policy section, and the gateway gets the settings of this page only from a version that has one. {% if (base.document.gateway or {}).managed %}It has a hand-written <span class="mono">managed</span> block. That block lets Claude Desktop in when its policy with <span class="mono">match: {}</span> has at least <span class="mono">desktop: {}</span>. To change the block, import the YAML on <a href="/config">Gateway config</a>.{% else %}<a href="/config/policy{{ v }}">Managed policy</a> can add it.{% endif %}</div>
 {% endif %}
@@ -34,8 +37,8 @@
   <div class="container__header"><h2>Let Claude Desktop in</h2></div>
   <div class="container__body">
     <p>This version has no settings for Claude Desktop, so the gateway refuses its sign-in with HTTP 404, except for groups that have servers and no settings of their own on <a href="/config/audiences{{ v }}">Who gets what</a>. This adds the recommended ones as a draft: no bypass permissions mode, new sessions in the Code tab start in Manual mode, and Claude asks before it starts a subagent. If there is no such group, the draft also gets a deployment ID, made from the gateway's address. Claude Desktop can sign in after you publish it.</p>
-    <p><strong>These aren't the settings of a tier.</strong> If you use a tier, choose it again on <a href="/config/policy">Managed policy</a> before you publish. Otherwise, people get Claude Desktop without the tier's settings for it.</p>
-    <form method="post" action="/config/fleet/start{{ v }}" data-confirm="Add the recommended settings for Claude Desktop as a new draft? If you use a tier, choose it again on that draft before you publish.">
+    <p><strong>These aren't the settings of a tier.</strong> If you use a tier, choose it again for the new draft before you publish it. The page after this one links to the right place. Otherwise, people get Claude Desktop without the tier's settings for it.</p>
+    <form method="post" action="/config/fleet/start{{ v }}" data-confirm="Add the recommended settings for Claude Desktop as a new draft? If you use a tier, choose it again for that draft before you publish it.">
       <button class="btn btn--primary" type="submit">Start with recommended settings</button>
     </form>
   </div>

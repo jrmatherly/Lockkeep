@@ -161,7 +161,9 @@ def test_an_old_answer_gives_the_fixed_settings_and_the_recommended_sections():
     sections = starter_sections(document["gateway"])
     assert json.dumps({k: document[k] for k in sections}) == json.dumps(sections)
     del sections["fleet"]
-    document = build_document(_without_tier(desktop=""))
+    url = "https://otel.example.com"
+    document = build_document(_without_tier(desktop="", telemetry_url=url))
+    assert document["gateway"]["telemetry"] == {"forward_to": [{"url": url}]}
     assert json.dumps({k: v for k, v in document.items() if k not in ("gateway", "site")}) == (
         json.dumps(sections))
 

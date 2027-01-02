@@ -292,22 +292,23 @@
 </div>
 <div class="container"><div class="container__body">
   <form method="post" action="/setup/extras">
-    <p>A tier is a set of settings for everybody, to start from. After the setup, you can change each setting on the pages <strong>Managed policy</strong> and <strong>Fleet lane</strong>, or choose another tier on Managed policy.</p>
+    <p>A tier is a set of settings for everybody, to start from. After the setup, you can change each setting on the pages <strong>Managed policy</strong> and <strong>Fleet lane</strong>, or choose another tier on Managed policy. Another tier there doesn't change the text with rules for Claude, or whether the settings reach the Code tab of Claude Desktop.</p>
     <details class="page-help">
       <summary>What to know before you choose</summary>
       <ul>
-        <li><strong>Every tier</strong> runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. If a tool fails in the sandbox, you can exclude it on Managed policy.</li>
+        <li><strong>Every tier</strong> runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. Linux and WSL 2 need the packages <span class="mono">bubblewrap</span> and <span class="mono">socat</span>, or commands run without the sandbox. If a tool fails in the sandbox, you can exclude it on Managed policy.</li>
         <li><strong>Windows outside of WSL 2</strong> has no sandbox. PowerShell asks for every command. In Personal and Team, Bash from Git for Windows searches a folder without asking, and can show a secret file.</li>
         <li><strong>Auto mode in Personal and Team</strong> has conditions from February 16, 2027. It then needs a model provider that returns Anthropic's safety checks, and Claude Code 2.1.345 or later. In Claude Desktop, it needs version 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.</li>
-        <li><strong>Company and Regulated</strong> let commands in the sandbox run without a question. Such a command can change files in the session's folder. Claude Code asks each person once to approve the settings, and exits if they refuse. <span class="mono">/goal</span>, people's own status lines and the hooks of most plugins stop working.</li>
+        <li><strong>Company and Regulated</strong> let commands in the sandbox run without a question. Such a command can change files in the session's folder. Claude Code asks each person to approve the settings, and exits if they refuse. With an <span class="mono">http://localhost</span> address of the gateway, it asks after each sign-in. <span class="mono">/goal</span>, people's own status lines and the hooks of most plugins stop working.</li>
         <li><strong>Company and Regulated ignore the permission rules in people's own files and in projects,</strong> also those that block something. MCP servers that people already use in Claude Code stop until you allow them on Managed policy.</li>
         <li><strong>Regulated</strong> can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.</li>
+        <li><strong>No tier stops other ways to use Claude.</strong> The settings count only for people who sign in through the gateway.</li>
       </ul>
       <p>If you also set up Claude Desktop:</p>
       <ul>
         <li><strong>In Personal and Team, the settings for Claude Code don't reach the Code tab.</strong> They count in a terminal and in editors. This includes the sandbox, the questions and the rules for Claude. You can change that on Managed policy.</li>
         <li><strong>In Company and Regulated, they reach the Code tab under three conditions.</strong> The device reaches the gateway at an <span class="mono">https://</span> address on a private network, it has its files from the page <strong>Site</strong>, and Claude Desktop is 2.9939.2 or later. Otherwise, the Code tab doesn't start, or it starts without your settings and says nothing. They never reach Cowork or Chat.</li>
-        <li><strong>Company and Regulated</strong> also stop most plugins' local servers. The app restarts 24 hours after it downloads an update, but not while Claude works on a task.</li>
+        <li><strong>Company and Regulated</strong> also stop most plugins' local servers. The app restarts 24 hours after it downloads an update, also while somebody uses it, but not while Claude works on a task.</li>
       </ul>
     </details>
     <fieldset class="fieldset--quiet">
@@ -316,11 +317,11 @@
         ('Personal', "For one person, as at home. People can use auto mode, and add their own permission rules, hooks, MCP servers and plugins."),
         ('Team', "For small teams that trust each other. The same as Personal, but Claude also gets a text with rules, such as to keep passwords out of code. You can change the text. In Claude Desktop, people can't add their own plugins."),
         ('Company', "For most companies. Claude gets the same text as in Team. No auto mode. Claude Code ignores people's own permission rules and hooks, and runs only the MCP servers that you allow. In Claude Desktop, people can't add their own plugins or local MCP servers."),
-        ('Regulated', "For regulated work. The same as Company, but Claude Code also can't read files outside of the session's folder, and Claude Desktop's nonessential services are off."),
+        ('Regulated', "For regulated work. The same as Company, with more limits. Claude's file tools can't read outside of the session's folder, and commands in the sandbox can't read the rest of the home folder. People can still add a folder. Claude Desktop's nonessential services are off."),
       ] %}
       <div class="form-field">
         <label><input type="radio" name="tier" value="{{ name }}" aria-describedby="tier-{{ name }}-hint" required{% if values.tier == name %} checked{% endif %}> {{ name }}</label>
-        <div class="form-field__hint" id="tier-{{ name }}-hint">{{ hint }}{% if name in ('Company', 'Regulated') %} Web search turns off in Claude Desktop. Its Code tab needs an <span class="mono">https://</span> address of the gateway, and files on each device.{% endif %}</div>
+        <div class="form-field__hint" id="tier-{{ name }}-hint">{{ hint }}{% if name in ('Company', 'Regulated') %} If you set up Claude Desktop, web search turns off there. The settings for Claude Code reach its Code tab only through an <span class="mono">https://</span> address, and with files on each device.{% endif %}</div>
       </div>
       {% endfor %}
     </fieldset>
@@ -328,7 +329,7 @@
       <label for="desktop"><input type="checkbox" id="desktop" name="desktop" aria-describedby="desktop_hint"{% if values.desktop or not (values or "extras" in done) %} checked{% endif %}> {{ labels.desktop }}</label>
       <div class="form-field__hint" id="desktop_hint">The gateway then sends settings to the Claude Desktop app too. Without this, it serves Claude Code only.</div>
     </div>
-    {% call field("telemetry_url", values.telemetry_url, required=false) %}The <span class="mono">https://</span> address of an OpenTelemetry collector, if you have one. The gateway passes on numbers, such as tokens and cost, together with each person's email address and groups. It doesn't send what people write.{% endcall %}
+    {% call field("telemetry_url", values.telemetry_url, required=false) %}The <span class="mono">https://</span> address of an OpenTelemetry collector, if you have one. The gateway passes on numbers, such as tokens and cost, together with each person's email address and groups. It doesn't send what people write. With such an address, Claude Code asks each person to approve the settings in every tier.{% endcall %}
     <button type="submit" class="btn btn--primary">Save and continue</button>
   </form>
 </div></div>

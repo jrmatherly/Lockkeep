@@ -712,8 +712,10 @@ section. Without one, the page leads to Managed policy, where the button of the 
 if there is none. If you wrote the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead,
 because that button replaces the block. The import form is for the two files of the Office service.
 
-**The recommended settings aren't those of a [tier](#tiers).** If you use a tier, choose it again on Managed policy before
-you publish that draft. Otherwise, people get Claude Desktop without the tier's settings for it.
+**The recommended settings aren't those of a [tier](#tiers).** If you use a tier, choose it again for the
+new draft before you publish it. The page that opens after the button links to Managed policy for that draft. The link in
+the menu opens the active version. Otherwise, people get Claude Desktop without the
+tier's settings for it.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:

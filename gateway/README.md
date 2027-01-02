@@ -145,9 +145,9 @@ install had a config before:
 3. **Go through the setup again.** Without a backup, start the console with a new, empty database, and restart
    the gateway, so that it makes its own tables again. A gateway with a last-good config keeps serving it
    meanwhile. The console opens its setup. The code is in its log or in `SETUP_TOKEN`. Enter the old addresses,
-   the old admin group and the keys. On **Extras**, choose the tier that is nearest to your old
-   settings. If you have an export with `fleet.json`, untick **Also set up Claude Desktop**,
-   because **Fleet lane** imports files only into a version without its settings. Claude Desktop then can't use the
+   the old admin group and the keys. On **Extras**, choose the tier that is nearest to your old settings.
+   Untick **Also set up Claude Desktop** if the old config didn't let Claude Desktop in. Also untick it if you have
+   an export with `fleet.json`, because **Fleet lane** imports files only into a version without its settings. Claude Desktop then can't use the
    gateway until you publish that import in step 4. Finish the setup by signing in.
    Spend limits and recorded spend are lost.
 4. **Import an export.** If you have the git repository that `scripts/export-job.sh` writes, bring back the rest.
@@ -165,6 +165,8 @@ install had a config before:
       settings** there: it adds the settings that the import needs to be missing.
    4. Compare the `managed:` block of the export with the YAML of the active version. On **Managed
       policy**, **MCP catalog** and **Who gets what**, enter what is missing, and remove what the export doesn't have.
+      If the export has `cli:` where the YAML has `code:`, set **Where these settings apply** to **Terminal and
+      editors**. `isLocalDevMcpEnabled` goes into **Lanes (raw)**.
    5. Start `scripts/export-job.sh` with a new repository. It refuses the old one, because the version numbers
       start again at 1.
 

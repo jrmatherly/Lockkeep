@@ -74,9 +74,9 @@ a person can still use their own account at a cloud provider, such as Amazon Bed
   [its own policy](#a-device-with-its-own-policy) with this key.
 - It has to let people use Claude Desktop. If you left that choice on in the setup, it does. Otherwise, **Site** shows a
   warning beside the download. Follow it to [Fleet lane](configuration-pages.md#fleet-lane), which has a button for the
-  recommended settings or leads to the page that adds them. If you use a [tier](configuration-pages.md#tiers), choose it
-  again on that draft. Then publish the draft. In a config of your own, the policy
-  with `match: {}` needs at least
+  recommended settings or leads to the page that adds them. If you use a [tier](configuration-pages.md#tiers), follow the
+  link on the next page to Managed policy and choose the tier again. Then publish the last draft. In a config of your
+  own, the policy with `match: {}` needs at least
   [`desktop: {}`](https://code.claude.com/docs/en/claude-apps-gateway-config#claude-desktop-overlay).
 - It allows 30 sign-in starts and 10 codes in 10 minutes for each network address. Behind a load balancer that isn't in
   `listen.trusted_proxies`, everybody shares one address, so
@@ -313,9 +313,8 @@ powershell.exe -ExecutionPolicy Bypass -File .\Set.ps1
 
 ## Let your rules reach the Code tab
 
-On **Managed policy**, your rules for Claude Code apply in a terminal and in an editor. Unless you chose Company or
-Regulated in the setup, a rule such as `Read(./.env)` under **Permissions** doesn't stop anybody in the Code tab of Claude
-Desktop. You can change that after every device has its files.
+On **Managed policy**, your rules for Claude Code apply in a terminal and in an editor. Without the steps
+below, a rule such as `Read(./.env)` under **Permissions** doesn't stop anybody in the Code tab of Claude Desktop.
 
 **If you chose Company or Regulated in the setup,** step 2 is done already. Do step 1 before people use the Code tab.
 

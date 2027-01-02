@@ -180,7 +180,8 @@ are untested here. After the setup, you can send a test message to see whether y
 **Personal**, **Team**, **Company** or **Regulated**. The page says who each one is for and what people notice.
 [Tiers](configuration-pages.md#tiers) lists the settings and the costs. After the setup, you can change each setting on
 [Managed policy](configuration-pages.md#managed-policy) and [Fleet lane](configuration-pages.md#fleet-lane), or choose
-another tier on Managed policy.
+another tier on Managed policy. Another tier there doesn't change
+[two settings that only the setup decides](configuration-pages.md#tiers).
 
 **If you choose Company or Regulated and set up Claude Desktop,** web search turns off in all of Claude Desktop. The
 settings for Claude Code then also count in the Code tab, under three conditions:
@@ -246,12 +247,15 @@ doesn't have, a failed test is normal. You can then
 - Every [tier](configuration-pages.md#tiers) turns off the mode that skips all permission questions, and new sessions in a
   terminal start in Manual mode. Company and Regulated also block every MCP server that a person added. On
   [Managed policy](configuration-pages.md#managed-policy), you can change all three.
-- Every tier runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. Some commands, such as `git init`, can fail
+- Every tier runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. Linux and WSL 2 need the packages
+  `bubblewrap` and `socat` for it. Some commands, such as `git init`, can fail
   there. With Company and Regulated, commands in the sandbox run without asking, so Claude can change files in the
-  session's folder. With Company, it can also read files that no rule covers. Claude Code may then ask you first to
-  approve your organization's settings, and exits if you refuse.
+  session's folder. With Company, it can also read files that no rule covers. Claude Code then asks you first to
+  approve your organization's settings, and exits if you refuse. With `http://localhost:8091`, it asks after each
+  sign-in. If you entered an address for usage numbers, it asks in every tier.
 - Windows outside of WSL 2 has no sandbox. There, every PowerShell command asks. With Company and Regulated, every Bash
-  command asks too.
+  command asks too. With Personal and Team, Bash from Git for Windows searches a folder without asking, and can show a
+  secret file.
 - The Code tab of Claude Desktop doesn't get the settings of Personal and Team for Claude Code until you
   [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab). With Company and Regulated, it gets them
   under the [three conditions above](#7-extras-and-keys).
