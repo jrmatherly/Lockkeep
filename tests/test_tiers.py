@@ -359,6 +359,14 @@ def grant(group: str, tier: str, *servers: str) -> dict:
     return {"group": group, "servers": list(servers), "settings": row_settings(tier)}
 
 
+def claude(**values) -> dict:
+    return {"claude": values}
+
+
+def desktop(**values) -> dict:
+    return {"desktop": values}
+
+
 def rows(default: str, *grants: dict, everyone=(), **oidc) -> dict:
     """A document with a tier for everybody, and these rows."""
     doc = apply_tier(document(), default)
@@ -385,6 +393,11 @@ def policies(doc: dict) -> list[dict]:
     validate_document(doc)
     render_checked(doc)
     return render_served_block(doc)["policies"]
+
+
+def warned(doc: dict, text: str) -> list[str]:
+    """The warnings of the version that hold this text."""
+    return [w for w in document_warnings(doc, render_checked(doc)) if text in w]
 
 
 def test_a_stricter_row_needs_no_sign_in_groups_and_leaves_the_default_whole():
@@ -478,6 +491,22 @@ def test_a_row_with_one_key_keeps_every_lock_of_the_default():
     ops, _, staff, _ = policies(doc)
     assert ops["code"] == staff["code"]
     assert ops["desktop"] == {**staff["desktop"], "userPluginUploadsEnabled": True}
+
+
+def test_a_row_with_only_deny_rules_keeps_the_shell_rules_beside_a_looser_row():
+    row = {"group": "ops", "servers": [], "settings": claude(permissions={"deny": ["WebFetch"]})}
+    ops, _, everybody, _ = policies(rows("Company", row, grant("lab", "Personal"),
+                                         allowed_groups=["ops", "lab"]))
+    assert ops["code"]["permissions"] == {**everybody["code"]["permissions"], "deny": ["WebFetch"]}
+
+
+def test_a_row_that_is_looser_only_in_the_shell_rules_moves_them_up():
+    row = {"group": "ops", "servers": [], "settings": claude(
+        permissions={"ask": ["Bash(dangerouslyDisableSandbox:true)"]})}
+    ops, everybody, base = policies(rows("Company", row, allowed_groups=["ops", "lab"]))
+    assert ops["code"]["permissions"]["ask"] == ["Bash(dangerouslyDisableSandbox:true)"]
+    assert everybody["code"]["permissions"] == {"ask": ["PowerShell", "Bash"]}
+    assert "ask" not in base["code"]["permissions"]
 
 
 def test_a_row_with_only_servers_is_not_looser_than_the_default():
@@ -618,8 +647,15 @@ def test_a_row_without_claude_desktop_has_only_its_claude_code_half():
     doc = without_desktop(rows("Company", grant("lab", "Personal", "a"), allowed_groups=["lab"]))
     served = policies(doc)
     assert len(served) == 3 and not any("desktop" in policy for policy in served)
-    assert [w for w in document_warnings(doc, render_checked(doc))
-            if w.startswith("mcp.grants[0] has servers, but this version has no fleet section")]
+    found = "Who gets what, row 1 has {}, but this version has no fleet section"
+    assert warned(doc, found.format("servers and settings for Claude Desktop"))
+    settings = doc["mcp"]["grants"][0]["settings"]
+    del settings["desktop"]
+    assert warned(doc, found.format("servers"))
+    doc["mcp"]["grants"][0] = {**OPS, "group": "lab"}
+    assert warned(doc, found.format("settings for Claude Desktop"))
+    doc["mcp"]["grants"][0]["settings"] = settings
+    assert not warned(doc, "no fleet section")
 
 
 @pytest.mark.parametrize("lane", [{}, {"drop_keys": ["sandbox", "permissions"]},
@@ -665,45 +701,94 @@ def test_the_lane_does_not_hide_a_row():
 
 
 def test_a_looser_row_does_not_change_the_warnings_about_the_default():
-    def warned(*grants, **oidc) -> list[str]:
+    def about_everybody(*grants, **oidc) -> list[str]:
         doc = rows("Company", *grants, **oidc)
         found = document_warnings(doc, render_checked(doc))
         return [re.sub(r"policies\[\d+\]", "policies[n]", w) for w in found
                 if not grants or "policies[0]" not in w]
     for limit in ({"allowed_groups": ["lab", "staff"]},
                   {"allowed_email_domains": ["example.com", "example.org"]}):
-        before = warned(**limit)
+        before = about_everybody(**limit)
         assert any("every command asks first" in w for w in before)
-        assert warned(grant("lab", "Personal"), **limit) == before
+        assert about_everybody(grant("lab", "Personal"), **limit) == before
 
 
 def test_a_strict_row_whose_locks_miss_the_code_tab_names_its_place():
-    def warned(doc: dict) -> list[str]:
-        return [w for w in document_warnings(doc, render_checked(doc))
-                if "the locks for Claude Code don't reach Claude Desktop's Code tab" in w]
+    missed = "the locks for Claude Code don't reach Claude Desktop's Code tab"
     doc = rows("Personal", OPS, grant("legal", "Regulated"))
-    assert warned(doc) == []
+    assert warned(doc, missed) == []
     del doc["policy"]["lanes"]["gateway"]["settings_under"]
-    [found] = warned(doc)
-    assert found.startswith("mcp.grants[1].settings: policy: ")
-    assert warned(without_desktop(doc)) == []
+    [found] = warned(doc, missed)
+    assert found.startswith("Who gets what, row 2: policy: ")
+    assert warned(without_desktop(doc), missed) == []
 
 
 def test_a_row_gets_the_other_warnings_of_the_default_too():
     row = {"group": "lab", "servers": [], "settings": {"desktop": {
         "isDesktopExtensionEnabled": True, "isDesktopExtensionSignatureRequired": False}}}
     doc = rows("Personal", row)
-    assert [w for w in document_warnings(doc, render_checked(doc)) if w.startswith(
-        "mcp.grants[0].settings: fleet.policy.isDesktopExtensionSignatureRequired is not true")]
+    assert warned(doc, "Who gets what, row 1: fleet.policy.isDesktopExtensionSignatureRequired is "
+                       "not true")
 
 
 @pytest.mark.parametrize("grants", [None, 3, [None], [{"settings": 3}],
                                     [{"settings": {"claude": 3}}]])
-def test_damaged_rows_give_no_error_in_the_warnings(grants):
+def test_damaged_rows_give_a_warning_and_no_error(grants, caplog):
     doc = rows("Personal")
     text = render_checked(doc)
     doc["mcp"]["grants"] = grants
-    assert isinstance(document_warnings(doc, text), list)
+    assert "Who gets what: the console can't check the rows of this version, so a warning about " \
+           "them can be missing" in document_warnings(doc, text)
+    assert "Error" in caplog.text
+
+
+def test_what_a_damaged_row_holds_is_not_repeated(caplog):
+    doc = rows("Personal")
+    text = render_checked(doc)
+    doc["mcp"]["grants"] = [{"group": "lab", "servers": ["CorrectHorse"], "settings": {}}]
+    assert "can't check the rows" in str(document_warnings(doc, text))
+    assert "CorrectHorse" not in str(document_warnings(doc, text)) + caplog.text
+    assert "KeyError" in caplog.text
+
+
+def test_an_unknown_key_of_a_row_gives_a_warning_without_its_name():
+    doc = rows("Company", {"group": "lab", "servers": ["a"], "CorrectHorse": {}}, OPS,
+               allowed_groups=["lab", "ops"])
+    [found] = [w for w in document_warnings(doc, render_checked(doc)) if "unknown key" in w]
+    assert found.startswith("Who gets what, row 1 has an unknown key") and "(hidden)" in found
+    assert "CorrectHorse" not in found
+
+
+@pytest.mark.parametrize("value", [None, []])
+def test_a_custom_row_that_keeps_the_mcp_list_of_everybody_says_so(value):
+    row = {"group": "lab", "servers": [], "settings": claude(allowedMcpServers=value)}
+    doc = rows("Company", row, grant("ops", "Personal"), allowed_groups=["lab", "ops"])
+    assert not warned(doc, "keeps the list")
+    doc["policy"]["mcp"]["allowedMcpServers"] = [SERVER]
+    assert warned(doc, "Who gets what, row 1 names no server in allowedMcpServers, so its group "
+                       "keeps the list")
+    assert not warned(doc, "Who gets what, row 2 names")
+    row["settings"]["claude"]["allowedMcpServers"] = [{"serverName": "own"}]
+    assert not warned(doc, "keeps the list")
+
+
+@pytest.mark.parametrize("settings, names", [
+    (claude(permissions={"ask": ["Bash(git push *)"]}),
+     "Bash always asks, PowerShell always asks"),
+    (claude(permissions={"ask": ["Bash"]}), "PowerShell always asks"),
+    (claude(disableAutoMode=None, allowedMcpServers=None, sandbox={"enabled": False}),
+     "MCP allowlist, Run shell commands in a sandbox, disableAutoMode"),
+    (desktop(autoUpdaterEnforcementHours=72, userPluginUploadsEnabled=True),
+     "autoUpdaterEnforcementHours, userPluginUploadsEnabled"),
+    (claude(permissions={"ask": ["PowerShell", "Bash(*)"], "deny": ["WebFetch"]}), None),
+    (row_settings("Personal"), None),
+    (None, None),
+])
+def test_a_custom_row_names_the_locks_of_everybody_that_it_lacks(settings, names):
+    row = {"group": "lab", "servers": ["a"]} | ({"settings": settings} if settings else {})
+    doc = rows("Company", row, allowed_groups=["lab", "staff"])
+    found = warned(doc, "Who gets what, row 1 takes away locks")
+    assert [w.partition(": ")[2] for w in found] == ([names] if names else [])
 
 
 def test_a_row_shows_the_tier_whose_values_it_has():
@@ -729,14 +814,6 @@ def test_a_looser_tier_above_a_stricter_one_is_found(default, above, below):
     assert found == ([(0, [1])] if list(TIERS).index(above) < list(TIERS).index(below) else [])
 
 
-def claude(**values) -> dict:
-    return {"claude": values}
-
-
-def desktop(**values) -> dict:
-    return {"desktop": values}
-
-
 @pytest.mark.parametrize("default, above, below", [
     ("Team", None, row_settings("Regulated")),
     ("Company", claude(sandbox={"allowManagedExcludedCommandsOnly": False}), None),
@@ -746,6 +823,8 @@ def desktop(**values) -> dict:
     ("Company", None, claude(sandbox={"allowUnsandboxedCommands": False})),
     ("Personal", desktop(autoModeEnabled=True), desktop(autoModeEnabled=False)),
     ("Personal", None, claude(permissions={"ask": ["PowerShell", "Bash"]})),
+    ("Personal", claude(permissions={"ask": ["PowerShell", "Bash"]}),
+     claude(permissions={"deny": ["Bash"]})),
     ("Personal", None, claude(allowedMcpServers=[])),
     ("Company", desktop(autoUpdaterEnforcementHours=72), None),
     ("Company", claude(permissions={"deny": ["WebFetch(domain:example.com)"]}),
@@ -762,7 +841,7 @@ def test_a_row_that_lacks_a_lock_of_a_row_below_is_found(default, above, below):
     ("Personal", claude(permissions={"deny": ["WebFetch(*)"]}),
      claude(permissions={"deny": ["WebFetch", "WebFetch(domain:example.com)"]})),
     ("Personal", claude(permissions={"deny": ["Bash"]}), claude(permissions={"ask": ["Bash"]})),
-    ("Personal", None, claude(permissions={"deny": ["Read(!**/.env.example)"]})),
+    ("Personal", None, claude(permissions={"deny": ["Read(!**/example.pem)"]})),
 ])
 def test_a_row_that_has_every_lock_of_a_row_below_gives_no_warning(default, above, below):
     assert order(default, above, below) == []
@@ -783,9 +862,9 @@ def test_the_order_of_the_rows_is_a_warning_of_the_version():
     plain = {"group": "lab", "servers": ["a"]}
     doc = rows("Company", plain, grant("staff", "Regulated"), grant("ops", "Regulated"))
     found = [w for w in document_warnings(doc, render_checked(doc)) if "less strict" in w]
-    assert found == ["mcp.grants[0] is less strict than mcp.grants[1] and mcp.grants[2]. Somebody "
-                     "who fits more than one of them gets only the first. To change that, move "
-                     "the stricter row up on Who gets what"]
+    assert found == ["Who gets what, row 1 is less strict than row 2 and row 3. Somebody who "
+                     "fits more than one of them gets only the first. To change that, move the "
+                     "stricter row up"]
     doc["mcp"]["grants"] = [plain, {"group": "staff", "servers": ["b"]}]
     assert not [w for w in document_warnings(doc, render_checked(doc)) if "less strict" in w]
 

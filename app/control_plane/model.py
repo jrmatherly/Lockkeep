@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.control_plane import validate_gateway_config
 from app.control_plane.validate_gateway_config import (  # noqa: F401 -- shared by the sections
-    ENV_REF as _ENV_REF, MERGED_MAPS, _SECRET_KEY, _SECRET_VALUE, redact,
+    ADDED_LISTS, ENV_REF as _ENV_REF, MERGED_MAPS, _SECRET_KEY, _SECRET_VALUE, redact,
     secret_paths as _secret_paths)
 
 REQUIRED_TOP_LEVEL = ("listen", "oidc", "session", "store", "upstreams")
@@ -248,6 +248,7 @@ def _name_row(document: dict, groups, cli: dict[str, str], desktop: dict[str, st
     """Put the person's own row over the labels of the settings for everybody, and name what
     gives them their MCP servers."""
     from app.control_plane.mcp import effective_grant
+    from app.control_plane.tiers import _default, _value
     mcp = document_mcp(document) or {}
     row = effective_grant(mcp, groups) or {}
     has_desktop = document_fleet(document) is not None
@@ -264,10 +265,13 @@ def _name_row(document: dict, groups, cli: dict[str, str], desktop: dict[str, st
         halves.append((desktop, {key: True for key, on in derived.items() if on} | own))
     for labels, settings in halves:
         for key, value in settings.items():
-            if value is None:
-                labels.pop(key, None)
-            elif key in (*MERGED_MAPS, "builtinToolPolicy", "disabledBuiltinTools"):
+            keeps = (key == "allowedMcpServers" and not value
+                     and _value(_default(document), "claude", key))
+            if keeps or value is not None and key in (*MERGED_MAPS, *ADDED_LISTS, "sandbox",
+                                                      "builtinToolPolicy"):
                 labels[key] = _both(labels.get(key), SOURCE_ROW)
+            elif value is None:
+                labels.pop(key, None)
             else:
                 labels[key] = SOURCE_ROW
 

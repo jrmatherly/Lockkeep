@@ -609,6 +609,9 @@ the less strict one. The warning compares only these locks, as the groups get th
 
 **Check one person** names every setting that differs between two rows.
 
+**The version's page also warns when a Custom row lacks one of these locks that the settings for everybody have,** and
+names the settings. A row with a tier gets no such warning, because the tier's name says what it does.
+
 **What a tier in a row doesn't set:** the settings that every tier has, such as the `Read` rules, come from Managed
 policy. Your own **MCP allowlist** stays too if it has entries. In a row with Personal or Team, people can add other
 servers to it in their own settings.
@@ -652,10 +655,12 @@ Fleet lane with the badge **Both lanes**, and `isLocalDevMcpEnabled`. A row with
 - **`builtinToolPolicy`:** a tool that asks for everybody keeps asking, also if the row has `Task` set to `allow`.
 - **`allowedMcpServers`** as `null` or `[]` keeps the list that everybody has, if it has entries. Otherwise, `null` means
   no list, and `[]` an empty one.
-- **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers then
-  reach nobody, and the version gets a warning.
+- **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers and its
+  `desktop` settings then reach nobody, and the version gets a warning.
+- **A key that a row doesn't have,** such as a mistyped `settings`, does nothing. The version gets a warning, which
+  doesn't repeat the key.
 
-Messages about this field and the warnings of a version count the rows from 0: `mcp.grants[0]` is row 1.
+If this field is refused, the message counts the rows from 0: `mcp.grants[0]` is row 1.
 
 ## MCP catalog
 

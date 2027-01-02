@@ -304,8 +304,29 @@ def test_a_key_of_the_admin_s_own_row_names_the_row():
     assert "disableAutoMode" not in mine["cli"] and "autoModeEnabled" not in mine["desktop"]
     assert served_key_sources(doc, ["staff"]) == served_key_sources(doc)
     assert row not in str(served_key_sources(doc))
+    assert mine["cli"]["sandbox"] == row                       # everybody has none
     without = served_key_sources({**doc, "fleet": None}, ["lab"])
     assert without["cli"]["allowManagedHooksOnly"] == row and row not in str(without["desktop"])
+
+
+@pytest.mark.parametrize("value", [None, [], [{"serverName": "own"}]])
+def test_a_value_from_the_row_and_from_everybody_names_both(value):
+    from app.control_plane.model import served_key_sources
+    from tests.test_tiers import claude, rows
+    settings = claude(allowedMcpServers=value, deniedMcpServers=[{"serverName": "b"}],
+                      sandbox={"autoAllowBashIfSandboxed": False})
+    doc = rows("Company", {"group": "lab", "servers": [], "settings": settings})
+    doc["policy"]["mcp"] |= {"allowedMcpServers": [{"serverName": "a"}],
+                             "deniedMcpServers": [{"serverName": "c"}]}
+    row = "Who gets what (your row)"
+    mine = served_key_sources(doc, ["lab"])["cli"]
+    assert mine["sandbox"] == f"Managed policy - 20-security (raw) + {row}"
+    both = f"Managed policy - 30-mcp (raw) + {row}"
+    assert mine["deniedMcpServers"] == both
+    assert mine["allowedMcpServers"] == (row if value else both)
+    doc["policy"]["mcp"]["allowedMcpServers"] = []
+    mine = served_key_sources(doc, ["lab"])["cli"]
+    assert mine.get("allowedMcpServers") == (None if value is None else row)
 
 
 def test_servers_for_everybody_have_a_source():

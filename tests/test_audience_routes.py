@@ -119,10 +119,32 @@ def test_a_move_that_cannot_work_saves_nothing(truncate_db, data, reason):
     assert "CorrectHorse" not in where and "version=1" in where and newest()["id"] == 1
 
 
-def test_a_row_is_removed(truncate_db):
-    seed(company(grant("lab", "Team"), STAFF))
-    post("remove", {"row": "lab"}, 1)
-    assert stored() == [STAFF]
+@pytest.mark.parametrize("group", ["lab", "staff"])
+def test_a_row_is_removed(truncate_db, group):
+    both = [grant("lab", "Team"), STAFF]
+    seed(company(*both))
+    post("remove", {"row": group}, 1)
+    assert stored() == [row for row in both if row["group"] != group]
+    assert _store_run(lambda s: s.list_audit())[0]["detail"] == {
+        "action": "remove", "group": group, "base_version": 1}
+
+
+@pytest.mark.parametrize("action, data", [
+    ("add", NEW), ("move", {"row": "staff", "direction": "up"}), ("remove", {"row": "staff"}),
+    ("raw", {"grants": "[]"})])
+def test_a_change_of_the_rows_keeps_the_servers_for_everybody(truncate_db, action, data):
+    seed(company(grant("lab", "Team"), STAFF, everyone=["b"]))
+    post(action, data, 1)
+    assert newest()["id"] == 2 and newest()["document"]["mcp"]["everyone"] == ["b"]
+
+
+def test_saving_the_catalog_keeps_the_rows_and_the_servers_for_everybody(truncate_db):
+    doc = company(STAFF, everyone=["b"])
+    seed(doc)
+    with signed_in() as c:
+        c.post("/config/mcp/catalog?version=1",
+               data={"catalog": json.dumps(doc["mcp"]["catalog"])})
+    assert newest()["id"] == 2 and newest()["document"]["mcp"] == doc["mcp"]
 
 
 @pytest.mark.parametrize("name", TIERS)

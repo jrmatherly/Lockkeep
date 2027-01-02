@@ -7,7 +7,7 @@ missing means the same as for everybody, and None means not set for this group. 
 servers that everybody has stays, also if a row has None or an empty list there.
 
 Pure functions. They read stored documents, which may hold any shape: most functions then raise,
-tier_of says Custom, and row_warnings has nothing to say."""
+tier_of says Custom, and row_warnings says that it can't check the rows."""
 from __future__ import annotations
 
 import copy
@@ -17,13 +17,15 @@ from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, PERMITTED_POLICY_
                                      _validate_policy, fleet_warnings)
 from app.control_plane.mcp import grant_policies, render_servers
 from app.control_plane.model import ConfigError, _at, document_mcp, validate_document
+from app.control_plane.policy.fragments import PolicyError, stored_part
 from app.control_plane.policy.keys import KNOWN_KEYS
 from app.control_plane.policy.merge import render_managed_block, settings_under
 from app.control_plane.policy.sections import (PROTECTION, SECTIONS, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
 from app.control_plane.policy.validate import policy_warnings
 from app.control_plane.starter import starter_sections
-from app.control_plane.validate_gateway_config import _effective, _settings, sign_in_names
+from app.control_plane.validate_gateway_config import (_effective, _settings, shown,
+                                                       sign_in_names)
 
 
 class Tier(NamedTuple):
@@ -81,6 +83,7 @@ HELD_OUT_CLAUDE = ("disableAutoMode", "allowedMcpServers")
 HELD_OUT_DESKTOP = ("autoModeEnabled", "isDesktopExtensionEnabled", "autoUpdaterEnforcementHours")
 HELD_OUT_ASK = tuple(rule for field in ("rerun_asks", "powershell_asks", "bash_asks")
                      for rule in PROTECTION[field].rules)
+_GRANT_KEYS = ("group", "note", "servers", "settings")
 _ROW_KEYS = {"claude": frozenset().union(*KNOWN_KEYS.values()),
              "desktop": GATEWAY_DESKTOP_ACCEPTED | {"isLocalDevMcpEnabled"}}
 
@@ -111,6 +114,8 @@ _OFF_IS_UNSET = {key for key, strict in _LOCKS["claude"].items() if strict is Tr
 # The pages' names for the settings that have a field. The others go by their own name.
 _LABELS = {f"{s.part}.{s.key}": s.label for s in PROTECTION.values() if not s.rules}
 _LABELS["allowedMcpServers"] = SECTIONS["mcp_allowlist"].title
+_LABELS |= {f"ask {rule}": s.label for s in PROTECTION.values() if s.key == "ask"
+            for rule in s.rules}
 
 
 def _switches(tier: Tier) -> dict[str, str]:
@@ -384,14 +389,23 @@ def _locks(policy: dict) -> set[str]:
         ("deny", deny), ("ask", _shell_rules(claude) + deny)) for rule in rules}
 
 
+def _lacks(locks: set[str], others: set[str]) -> list[str]:
+    """The ones of `others` that aren't in `locks`. A bare tool stands for each of its rules."""
+    return [lock for lock in others if locks.isdisjoint((lock, lock.split("(")[0]))]
+
+
+def _lock_name(lock: str) -> str:
+    """The setting of a lock, without the text of a rule that an admin wrote."""
+    return _LABELS.get(lock) or {
+        "deny": "permissions.deny", "ask": "permissions.ask",
+        "update": "autoUpdaterEnforcementHours"}.get(lock.split()[0], lock)
+
+
 def looser_above(document: dict) -> list[tuple[int, list[int]]]:
     """The places of the rows that lack a lock of a row below them, with the places of those.
     Somebody in both groups gets only the upper row."""
     locks = [_locks(policy) for policy in _served_rows(document)]
-
-    def is_looser(above: set[str], below: set[str]) -> bool:
-        return any(above.isdisjoint((lock, lock.split("(")[0])) for lock in below)
-    found = [(i, [j for j in range(i + 1, len(locks)) if is_looser(locks[i], locks[j])])
+    found = [(i, [j for j in range(i + 1, len(locks)) if _lacks(locks[i], locks[j])])
              for i in range(len(locks))]
     return [(i, below) for i, below in found if below]
 
@@ -468,27 +482,53 @@ def _section_warnings(document: dict) -> list[str]:
     return policy_warnings(document["policy"], fleet.get("policy")) + fleet_warnings(fleet)
 
 
+def _custom_row_warnings(here: str, grant: dict, served: dict, default: dict) -> list[str]:
+    """What a row that fits no tier does to the locks of everybody. The name of a tier says it."""
+    warnings = []
+    claude = grant["settings"].get("claude", {})
+    if (not claude.get("allowedMcpServers", True)
+            and _value(default, "claude", "allowedMcpServers")):
+        warnings.append(f"{here} names no server in allowedMcpServers, so its group keeps the "
+                        "list that everybody has")
+    if lost := sorted({_lock_name(lock) for lock in _lacks(_locks(served), _locks(default))}):
+        warnings.append(f"{here} takes away locks that the settings for everybody have: "
+                        f"{', '.join(lost)}")
+    return warnings
+
+
 def row_warnings(document: dict) -> list[str]:
     """What the rows add to the warnings that the rendered text doesn't show. It never raises."""
     warnings = []
     try:
-        default = _default(document)
-        known = _section_warnings(_with_row(document, default, {}))
-        for i, grant in enumerate((document_mcp(document) or {}).get("grants", [])):
-            if "settings" not in grant:
-                continue
-            if grant["servers"] and "fleet" not in document:
-                warnings.append(f"mcp.grants[{i}] has servers, but this version has no fleet "
-                                "section. A row with settings then doesn't let its group into "
-                                "Claude Desktop, so nobody gets these servers")
-            warnings += [f"mcp.grants[{i}].settings: {warning}" for warning in
-                         _section_warnings(_with_row(document, default, grant))
-                         if warning not in known]
-        for i, below in looser_above(document):
-            rows = " and ".join(f"mcp.grants[{j}]" for j in below)
-            warnings.append(f"mcp.grants[{i}] is less strict than {rows}. Somebody who fits more "
-                            "than one of them gets only the first. To change that, move the "
-                            "stricter row up on Who gets what")
-    except Exception:                            # noqa: BLE001 -- validate_rows refuses it
-        pass
+        with stored_part("policy, mcp or fleet"):
+            default = _default(document)
+            known = _section_warnings(_with_row(document, default, {}))
+            grants = (document_mcp(document) or {}).get("grants", [])
+            for i, (grant, served) in enumerate(zip(grants, _served_rows(document)), 1):
+                here = f"Who gets what, row {i}"
+                if unknown := [shown(key) for key in grant if key not in _GRANT_KEYS]:
+                    warnings.append(f"{here} has an unknown key, which does nothing: "
+                                    f"{', '.join(unknown)}. Allowed: {', '.join(_GRANT_KEYS)}")
+                if "settings" not in grant:
+                    continue
+                lost = [name for name, value in (
+                    ("servers", grant["servers"]),
+                    ("settings for Claude Desktop", grant["settings"].get("desktop"))) if value]
+                if lost and "fleet" not in document:
+                    warnings.append(f"{here} has {' and '.join(lost)}, but this version has no "
+                                    "fleet section. A row with settings then doesn't let its "
+                                    "group into Claude Desktop, so nobody gets them")
+                if row_tier(grant) == "Custom":
+                    warnings += _custom_row_warnings(here, grant, served, default)
+                warnings += [f"{here}: {warning}" for warning in
+                             _section_warnings(_with_row(document, default, grant))
+                             if warning not in known]
+            for i, below in looser_above(document):
+                rows = " and ".join(f"row {j + 1}" for j in below)
+                warnings.append(f"Who gets what, row {i + 1} is less strict than {rows}. Somebody "
+                                "who fits more than one of them gets only the first. To change "
+                                "that, move the stricter row up")
+    except PolicyError:             # a publish or a rollback doesn't run validate_rows
+        warnings.append("Who gets what: the console can't check the rows of this version, so a "
+                        "warning about them can be missing")
     return warnings
