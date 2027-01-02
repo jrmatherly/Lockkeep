@@ -73,7 +73,7 @@ def test_the_starter_serves_what_the_page_promises():
     assert cli["parentSettingsBehavior"] == "merge"
     assert cli["env"] == {}
     # Bash asks where no sandbox runs: Git for Windows, and commands that leave the sandbox or
-    # that a repository excludes from it.
+    # that are excluded from it.
     assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True,
                               "allowManagedExcludedCommandsOnly": True}
     assert cli["permissions"]["ask"] == ["PowerShell", "Bash"]

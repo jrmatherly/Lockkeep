@@ -392,8 +392,8 @@ shows **Custom**.
 | **Sandbox, fewer questions**, in the recommended settings | Yes | Yes | By **Bash always asks** | Yes | Yes |
 | **Ask before every command** | | | | Yes | Yes |
 
-In auto mode, **Sandbox, fewer questions** asks for each Bash command, even `ls`. With **Sandbox**, in a
-test on Linux, commands that only read ran without a question, and `grep -r` couldn't read the `.env`.
+In auto mode, **Sandbox, fewer questions** asks for each Bash command, even `ls`, from Claude Code 2.1.345. With
+**Sandbox**, in a test on Linux, commands that only read ran without a question, and `grep -r` couldn't read the `.env`.
 
 | Switch | What it does | Its price |
 |---|---|---|
@@ -403,7 +403,7 @@ test on Linux, commands that only read ran without a question, and `grep -r` cou
 | **PowerShell always asks** | On Windows, no PowerShell command runs without an approval | A question for every command, and `claude -p` can't use PowerShell. Whoever approves a command that reads the file shows it to Claude |
 | **Bash always asks** | The same for Bash, which is also on Windows when Git for Windows is installed | A question for every command on every system, and `claude -p` can't use Bash. Where sandboxed commands run without asking, it counts only outside the sandbox, in plan mode and in auto mode |
 | **Only admins exclude commands from the sandbox** | Claude Code ignores the commands that a repository excludes from the sandbox. Only `excludedCommands` in **20-security (raw)** counts. In the recommended settings, and no template changes it | A tool that fails in the sandbox has to be excluded here, not by each person. Needs [Claude Code 2.1.345](https://code.claude.com/docs/en/changelog) |
-| **Claude can't read outside of the session's folder** | [Claude's file tools can't read files there](https://code.claude.com/docs/en/settings-reference#permissions-blockreadsoutsideworkingdirectories), and commands in the sandbox can't read the rest of the home folder. Other shell commands still can. Not in the recommended settings, and no template changes it | Tools that a command reads from the home folder, such as a Node.js or Python installed there, can stop working |
+| **Claude can't read outside of the session's folder** | [Claude's file tools can't read files there](https://code.claude.com/docs/en/settings-reference#permissions-blockreadsoutsideworkingdirectories), and commands in the sandbox can't read the rest of the home folder. Other shell commands aren't blocked, but those that Claude Code recognizes as reading a file there usually ask. Needs Claude Code 2.1.257. Not in the recommended settings, and no template changes it | Tools that a command reads from the home folder, such as a Node.js or Python installed there, can stop working |
 | **Block PowerShell commands that get around a Read rule** | Refuses `Select-String`, `Get-Content`, `Format-Hex`, `git grep` and `git diff --no-index` for every file. Claude's own search tool still works, and keeps to the rule | The list can never be complete |
 | **Claude Desktop's own tools run without asking** | Allows `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`, which ask in the Code tab while `allowManagedPermissionRulesOnly` is on | None known |
 
@@ -454,9 +454,9 @@ sandboxed commands can do without a question. An existing version changes only w
 Both sandbox templates were tried on a Mac and on Windows, with `claude -p` and in the Code tab, and in a Linux
 container. The PowerShell blocks were tried with `claude -p` on Windows. Auto mode and the switches **Only admins exclude
 commands from the sandbox** and **Claude can't read outside of the session's folder** were tried only in a Linux
-container, with `claude -p` 2.1.358. In auto mode under **Rules only**, `grep -r` printed the `.env` without a question, because auto
-mode takes it as a command that only reads. Not tried: WSL 2, Windows with Git for Windows, and commands that change
-something in auto mode.
+container, with `claude -p` 2.1.358. In auto mode under **Rules only**, `grep -r` printed the `.env` without a
+question, because auto mode takes it as a command that only reads. Not tried: WSL 2, Windows with Git for Windows, and
+commands that change something in auto mode.
 
 **Tell people about the approval before you publish Sandbox, fewer questions.** When they next start Claude Code 2.1.353
 or later in a terminal, it says "Managed settings require approval", names `sandbox.autoAllowBashIfSandboxed`, and warns
