@@ -5,6 +5,7 @@ import re
 from urllib.parse import unquote
 
 import pytest
+import yaml
 
 from app.control_plane.model import render_checked, sha256_of
 from app.control_plane.tiers import TIERS, row_settings
@@ -228,10 +229,45 @@ def test_a_field_that_is_missing_is_not_a_blank_one(truncate_db, action, form):
 
 
 def test_a_looser_row_needs_a_way_to_name_everybody(truncate_db):
-    seed(rows("Company", STAFF))
-    assert "This version has neither" in page()
+    seed(rows("Company", STAFF, allowed_email_domains=["example.com"]))
+    assert "This version doesn't have that list" in page()
+    seed(company(STAFF))
+    assert "This version doesn't have that list" not in page("?version=2")
     where = post("add", {**NEW, "tier": "Personal"}, 1)
     assert "row 2.settings: a row is looser than the default in disableAutoMode" in where
+
+
+def paste(change) -> dict:
+    """What an import stores after somebody copies the YAML of version 1 and edits it."""
+    async def rendered(s):
+        return (await s.get_version(1))["rendered"]
+    text = yaml.safe_load(_store_run(rendered))
+    del text["managed"]
+    change(text)
+    with signed_in() as c:
+        where = c.post("/config/import", data={"yaml": yaml.safe_dump(text)},
+                       follow_redirects=False).headers["location"]
+
+    async def stored(s):
+        return (await s.get_version(2))["document"]["gateway"]["upstreams"]
+    assert "saved as a draft" in unquote(where).replace("+", " "), where
+    return _store_run(stored)
+
+
+def test_an_import_stores_no_list_that_the_console_wrote(truncate_db):
+    """Otherwise a group that comes later can sign in and reaches no model."""
+    doc = company(grant("lab", "Personal"))
+    own = {**doc["gateway"]["upstreams"][0], "name": "own", "groups": ["lab"]}
+    doc["gateway"]["upstreams"].append(own)
+    seed(doc)
+    upstreams = paste(lambda text: text["oidc"]["allowed_groups"].append("new"))
+    assert upstreams == doc["gateway"]["upstreams"]
+
+
+def test_an_import_keeps_a_list_that_the_admin_wrote(truncate_db):
+    seed(company(grant("lab", "Personal")))
+    upstreams = paste(lambda text: text["upstreams"][0].update(groups=["lab"]))
+    assert upstreams[0]["groups"] == ["lab"] and "groups" not in upstreams[1]
 
 
 def test_the_check_names_the_row_that_counts_and_what_the_others_had(truncate_db):

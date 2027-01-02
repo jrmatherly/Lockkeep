@@ -583,6 +583,22 @@ def _upstreams(d: dict, refuse, warn) -> None:
             refuse(f"{here} base_url {URL_RULE}")
         if not _is_text_map(upstream.get("headers", {})):
             refuse(f"{here} headers must map names to strings")
+    allowed = sign_in_names(_get(d, "oidc", "allowed_groups"))
+    lists = {i: set(groups) for i, upstream in enumerate(d["upstreams"])
+             if _is_text_list(groups := _get(upstream, "groups"))}
+    listed = set().union(*lists.values())
+    if not allowed or any("${" in name for name in (*allowed, *listed)):
+        return
+    for i, groups in lists.items():
+        if groups - set(allowed):
+            warn(f"upstreams[{i}]: groups has a group that is not in oidc.allowed_groups. Its "
+                 "members can't sign in, but those who are still signed in keep reaching a model "
+                 "until the gateway refreshes their sign-in")
+    if len(lists) == len(d["upstreams"]) and set(allowed) - listed:
+        warn("upstreams: every upstream has a groups list, and oidc.allowed_groups has a group "
+             "that none of them names. Somebody who is only in that group can sign in, but each "
+             "request to a model gets an error (400). The gateway.yaml on a version's page and in "
+             "an export can have such lists: if you didn't write them, remove them")
 
 
 def _models(d: dict, refuse, warn) -> None:

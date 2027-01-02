@@ -810,7 +810,5 @@ def test_a_repair_needs_a_list_while_a_row_is_less_strict():
     with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
         build_document(blank, document)
     document["gateway"]["oidc"]["allowed_email_domains"] = ["example.com"]
-    assert "allowed_groups" not in build_document(blank, document)["gateway"]["oidc"]
-    blank["sign_in"]["leave_out"] = True
     with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
         build_document(blank, document)

@@ -57,6 +57,22 @@ def import_gateway_yaml(text: str) -> dict:
     return {"gateway": data}
 
 
+def drop_rendered_groups(gateway: dict, base: dict) -> None:
+    """Take the lists that `limit_upstreams` wrote out of a pasted `gateway`. Somebody who copied
+    the YAML of version `base` to change it didn't write them, and a stored list wouldn't follow
+    oidc.allowed_groups."""
+    def upstreams(part) -> list[dict]:
+        found = _at(part, "upstreams")
+        return [u for u in found if isinstance(u, dict)] if isinstance(found, list) else []
+
+    name_of = validate_gateway_config._upstream_name
+    names = validate_gateway_config.sign_in_names(_at(base, "oidc", "allowed_groups"))
+    without = [name_of(upstream) for upstream in upstreams(base) if "groups" not in upstream]
+    for upstream in upstreams(gateway):
+        if names and upstream.get("groups") == names and name_of(upstream) in without:
+            del upstream["groups"]
+
+
 def document_gateway(document: dict) -> dict:
     """The `gateway` section, which every version needs. A stored one can be damaged."""
     gateway = document.get("gateway")
@@ -349,10 +365,12 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
 
 def served_gateway(document: dict) -> dict:
     """The gateway section as it is served. With a policy section, `managed:` is DERIVED from it
-    and appended last."""
+    and appended last, and a looser row limits who reaches the upstreams."""
+    from app.control_plane.tiers import limit_upstreams
     gateway = document["gateway"]
     if document_has_policy(document):
         gateway = {**{k: v for k, v in gateway.items() if k != "managed"},
+                   "upstreams": limit_upstreams(document),
                    "managed": render_served_block(document)}
     return gateway
 

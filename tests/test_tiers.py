@@ -1,12 +1,14 @@
+import copy
 import json
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app.control_plane.model import (ConfigError, attach_policy, document_warnings,
-                                     import_gateway_yaml, render_checked, render_served_block,
-                                     validate_document)
+                                     import_gateway_yaml, render_checked, render_gateway_yaml,
+                                     render_served_block, validate_document)
 from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
 from app.control_plane.starter import starter_sections
@@ -604,14 +606,67 @@ def test_servers_for_everybody_are_in_each_row_once():
     assert "managedMcpServers" not in staff["desktop"]           # the same as for everybody
 
 
-def test_email_domains_name_everybody_without_groups():
-    domains = ["example.com", "example.org"]
-    doc = rows("Company", grant("lab", "Personal"), allowed_email_domains=domains)
-    _, one, two, base = policies(doc)
-    assert [one.pop("match"), two.pop("match")] == [{"email_domain": d} for d in domains]
-    assert one == two and one["code"]["disableAutoMode"] == "disable" and base["match"] == {}
-    doc["gateway"]["oidc"]["allowed_groups"] = ["lab"]
-    assert [p["match"] for p in policies(doc)[1:]] == [{"groups": ["lab"]}, {}]
+def upstreams(doc: dict) -> list[dict]:
+    """What the gateway gets, after every check."""
+    validate_document(doc)
+    return yaml.safe_load(render_checked(doc))["upstreams"]
+
+
+def test_beside_a_looser_row_only_the_sign_in_groups_reach_a_model():
+    """Somebody whose group left the list keeps a session for a while, and gets the policy for
+    everyone without the settings that moved out of it."""
+    doc = rows("Company", grant("lab", "Personal"), allowed_groups=[" lab", "staff "])
+    own = doc["gateway"]["upstreams"]
+    own.append({**own[0], "name": "for-staff", "groups": ["staff"]})
+    stored = copy.deepcopy(own)
+    *others, for_staff = upstreams(doc)
+    assert others == [{**upstream, "groups": ["lab", "staff"]} for upstream in stored[:-1]]
+    assert for_staff == stored[-1]
+    assert doc["gateway"]["upstreams"] == stored                 # only the render has the list
+
+
+def test_without_a_looser_row_the_upstreams_stay_as_they_are():
+    doc = rows("Personal", grant("lab", "Regulated"), allowed_groups=["lab"])
+    assert upstreams(doc) == doc["gateway"]["upstreams"]
+    doc["gateway"]["upstreams"][0]["groups"] = ["typed-group"]
+    assert upstreams(doc) == doc["gateway"]["upstreams"]
+
+
+@pytest.mark.parametrize("own", [["lab", "typed-group"], ["${LAB}"], "lab", [["lab"]], [], None])
+def test_beside_a_looser_row_an_upstream_serves_no_other_group(own):
+    doc = rows("Company", grant("lab", "Personal"), allowed_groups=["lab"])
+    doc["gateway"]["upstreams"][0]["groups"] = own
+    with pytest.raises(ConfigError, match=r"upstreams\[0\]\.groups can only hold") as e:
+        validate_document(doc)
+    assert "disableAutoMode" in str(e.value) and "typed-group" not in str(e.value)
+
+
+def test_a_looser_row_that_keeps_prices_from_claude_code_says_so():
+    """The gateway sends no price for a model whose first upstream has a list of groups."""
+    doc = rows("Company", grant("lab", "Personal"), allowed_groups=["lab"])
+    assert not warned(doc, "pricing.overrides")
+    doc["gateway"]["pricing"] = {"overrides": [{
+        "upstream": "anthropic", "model": "claude-sonnet-5", "input": 1, "output": 2,
+        "cache_read": 1, "cache_write": 1}]}
+    assert len(warned(doc, "pricing.overrides")) == 1
+    doc["mcp"]["grants"] = [grant("lab", "Regulated")]
+    assert not warned(doc, "pricing.overrides")
+
+
+@pytest.mark.parametrize("fleet", [None, "x", {}])
+def test_a_damaged_fleet_section_still_renders(fleet):
+    doc = rows("Personal")
+    doc["fleet"] = fleet
+    assert render_gateway_yaml(doc)
+
+
+@pytest.mark.parametrize("damaged", [None, "x", [None], ["x"]])
+def test_a_damaged_upstream_beside_a_looser_row_is_a_refusal(damaged):
+    doc = rows("Company", grant("lab", "Personal"), allowed_groups=["lab"])
+    doc["gateway"]["upstreams"] = damaged
+    with pytest.raises(ConfigError):
+        validate_document(doc)
+        render_checked(doc)
 
 
 def test_sign_in_groups_are_named_as_their_members_have_them():
@@ -623,23 +678,24 @@ def test_sign_in_groups_are_named_as_their_members_have_them():
     assert everybody["match"] == {"groups": ["lab", "staff", "ops", "\x85legal"]}
 
 
-def test_a_looser_row_without_a_way_to_name_everybody_is_refused():
-    doc = rows("Company", OPS, grant("lab", "Personal"))
+@pytest.mark.parametrize("limit", [{}, {"allowed_email_domains": ["example.com"]}])
+def test_a_looser_row_without_sign_in_groups_is_refused(limit):
+    """An upstream takes a list of groups and none of email domains."""
+    doc = rows("Company", OPS, grant("lab", "Personal"), **limit)
     with pytest.raises(ConfigError, match="disableAutoMode") as e:
         validate_document(doc)
     assert str(e.value).startswith("mcp.grants[1].settings: a row is looser than the default in ")
-    assert "Set oidc.allowed_groups or oidc.allowed_email_domains" in str(e.value)
+    assert "Set oidc.allowed_groups, or make the default looser" in str(e.value)
     with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
         render_served_block(doc)                # never a render that drops the locks
 
 
-@pytest.mark.parametrize("key, names", [("allowed_groups", ["lab", "${STAFF}"]),
-                                        ("allowed_email_domains", ["example.com", "${STAFF}"])])
-def test_a_reference_in_the_sign_in_lists_is_refused_by_its_own_sentence(key, names):
-    with pytest.raises(ConfigError, match=rf"so oidc\.{key} can't hold a \$\{{NAME\}}") as e:
-        validate_document(rows("Company", grant("lab", "Personal"), **{key: names}))
+def test_a_reference_in_the_sign_in_groups_is_refused_by_its_own_sentence():
+    limit = {"allowed_groups": ["lab", "${STAFF}"]}
+    with pytest.raises(ConfigError, match=r"so oidc\.allowed_groups can't hold a \$\{NAME\}") as e:
+        validate_document(rows("Company", grant("lab", "Personal"), **limit))
     assert "STAFF" not in str(e.value)
-    validate_document(rows("Personal", grant("lab", "Company"), **{key: names}))
+    validate_document(rows("Personal", grant("lab", "Company"), **limit))
 
 
 def test_a_row_without_claude_desktop_has_only_its_claude_code_half():
@@ -705,11 +761,10 @@ def test_a_looser_row_does_not_change_the_warnings_about_the_default():
         found = document_warnings(doc, render_checked(doc))
         return [re.sub(r"policies\[\d+\]", "policies[n]", w) for w in found
                 if not grants or "policies[0]" not in w]
-    for limit in ({"allowed_groups": ["lab", "staff"]},
-                  {"allowed_email_domains": ["example.com", "example.org"]}):
-        before = about_everybody(**limit)
-        assert any("every command asks first" in w for w in before)
-        assert about_everybody(grant("lab", "Personal"), **limit) == before
+    limit = {"allowed_groups": ["lab", "staff"]}
+    before = about_everybody(**limit)
+    assert any("every command asks first" in w for w in before)
+    assert about_everybody(grant("lab", "Personal"), **limit) == before
 
 
 def test_a_strict_row_whose_locks_miss_the_code_tab_names_its_place():

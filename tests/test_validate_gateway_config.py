@@ -627,6 +627,11 @@ def test_a_malformed_section_with_an_own_secret_is_no_crash(section, bad):
 
 
 WARNINGS = [
+    (5, several(put("oidc", "allowed_groups", ["staff", "typed-group"]),
+                put("upstreams", 0, "groups", ["staff"])),
+     "upstreams: every upstream has a groups list, and oidc.allowed_groups has a group that none"),
+    (5, put("upstreams", 0, "groups", ["typed-group"]),
+     "upstreams[0]: groups has a group that is not in oidc.allowed_groups"),
     (6, several(drop("oidc", "allowed_groups"), drop("oidc", "allowed_email_domains")),
      "oidc: neither allowed_groups nor allowed_email_domains is set"),
     (8, put("session", "ttl_hours", 9), "session: ttl_hours is above 8"),
@@ -688,6 +693,16 @@ def test_a_less_strict_choice_warns_and_is_accepted(rule, change, words):
     text = changed(FULL, change)
     assert v.validate_text(text) == []
     assert any(words in w for w in v.warn_text(text)), v.warn_text(text)
+
+
+@pytest.mark.parametrize("allowed, groups", [
+    ([" staff"], ["staff"]), (["staff", "${OTHER}"], ["staff"]),
+    (["staff"], ["staff", "${OTHER}"]), (["staff"], "staff")])
+def test_lists_of_upstreams_that_fit_the_sign_in_or_cannot_be_compared_do_not_warn(
+        allowed, groups):
+    text = changed(FULL, put("oidc", "allowed_groups", allowed),
+                   put("upstreams", 0, "groups", groups))
+    assert not [w for w in v.warn_text(text) if w.startswith("upstreams")]
 
 
 RUNS_PROGRAMS = "holds settings that can run programs on people's computers: "

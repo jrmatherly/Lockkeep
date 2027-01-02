@@ -56,6 +56,7 @@ from app.control_plane.model import (
     document_has_policy,
     document_mcp,
     document_site,
+    drop_rendered_groups,
     count_warnings,
     document_warnings,
     check_rendered,
@@ -233,6 +234,8 @@ async def config_import(request: Request, text: str = Form(..., alias="yaml"),
             # Not refused: a recovery imports the gateway.yaml of an export, which has the block.
             replaced = [k for k in ("policy", "mcp") if kept.pop(k, None) is not None]
         doc.update(kept)
+        if document_has_policy(doc):    # a pasted managed block needs the lists beside it
+            drop_rendered_groups(doc["gateway"], base["document"].get("gateway"))
         validate_document(doc)
         rendered = render_checked(doc)
     except ConfigError as e:
@@ -775,8 +778,7 @@ def _audiences(document: dict, picked: list[str] | None) -> dict:
     if found:
         for part in (found, *found["hidden"]):
             part["row"] = rows[part["number"] - 1] if part["number"] else None
-    allowed, domains = (_at(document, "gateway", "oidc", key)
-                        for key in ("allowed_groups", "allowed_email_domains"))
+    allowed = _at(document, "gateway", "oidc", "allowed_groups")
     allowed = [g for g in allowed if isinstance(g, str)] if isinstance(allowed, list) else []
     return {
         "rows": rows, "catalog": list(mcp["catalog"]), "everyone": mcp["everyone"],
@@ -786,7 +788,6 @@ def _audiences(document: dict, picked: list[str] | None) -> dict:
         "has_desktop": "fleet" in document,
         "reaches_code_tab": settings_under(document["policy"]["lanes"]["gateway"]) == "code",
         "allowed_groups": allowed,
-        "can_be_looser": bool(allowed or domains),
         "known_groups": allowed or list(names),
     }
 

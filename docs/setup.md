@@ -383,9 +383,11 @@ then open the setup again and repair it. You need nothing but access to the comp
    gone still counts for 10 minutes. Leave the tab with the sign-in code open until it continues by itself.
 
 **A change on Sign-in or People leaves everything else as it is:** your model providers, keys, policies, spend limits
-and old versions. People who are signed in keep working, except that the gateway restarts once. Going back to an
-earlier version changes the whole config, but not the spend limits or the old versions. If it changes the gateway's
-address, everybody has to sign in once more.
+and old versions. People who are signed in keep working, except that the gateway restarts once. But if a row on **Who
+gets what** [is less strict than the settings for everybody](configuration-pages.md#a-row-that-is-less-strict),
+somebody who is in no group of the new **Who may use Claude** can't use a model any more. Going back to an earlier
+version changes the whole config, but not the spend limits or the old versions. If it changes the gateway's address,
+everybody has to sign in once more.
 
 - An address on the same server keeps the client secret, unless you paste a new one. If the gateway signs in with a
   certificate, a client secret that you paste replaces it. A provider on another server needs its own secret. The last
@@ -398,13 +400,14 @@ address, everybody has to sign in once more.
 - The pages take no `${NAME}` reference. If the client ID or a group is one, type its value.
 - **An old group can stop the move to another provider.** While **Who may use Claude** has a list, each group in a
   policy or in a row on **Who gets what** must be in it, or the console refuses the version. Add the old group to that
-  list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
-  your provider can then use Claude. After the repair, replace the old group in the policy or the row, and then
-  correct the list.
+  list for now. Beside a row that is less strict than the settings for everybody, this is also so for a `groups` list
+  that you wrote under `upstreams`. Google takes only email addresses there, so leave the list blank instead. Everybody
+  who can sign in at your provider can then use Claude. After the repair, replace the old group in the policy or the
+  row, and then correct the list.
 - **A row on Who gets what can need the list.** If a row
   [is less strict than the settings for everybody](configuration-pages.md#a-row-that-is-less-strict) in a setting that a
-  group can't undo, the console refuses a blank **Who may use Claude**. It takes one only if the active version has
-  `allowed_email_domains` and you don't leave that out. These pages can't add it. If you can't fill in the list,
+  group can't undo, the console refuses a blank **Who may use Claude**, also if the active version has
+  `allowed_email_domains`. If you can't fill in the list,
   [go back to an earlier version](#go-back-to-an-earlier-version) on **Finish**.
 - **Pocket ID appears as Another provider,** because its address doesn't show which service it is. The settings are still
   the same. Keep the scopes, because they have `groups`. If you choose **Pocket ID** instead, the
