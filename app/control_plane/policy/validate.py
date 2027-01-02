@@ -204,6 +204,8 @@ def _validate(policy: dict, fleet_policy: dict | None = None) -> None:
               f"{', '.join(sorted(PERMISSION_KEYS))}")
     _check_choice("security.permissions", perms, "disableBypassPermissionsMode", "disable")
     _check_choice("security.permissions", perms, "defaultMode", *DEFAULT_MODES)
+    _check_choice("security.permissions", perms, "blockReadsOutsideWorkingDirectories", True,
+                  False)
     _check_choice("security", sec, "disableAutoMode", "disable")
     _check_choice("security", sec, "allowManagedPermissionRulesOnly", True, False)
     _check_choice("security", sec, "allowManagedHooksOnly", True, False)

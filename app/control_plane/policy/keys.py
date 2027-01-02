@@ -49,7 +49,8 @@ KNOWN_ENV = {
     "OTEL_LOG_ASSISTANT_RESPONSES", "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_USER_PROMPTS",
 }
 # `additionalDirectories` is a valid Claude Code key too, but the console doesn't take it yet.
-PERMISSION_KEYS = {"allow", "ask", "deny", "disableBypassPermissionsMode", "defaultMode"}
+PERMISSION_KEYS = {"allow", "ask", "deny", "disableBypassPermissionsMode", "defaultMode",
+                   "blockReadsOutsideWorkingDirectories"}
 MODEL_FAMILIES = ("OPUS", "SONNET", "HAIKU")
 MODEL_VARS = (*(f"ANTHROPIC_DEFAULT_{fam}_MODEL" for fam in MODEL_FAMILIES),
               "ANTHROPIC_CUSTOM_MODEL_OPTION")

@@ -131,6 +131,8 @@ def mutate(path: str, value):
     ("security.permissions.defaultMode", "bypassPermissions", "defaultMode may only be default"),
     ("security.permissions.defaultMode", "manual", "defaultMode may only be default"),
     ("security.permissions.defaultMode", ["plan"], "defaultMode may only be default"),
+    ("security.permissions.blockReadsOutsideWorkingDirectories", "yes",
+     "may only be true or false"),
     ("lanes.gateway.cli.set.permissions", {"defaultMode": "bypassPermissions"}, "content key"),
     ("base.minimumVersion", "٢.١.٣٢٣", "must be a version such as 2.1.323"),
     ("security.disableAutoMode", "off", "security.disableAutoMode may only be disable"),

@@ -100,6 +100,8 @@ PROTECTION = {
     "rerun_asks": Switch("permissions", "ask", ("Bash(dangerouslyDisableSandbox:true)",)),
     "powershell_asks": Switch("permissions", "ask", ("PowerShell",)),
     "bash_asks": Switch("permissions", "ask", ("Bash",)),
+    "admin_excludes": Switch("sandbox", "allowManagedExcludedCommandsOnly"),
+    "reads_blocked": Switch("permissions", "blockReadsOutsideWorkingDirectories"),
     "powershell_blocks": Switch("permissions", "deny", (
         "PowerShell(Select-String *)", "PowerShell(Get-Content *)", "PowerShell(Format-Hex *)",
         "PowerShell(git grep *)", "PowerShell(git diff --no-index *)")),

@@ -38,11 +38,13 @@
           "Read(~/AppData/Local/gcloud/**)",
           "Read(~/AppData/Roaming/GitHub CLI/**)"
         ],
-        "disableBypassPermissionsMode": "disable"
+        "disableBypassPermissionsMode": "disable",
+        "defaultMode": "default"
       },
       "sandbox": {
         "enabled": true,
-        "autoAllowBashIfSandboxed": true
+        "autoAllowBashIfSandboxed": true,
+        "allowManagedExcludedCommandsOnly": true
       }
     },
     "mcp": {

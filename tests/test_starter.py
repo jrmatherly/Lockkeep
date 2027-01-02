@@ -74,7 +74,8 @@ def test_the_starter_serves_what_the_page_promises():
     assert cli["env"] == {}
     # Bash asks where no sandbox runs: Git for Windows, and commands that leave the sandbox or
     # that a repository excludes from it.
-    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True}
+    assert cli["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True,
+                              "allowManagedExcludedCommandsOnly": True}
     assert cli["permissions"]["ask"] == ["PowerShell", "Bash"]
     assert template_of(section_form(doc["policy"], "protection")) == "Sandbox, fewer questions"
     # Without the mode, new sessions in the Code tab can change files without asking.
@@ -82,6 +83,12 @@ def test_the_starter_serves_what_the_page_promises():
                                  "codeDefaultPermissionMode": "manual",
                                  "disableBypassPermissionsMode": True}
     assert doc["mcp"] == {"catalog": {}, "grants": []}
+
+
+def test_only_admins_exclude_commands_from_the_sandbox():
+    security = starter_sections({})["policy"]["security"]
+    assert security["sandbox"]["allowManagedExcludedCommandsOnly"] is True
+    assert security["permissions"]["defaultMode"] == "default"
 
 
 def test_each_raw_section_of_the_starter_can_be_saved_unchanged():

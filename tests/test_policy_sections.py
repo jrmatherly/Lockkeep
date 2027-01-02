@@ -194,8 +194,9 @@ def test_each_template_round_trips_through_the_form(name, security):
 def test_a_mix_that_fits_no_template_is_custom():
     form = section_form(with_security(sandbox={"enabled": True}), "protection")
     assert form["sandbox"] == "on" and template_of(form) == "Custom"
-    # The other two switches work with any template.
+    # The other switches work with any template.
     assert template_of({**form, "rerun_asks": "on", "powershell_asks": "on",
+                        "admin_excludes": "on", "reads_blocked": "on",
                         "powershell_blocks": "on", "desktop_tools": "on"}) == "Sandbox"
 
 
@@ -229,15 +230,17 @@ FULL_SECURITY = {
     "allowManagedHooksOnly": True,
     "permissions": {"ask": ["Bash(git push *)", RERUN, "PowerShell", "Bash", "WebFetch"],
                     "deny": [READ, *BLOCKS, "WebSearch"],
-                    "allow": ["Bash(ls)", *DESKTOP_TOOLS, "Glob"]},
+                    "allow": ["Bash(ls)", *DESKTOP_TOOLS, "Glob"],
+                    "blockReadsOutsideWorkingDirectories": True},
     "sandbox": {"network": {"allowedDomains": ["example.com"]}, "enabled": True,
-                "autoAllowBashIfSandboxed": True}}
+                "autoAllowBashIfSandboxed": True, "allowManagedExcludedCommandsOnly": True}}
 
 
 @pytest.mark.parametrize("field, parent, key, left", [
     # Without the sandbox, auto-allow would only help a repository that brings its own.
     ("sandbox", "sandbox", None, {"network": {"allowedDomains": ["example.com"]},
-                                  "autoAllowBashIfSandboxed": False}),
+                                  "autoAllowBashIfSandboxed": False,
+                                  "allowManagedExcludedCommandsOnly": True}),
     ("sandbox_auto", "sandbox", "autoAllowBashIfSandboxed", False),
     ("rerun_asks", "permissions", "ask", ["Bash(git push *)", "PowerShell", "Bash", "WebFetch"]),
     ("powershell_asks", "permissions", "ask", ["Bash(git push *)", RERUN, "Bash", "WebFetch"]),
@@ -250,6 +253,17 @@ def test_a_switch_that_goes_off_removes_only_its_own(field, parent, key, left):
     assert set(section_form(policy, "protection").values()) == {"on"}
     left = left if key is None else {**FULL_SECURITY[parent], key: left}
     assert switched(policy, **{field: "off"}) == {**FULL_SECURITY, parent: left}
+
+
+@pytest.mark.parametrize("field, parent, key", [
+    ("admin_excludes", "sandbox", "allowManagedExcludedCommandsOnly"),
+    ("reads_blocked", "permissions", "blockReadsOutsideWorkingDirectories"),
+])
+def test_a_lock_goes_off_and_on_and_keeps_the_keys_beside_it(field, parent, key):
+    off = {**FULL_SECURITY, parent: {k: v for k, v in FULL_SECURITY[parent].items() if k != key}}
+    assert switched(with_security(**FULL_SECURITY), **{field: "off"}) == off
+    assert section_form(with_security(**off), "protection")[field] == "off"
+    assert switched(with_security(**off), **{field: "on"}) == FULL_SECURITY
 
 
 def test_a_switch_that_goes_on_adds_only_the_missing_rules_at_the_end():

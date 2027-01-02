@@ -324,6 +324,11 @@ settings that the console accepts.
   create or change a file that a `Read` rule covers. A shell command can still get around the rule, see
   [Shell commands and secret files](#shell-commands-and-secret-files). An existing version doesn't get `Read(//**/.env)` by
   itself: add it under **Permissions**, in **Never allow**.
+- The recommended settings set `permissions.defaultMode` to `default`, so that new sessions in a terminal start in Manual
+  mode. Without it, they
+  [normally start in Auto mode](https://code.claude.com/docs/en/permission-modes#which-mode-a-session-starts-in). This
+  isn't a lock: people can pick another mode. An existing version doesn't get it by itself: add it in
+  **20-security (raw)**.
 - While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
   adds to Claude Code. The typed box refuses to clear a list
   that has entries. The raw section allows it.
@@ -336,7 +341,7 @@ settings that the console accepts.
   Claude Code [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
 - Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
 
-These settings lock Claude Code down. Apart from two keys of `sandbox`, they have no field, so add them to the raw
+These settings lock Claude Code down. Apart from three keys of `sandbox`, they have no field, so add them to the raw
 section in the table. Only `sandbox` is in the recommended settings.
 
 | Setting | Section | What it does |
@@ -387,6 +392,9 @@ shows **Custom**.
 | **Sandbox, fewer questions**, in the recommended settings | Yes | Yes | By **Bash always asks** | Yes | Yes |
 | **Ask before every command** | | | | Yes | Yes |
 
+In auto mode, **Sandbox, fewer questions** asks for each Bash command, even `ls`. With **Sandbox**, in a
+test on Linux, commands that only read ran without a question, and `grep -r` couldn't read the `.env`.
+
 | Switch | What it does | Its price |
 |---|---|---|
 | **Run shell commands in a sandbox** | On a Mac, on Linux and in WSL 2, the system itself keeps commands and scripts from files that a `Read` rule covers | Commands can't write outside of the session's folders and a temporary folder, `git init` and `git config` can fail, and new websites ask. Tools that need a saved login or their own connection, such as `kubectl`, `aws`, `docker`, `gh` or Git over SSH, [can fail](https://code.claude.com/docs/en/sandbox-troubleshooting). On Linux and in WSL 2, commands can't read `.env.example` either |
@@ -394,6 +402,8 @@ shows **Custom**.
 | **Retries outside the sandbox always ask** | When the sandbox blocks a command, Claude can [try it again outside](https://code.claude.com/docs/en/sandbox-setup#the-unsandboxed-retry-escape-hatch). Without this switch, an allow rule or auto mode can approve that without a question. It doesn't cover commands that somebody excluded from the sandbox. **Bash always asks** covers both | A question for each retry, and `claude -p` can't run them |
 | **PowerShell always asks** | On Windows, no PowerShell command runs without an approval | A question for every command, and `claude -p` can't use PowerShell. Whoever approves a command that reads the file shows it to Claude |
 | **Bash always asks** | The same for Bash, which is also on Windows when Git for Windows is installed | A question for every command on every system, and `claude -p` can't use Bash. Where sandboxed commands run without asking, it counts only outside the sandbox, in plan mode and in auto mode |
+| **Only admins exclude commands from the sandbox** | Claude Code ignores the commands that a repository excludes from the sandbox. Only `excludedCommands` in **20-security (raw)** counts. In the recommended settings, and no template changes it | A tool that fails in the sandbox has to be excluded here, not by each person. Needs [Claude Code 2.1.345](https://code.claude.com/docs/en/changelog) |
+| **Claude can't read outside of the session's folder** | [Claude's file tools can't read files there](https://code.claude.com/docs/en/settings-reference#permissions-blockreadsoutsideworkingdirectories), and commands in the sandbox can't read the rest of the home folder. Other shell commands still can. Not in the recommended settings, and no template changes it | Tools that a command reads from the home folder, such as a Node.js or Python installed there, can stop working |
 | **Block PowerShell commands that get around a Read rule** | Refuses `Select-String`, `Get-Content`, `Format-Hex`, `git grep` and `git diff --no-index` for every file. Claude's own search tool still works, and keeps to the rule | The list can never be complete |
 | **Claude Desktop's own tools run without asking** | Allows `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`, which ask in the Code tab while `allowManagedPermissionRulesOnly` is on | None known |
 
@@ -414,6 +424,7 @@ What to know for each system:
   with such files, as in `Read(//srv/**/.env)`.
 - **A file without a rule stays readable.** One example is a `.env.local` outside of the session's folder, which the
   recommended rules don't cover. With **Sandboxed commands run without asking**, a script then reads it without a question.
+  **Claude can't read outside of the session's folder** stopped that in a test on Linux.
 - **Your own `Read` rules count in the sandbox too.** The recommended ones cover the saved logins of Git, `gh`, `docker`
   and `kubectl`, and `.pem` files in the session's folder, also the certificates that a tool there may need. If a tool
   fails, name its command under
@@ -421,10 +432,11 @@ What to know for each system:
   in **20-security (raw)**. Such a command then runs without the sandbox. Removing the rule is enough only for some
   tools, because [the sandbox hides the logins](https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default)
   of SSH, AWS, Azure and Google Cloud also without a rule.
-- **People and repositories can exclude commands from the sandbox.** With `"excludedCommands": ["grep *"]` in a
-  repository's `.claude/settings.json`, `grep -r` printed a `.env` without a question under the template **Sandbox**. With
-  **Sandbox, fewer questions** it asked. `"allowUnsandboxedCommands": false` in `sandbox`, under **20-security (raw)**,
-  also stopped it: Claude Code then
+- **People and repositories can exclude commands from the sandbox,** unless **Only admins exclude commands from the
+  sandbox** is on. With `"excludedCommands": ["grep *"]` in a repository's `.claude/settings.json`, `grep -r` printed a
+  `.env` without a question under the template **Sandbox**, in Manual mode and in auto mode. With the switch on, it no
+  longer did. Claude Code before 2.1.345 doesn't know the switch. With **Sandbox, fewer questions**, the command asked.
+  `"allowUnsandboxedCommands": false` in `sandbox`, under **20-security (raw)**, also stopped it: Claude Code then
   [ignores a repository's list](https://code.claude.com/docs/en/sandbox-admin-config#repository-settings-under-an-admin-required-sandbox),
   and Claude can't leave the sandbox by itself. On Windows outside of WSL 2, most PowerShell commands then don't run.
 - **The Code tab of Claude Desktop** gets these switches only if you choose it under **Gateway lane**. Without that,
@@ -435,13 +447,16 @@ No setting replaces this: keep secret files out of the folders that people open 
 the values of `.env` files is possible, but it needs a script on every device, and parts of a value still get through.
 
 The recommended settings use **Sandbox, fewer questions**, because in a terminal or an editor, a shell command outside
-of the sandbox then always asks: on Windows, also with Git for Windows, and when a repository excludes the command.
+of the sandbox then always asks: on Windows, also with Git for Windows, and when a command is excluded from it.
 The version page gives two warnings about it, one for computers where the sandbox doesn't run, and one for what
 sandboxed commands can do without a question. An existing version changes only when you save this section.
 
 Both sandbox templates were tried on a Mac and on Windows, with `claude -p` and in the Code tab, and in a Linux
-container. The PowerShell blocks were tried with `claude -p` on Windows. Not tried: WSL 2, auto mode, and Windows with Git
-for Windows.
+container. The PowerShell blocks were tried with `claude -p` on Windows. Auto mode and the switches **Only admins exclude
+commands from the sandbox** and **Claude can't read outside of the session's folder** were tried only in a Linux
+container, with `claude -p` 2.1.358. In auto mode under **Rules only**, `grep -r` printed the `.env` without a question, because auto
+mode takes it as a command that only reads. Not tried: WSL 2, Windows with Git for Windows, and commands that change
+something in auto mode.
 
 **Tell people about the approval before you publish Sandbox, fewer questions.** When they next start Claude Code 2.1.353
 or later in a terminal, it says "Managed settings require approval", names `sandbox.autoAllowBashIfSandboxed`, and warns
