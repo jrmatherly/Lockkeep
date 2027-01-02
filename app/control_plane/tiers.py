@@ -101,6 +101,22 @@ def _is_own_list(key: str, stored) -> bool:
     return key == "allowedMcpServers" and bool(stored)
 
 
+def _with_floor(deny: list[str]) -> list[str]:
+    """The `deny` rules with each missing one of the floor at its place. A `!` rule undoes only the
+    rules before it. So the order stays, and a missing rule goes before the organization's own."""
+    stored = [rule for rule in deny if rule in _FLOOR_DENY]
+    if stored != [rule for rule in _FLOOR_DENY if rule in stored]:      # not in the floor's order
+        return _FLOOR_DENY + [rule for rule in deny if rule not in _FLOOR_DENY]
+    after, last = {None: []}, None       # the missing rules by the stored one that they follow
+    for rule in _FLOOR_DENY:
+        if rule in stored:
+            last = rule
+            after[last] = []
+        else:
+            after[last].append(rule)
+    return after[None] + [new for rule in deny for new in (rule, *after.get(rule, ()))]
+
+
 def row_settings(name: str) -> dict:
     """The tier for one group. It has every key, also as None, because a key that a group's
     settings leave out means the same as for everybody."""
@@ -135,9 +151,7 @@ def apply_tier(document: dict, name: str) -> dict:
         else:
             _set(node, key, value)
     permissions = policy["security"]["permissions"]
-    # A `!` rule undoes the ones before it, so the starter's comes before the organization's own.
-    permissions["deny"] = _FLOOR_DENY + [rule for rule in permissions.get("deny", [])
-                                         if rule not in _FLOOR_DENY]
+    permissions["deny"] = _with_floor(permissions.get("deny", []))
     if "fleet" not in document:
         return {**document, "policy": policy}
 

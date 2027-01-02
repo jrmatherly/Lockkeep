@@ -103,6 +103,24 @@ def test_a_tier_does_not_undo_a_rule_of_the_organization():
     assert after.index("Read(**/.env.example)") > after.index("Read(!**/.env.example)")
 
 
+def test_a_tier_does_not_bring_an_exception_into_effect():
+    doc = document()
+    deny = deny_rules(doc)
+    deny.insert(0, "Read(!**/example.pem)")             # without effect before its rule
+    deny.remove("Read(~/.netrc)")                       # so that the tier has something to add
+    after = deny_rules(apply_tier(doc, "Company"))
+    assert after.index("Read(!**/example.pem)") < after.index("Read(**/*.pem)")
+    assert sorted(after) == sorted([*deny, "Read(~/.netrc)"])
+
+
+def test_a_tier_puts_its_rules_before_those_of_a_list_without_them():
+    doc = document()
+    starter = list(deny_rules(doc))
+    own = ["Read(**/conf/**)", "Read(!**/conf/example.txt)"]
+    doc["policy"]["security"]["permissions"]["deny"] = own
+    assert deny_rules(apply_tier(doc, "Company")) == starter + own
+
+
 def test_an_exception_before_the_rule_that_it_is_for_is_a_difference():
     doc = apply_tier(document(), "Company")
     deny = deny_rules(doc)
