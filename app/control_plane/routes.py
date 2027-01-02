@@ -234,8 +234,8 @@ async def config_import(request: Request, text: str = Form(..., alias="yaml"),
             # Not refused: a recovery imports the gateway.yaml of an export, which has the block.
             replaced = [k for k in ("policy", "mcp") if kept.pop(k, None) is not None]
         doc.update(kept)
-        if document_has_policy(doc):    # a pasted managed block needs the lists beside it
-            drop_rendered_groups(doc["gateway"], base["document"].get("gateway"))
+        # A pasted managed block needs the lists beside it.
+        dropped = drop_rendered_groups(doc["gateway"], base) if document_has_policy(doc) else []
         validate_document(doc)
         rendered = render_checked(doc)
     except ConfigError as e:
@@ -250,6 +250,9 @@ async def config_import(request: Request, text: str = Form(..., alias="yaml"),
     if replaced:
         done += (f". The pasted managed block replaces these sections of version {base['id']}: "
                  f"{', '.join(replaced)}")
+    if dropped:
+        done += (". It leaves out the groups lists that the console wrote for "
+                 f"{', '.join(dropped)}")
     return _redirect(success=done)
 
 

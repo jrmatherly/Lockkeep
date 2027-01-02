@@ -650,7 +650,8 @@ list as `groups` into each upstream of `gateway.yaml`, and the gateway answers t
   for a model whose first upstream has a `groups` list. `/usage` then shows Claude Code's own prices, times your
   `multiplier`. Effective spend and the spend limits still use yours. The version's page warns about this.
 - **The `gateway.yaml` on a version's page, and the one in an export, have these lists.** If you copy it, change it and
-  import it, the console takes them out again as long as they are the same as in the version that the import builds on.
+  import it, the console takes out each one that it wrote itself for the version that the import builds on, and the
+  message after the import names the upstreams.
   Any other list stays as your own, and doesn't follow `oidc.allowed_groups`. The version's page warns when a list has
   a group that can't sign in, and when every upstream has a list and a group that can sign in is in none of them.
 

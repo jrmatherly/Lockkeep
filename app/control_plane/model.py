@@ -57,20 +57,29 @@ def import_gateway_yaml(text: str) -> dict:
     return {"gateway": data}
 
 
-def drop_rendered_groups(gateway: dict, base: dict) -> None:
-    """Take the lists that `limit_upstreams` wrote out of a pasted `gateway`. Somebody who copied
-    the YAML of version `base` to change it didn't write them, and a stored list wouldn't follow
-    oidc.allowed_groups."""
-    def upstreams(part) -> list[dict]:
+def drop_rendered_groups(gateway: dict, base: dict) -> list[str]:
+    """Take the lists that `limit_upstreams` wrote out of a pasted `gateway`, and name their
+    upstreams. Somebody who copied the YAML of version `base` to change it didn't write them, and a
+    stored list wouldn't follow oidc.allowed_groups."""
+    def groups_of(part) -> list[tuple]:
         found = _at(part, "upstreams")
-        return [u for u in found if isinstance(u, dict)] if isinstance(found, list) else []
+        return [(validate_gateway_config._upstream_name(upstream), upstream.get("groups"))
+                for upstream in (found if isinstance(found, list) else [])
+                if isinstance(upstream, dict)]
 
-    name_of = validate_gateway_config._upstream_name
-    names = validate_gateway_config.sign_in_names(_at(base, "oidc", "allowed_groups"))
-    without = [name_of(upstream) for upstream in upstreams(base) if "groups" not in upstream]
-    for upstream in upstreams(gateway):
-        if names and upstream.get("groups") == names and name_of(upstream) in without:
-            del upstream["groups"]
+    try:
+        rendered = groups_of(yaml.safe_load(base["rendered"]))
+    except yaml.YAMLError:              # damaged, so nobody copied it
+        return []
+    stored = groups_of(base["document"].get("gateway"))
+    dropped = []
+    pasted = gateway["upstreams"] if isinstance(gateway["upstreams"], list) else []
+    for upstream in pasted:
+        for name, groups in groups_of({"upstreams": [upstream]}):
+            if groups and (name, groups) in rendered and (name, None) in stored:
+                del upstream["groups"]
+                dropped.append(str(name))
+    return dropped
 
 
 def document_gateway(document: dict) -> dict:

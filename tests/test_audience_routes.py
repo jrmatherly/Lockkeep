@@ -237,7 +237,7 @@ def test_a_looser_row_needs_a_way_to_name_everybody(truncate_db):
     assert "row 2.settings: a row is looser than the default in disableAutoMode" in where
 
 
-def paste(change) -> dict:
+def paste(change, says="saved as a draft") -> list:
     """What an import stores after somebody copies the YAML of version 1 and edits it."""
     async def rendered(s):
         return (await s.get_version(1))["rendered"]
@@ -250,7 +250,7 @@ def paste(change) -> dict:
 
     async def stored(s):
         return (await s.get_version(2))["document"]["gateway"]["upstreams"]
-    assert "saved as a draft" in unquote(where).replace("+", " "), where
+    assert says in unquote(where).replace("+", " "), where
     return _store_run(stored)
 
 
@@ -260,7 +260,8 @@ def test_an_import_stores_no_list_that_the_console_wrote(truncate_db):
     own = {**doc["gateway"]["upstreams"][0], "name": "own", "groups": ["lab"]}
     doc["gateway"]["upstreams"].append(own)
     seed(doc)
-    upstreams = paste(lambda text: text["oidc"]["allowed_groups"].append("new"))
+    upstreams = paste(lambda text: text["oidc"]["allowed_groups"].append("new"),
+                      "the groups lists that the console wrote for anthropic, bedrock")
     assert upstreams == doc["gateway"]["upstreams"]
 
 
@@ -268,6 +269,12 @@ def test_an_import_keeps_a_list_that_the_admin_wrote(truncate_db):
     seed(company(grant("lab", "Personal")))
     upstreams = paste(lambda text: text["upstreams"][0].update(groups=["lab"]))
     assert upstreams[0]["groups"] == ["lab"] and "groups" not in upstreams[1]
+
+
+def test_without_a_looser_row_every_list_of_an_import_is_the_admins(truncate_db):
+    seed(company(STAFF))
+    upstreams = paste(lambda text: text["upstreams"][0].update(groups=list(GROUPS)))
+    assert upstreams[0]["groups"] == list(GROUPS)
 
 
 def test_the_check_names_the_row_that_counts_and_what_the_others_had(truncate_db):
