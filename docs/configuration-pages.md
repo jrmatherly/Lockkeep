@@ -32,7 +32,8 @@ point at it. It isn't published yet.
 | `site` | The organization's own details | Site |
 
 The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
-one policy for each MCP grant, then one for everyone. A document without a `policy` section keeps the
+one policy for each MCP grant, then one for everyone. Between them can be policies that name everybody who can sign
+in, see [MCP catalog](#mcp-catalog). A document without a `policy` section keeps the
 `managed` block that you imported.
 
 ## Site
@@ -583,6 +584,30 @@ draft that this made. The page keeps you on it.
   Use `oauth`.
 - A server that no grant names reaches nobody.
 
+A grant can also hold `settings` for its group, with the keys of Managed policy under `claude` and the ones of Fleet
+lane under `desktop`. Its `servers` may then be empty:
+
+```json
+[{"group": "lab", "servers": [], "settings": {
+  "claude": {"disableAutoMode": null, "sandbox": {"autoAllowBashIfSandboxed": false}},
+  "desktop": {"autoModeEnabled": null}}}]
+```
+
+- **A key that you leave out** has the same value as for everybody, also inside `sandbox`.
+- **`null`** means that the setting isn't set for this group. Only `disableAutoMode`, `allowedMcpServers`,
+  `autoModeEnabled`, `isDesktopExtensionEnabled` and `autoUpdaterEnforcementHours` can have it.
+- **`permissions.ask`** replaces only the rules that the switches of
+  [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay, because the gateway
+  adds such rules up. `permissions.deny` adds rules too.
+- **An empty `allowedMcpServers`** means the list that everybody has, if there is one.
+- **A version without a `fleet` section** gives such a group only the settings for Claude Code. Its servers then reach
+  nobody, and the version gets a warning.
+
+The gateway lets no group undo those five settings and the shell rules once the policy for everyone has them. If a group
+is looser in one of them, the console moves it out of that policy, into a policy that names everybody who can sign in.
+So `oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
+console refuses the save and names the settings.
+
 **Effective for a user** shows which grant wins for a list of groups.
 
 ## Fleet lane
@@ -700,7 +725,8 @@ A `managed` block that you wrote yourself can hold policies for groups (`match.g
 (`match.email_domain`) before the one with `match: {}`. The check reads each of them together with the policy for
 everyone, [as the gateway combines them](https://code.claude.com/docs/en/claude-apps-gateway-config#managed), and a
 message names the policy by its place in the list, from 0. A value that a group only inherits, or repeats, is named
-once, for the policy for everyone. A value of its own is named for the group too. All policies must use the same one of
+once, for the policy for everyone. If policies before that one name everybody who can sign in, nobody gets it alone. The
+warnings then name the first of those policies, and the refusals still cover the last one. A value of its own is named for the group too. All policies must use the same one of
 `code`, `cli` and `settings`. With `policy_mode: layered`, a person gets every policy that matches. That gets a
 warning, because the check doesn't combine more than two.
 

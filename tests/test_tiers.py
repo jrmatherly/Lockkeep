@@ -1,15 +1,19 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from app.control_plane.model import (attach_policy, import_gateway_yaml, render_served_block,
+from app.control_plane.model import (ConfigError, attach_policy, document_warnings,
+                                     import_gateway_yaml, render_checked, render_served_block,
                                      validate_document)
 from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
 from app.control_plane.starter import starter_sections
 from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, TIERS,
-                                     apply_tier, differences, row_settings, tier_of)
+                                     apply_tier, differences, held_out, looser_settings,
+                                     row_settings, tier_of)
+from app.control_plane.validate_gateway_config import _effective
 
 MINIMAL = (Path(__file__).parent / "fixtures/gateway.minimal.yaml").read_text()
 SERVER = {"serverName": "example"}
@@ -24,15 +28,18 @@ def served(doc: dict, part: str = "cli") -> dict:
 
 
 def without_desktop(doc: dict) -> dict:
-    return {key: value for key, value in doc.items() if key != "fleet"}
+    doc = json.loads(json.dumps(doc))
+    del doc["fleet"]
+    doc["policy"]["lanes"]["gateway"]["desktop"] = {}
+    return doc
 
 
 def test_the_tiers_hold_the_same_keys_and_only_a_held_out_one_may_be_unset():
     assert list(TIERS) == ["Personal", "Team", "Company", "Regulated"]
-    for half, held_out in (("claude", HELD_OUT_CLAUDE), ("desktop", HELD_OUT_DESKTOP)):
+    for half, unset in (("claude", HELD_OUT_CLAUDE), ("desktop", HELD_OUT_DESKTOP)):
         values = [getattr(tier, half) for tier in TIERS.values()]
         assert all(set(v) == set(values[0]) for v in values)
-        assert {k for v in values for k in v if v[k] is None} == set(held_out)
+        assert {k for v in values for k in v if v[k] is None} == set(unset)
     assert [tier.claude_md for tier in TIERS.values()] == [False, True, True, True]
 
 
@@ -340,3 +347,290 @@ def test_the_settings_for_a_row_hold_every_key_of_the_tier(name, ask, auto):
         "permissions": {"ask": ask, "defaultMode": "default",
                         "blockReadsOutsideWorkingDirectories": name == "Regulated"}}}
     assert set(ask) <= set(HELD_OUT_ASK) and len(HELD_OUT_ASK) == 3
+
+
+CATALOG = {name: {"transport": "http", "url": f"https://{name}.example.com/mcp"}
+           for name in ("a", "b")}
+OPS = {"group": "ops", "servers": [],
+       "settings": {"claude": {}, "desktop": {"userPluginUploadsEnabled": True}}}
+
+
+def grant(group: str, tier: str, *servers: str) -> dict:
+    return {"group": group, "servers": list(servers), "settings": row_settings(tier)}
+
+
+def rows(default: str, *grants: dict, everyone=(), **oidc) -> dict:
+    """A document with a tier for everybody, and these rows."""
+    doc = apply_tier(document(), default)
+    doc["policy"]["lanes"]["gateway"]["settings_under"] = "code"
+    for key in ("allowed_groups", "allowed_email_domains"):
+        doc["gateway"]["oidc"].pop(key, None)
+    doc["gateway"]["oidc"] |= oidc
+    doc["mcp"] = {"catalog": CATALOG, "grants": list(grants), "everyone": list(everyone)}
+    return doc
+
+
+def policies(doc: dict) -> list[dict]:
+    """What the gateway gets, after every check."""
+    validate_document(doc)
+    render_checked(doc)
+    return render_served_block(doc)["policies"]
+
+
+def test_a_stricter_row_needs_no_sign_in_groups_and_leaves_the_default_whole():
+    doc = rows("Personal", grant("legal", "Regulated"))
+    legal, base = policies(doc)
+    assert legal["match"] == {"groups": ["legal"]} and base["match"] == {}
+    assert legal["code"]["disableAutoMode"] == "disable"
+    assert legal["desktop"]["autoModeEnabled"] is False
+    del doc["mcp"]
+    assert policies(doc) == [base]
+
+
+def test_a_looser_row_moves_the_held_out_settings_up():
+    served = policies(rows("Company", grant("lab", "Personal"), allowed_groups=["lab", "staff"]))
+    assert [p["match"] for p in served] == [{"groups": ["lab"]}, {"groups": ["lab", "staff"]}, {}]
+    lab, staff, base = (p["code"] for p in served)
+    for key in ("disableAutoMode", "allowedMcpServers"):
+        assert key not in lab and key not in base
+    assert lab["permissions"]["ask"] == ["Bash(dangerouslyDisableSandbox:true)", "PowerShell"]
+    assert staff == {"disableAutoMode": "disable", "allowedMcpServers": [],
+                     "permissions": {"ask": ["PowerShell", "Bash"]}}
+    assert "ask" not in base["permissions"] and base["permissions"]["deny"]
+    assert base["allowManagedHooksOnly"] is True                      # the rest stays
+    lab, staff, base = (p["desktop"] for p in served)
+    assert staff == {"autoModeEnabled": False, "autoUpdaterEnforcementHours": 24}
+    assert not set(staff) & (set(lab) | set(base))
+    assert lab["isLocalDevMcpEnabled"] is True and base["isLocalDevMcpEnabled"] is False
+
+
+@pytest.mark.parametrize("default", TIERS)
+def test_a_group_gets_its_own_tier_and_everybody_else_the_whole_default(default):
+    """Whatever the rows are, and as the gateway puts a policy on the one for everyone."""
+    alone = policies(rows(default))[0]
+    *served, staff, base = policies(rows(default, *(grant(name, name) for name in TIERS),
+                                         allowed_groups=[*TIERS, "staff"]))
+    if default in ("Personal", "Team"):                   # no row is looser
+        served, staff = [*served, staff], {"match": {}}
+    everybody = _effective(base, staff)
+    for part, own in (("code", alone["code"]), ("desktop", alone["desktop"])):
+        assert in_any_order(everybody[part]) == in_any_order(own)
+    for name, policy in zip(TIERS, served, strict=True):
+        got, own = _effective(base, policy), row_settings(name)
+        permissions, asks = got["code"]["permissions"], own["claude"]["permissions"].pop("ask")
+        assert permissions["deny"] == alone["code"]["permissions"]["deny"]
+        assert set(asks) <= set(permissions["ask"])
+        if looser_settings(rows(default), grant(name, name)):
+            assert set(permissions["ask"]) == set(asks)
+        for key, value in own["claude"].pop("permissions").items():
+            assert permissions[key] == value
+        assert {key: got["code"].get(key) for key in own["claude"]} == own["claude"]
+        assert {key: got["desktop"].get(key) for key in own["desktop"]} == own["desktop"]
+
+
+def in_any_order(settings: dict) -> dict:
+    permissions = settings.get("permissions", {})
+    return {**settings, "permissions": {**permissions, "ask": set(permissions.get("ask", []))}}
+
+
+def test_what_is_held_out_is_what_the_gateway_would_serve():
+    """The lane leaves a key out or sets it, and `Bash(*)` is another way to write `Bash`. A rule
+    that isn't a shell rule stays for everybody."""
+    doc = rows("Company", grant("lab", "Personal"), allowed_groups=["lab"])
+    doc["policy"]["security"]["permissions"]["ask"] = ["Bash(*)", "Bash(git push *)", "PowerShell"]
+    lane = doc["policy"]["lanes"]["gateway"]
+    lane["cli"]["drop_keys"] = ["disableAutoMode"]
+    lane["desktop"]["set"]["isDesktopExtensionEnabled"] = False
+    _, staff, base = policies(doc)
+    assert staff["code"] == {"allowedMcpServers": [],
+                             "permissions": {"ask": ["Bash(*)", "PowerShell"]}}
+    assert base["code"]["permissions"]["ask"] == ["Bash(git push *)"]
+    assert staff["desktop"]["isDesktopExtensionEnabled"] is False
+    assert "isDesktopExtensionEnabled" not in base["desktop"]
+
+
+def test_holding_out_changes_nothing_else():
+    default = render_served_block(rows("Company"))["policies"][-1]
+    before = json.dumps(default)
+    rest, held = held_out(default)
+    assert json.dumps(default) == before and set(held) == {"code", "desktop"}
+    assert set(rest["code"]) | set(held["code"]) == set(default["code"])
+    assert {**rest["desktop"], **held["desktop"]} == default["desktop"]
+    assert held_out({"match": {}, "cli": {"env": {}}}) == ({"match": {}, "cli": {"env": {}}}, {})
+
+
+def test_a_row_with_one_key_keeps_every_lock_of_the_default():
+    doc = rows("Company", OPS, allowed_groups=["ops", "lab"])
+    assert looser_settings(doc, OPS) == []
+    assert policies(doc)[0] == {"match": {"groups": ["ops"]},
+                                "desktop": {"userPluginUploadsEnabled": True}}
+    doc = rows("Company", OPS, grant("lab", "Personal"), allowed_groups=["ops", "lab"])
+    ops, _, staff, _ = policies(doc)
+    assert ops["code"] == staff["code"]
+    assert ops["desktop"] == {**staff["desktop"], "userPluginUploadsEnabled": True}
+
+
+def test_a_row_with_only_servers_is_not_looser_than_the_default():
+    plain = {"group": "ops", "servers": ["a"]}
+    doc = rows("Company", plain, grant("lab", "Team"), allowed_groups=["ops", "lab"])
+    assert looser_settings(doc, plain) == []
+    ops, _, staff, _ = policies(doc)
+    assert ops["code"] == staff["code"]
+    assert ops["desktop"] == {**staff["desktop"],
+                              "managedMcpServers": [{"name": "a", **CATALOG["a"]}]}
+
+
+@pytest.mark.parametrize("default, ask, looser", [
+    (["PowerShell", "Bash"], ["Bash"], True),
+    (["PowerShell", "Bash"], [], True),
+    (["PowerShell", "Bash"], ["PowerShell(*)", "Bash(*)"], False),
+    (["PowerShell(*)", "Bash(*)"], ["PowerShell", "Bash"], False),
+    (["Bash(dangerouslyDisableSandbox:true)"], ["Bash"], False),
+    (["Bash"], ["Bash(dangerouslyDisableSandbox:true)"], True),
+    (["Bash(git push *)", "WebFetch"], [], False),           # these stay for everybody
+])
+def test_a_bare_name_covers_every_rule_of_its_tool(default, ask, looser):
+    row = {"group": "lab", "servers": [], "settings": {"claude": {"permissions": {"ask": ask}}}}
+    doc = rows("Company", row)
+    doc["policy"]["security"]["permissions"]["ask"] = default
+    assert looser_settings(doc, row) == (["permissions.ask"] if looser else [])
+
+
+def test_a_setting_is_looser_only_if_the_default_has_it():
+    row = grant("lab", "Personal")
+    assert looser_settings(rows("Team", row), row) == []
+    assert looser_settings(rows("Company", row), row) == [
+        "disableAutoMode", "allowedMcpServers", "permissions.ask", "autoModeEnabled",
+        "autoUpdaterEnforcementHours"]
+    assert looser_settings(without_desktop(rows("Company", row)), row) == [
+        "disableAutoMode", "allowedMcpServers", "permissions.ask"]
+
+
+def test_a_row_writes_the_whole_sandbox_block():
+    row = {"group": "lab", "servers": [], "settings": {"claude": {"sandbox": {
+        "autoAllowBashIfSandboxed": False, "network": {"allowedDomains": ["example.org"]}}}}}
+    doc = rows("Company", row)
+    doc["policy"]["security"]["sandbox"] |= {
+        "excludedCommands": ["docker *"],
+        "network": {"allowedDomains": ["example.com"], "allowManagedDomainsOnly": True}}
+    assert policies(doc)[0]["code"]["sandbox"] == {
+        "enabled": True, "autoAllowBashIfSandboxed": False,
+        "allowManagedExcludedCommandsOnly": True, "excludedCommands": ["docker *"],
+        "network": {"allowedDomains": ["example.org"], "allowManagedDomainsOnly": True}}
+
+
+def test_a_strict_row_has_the_servers_that_an_admin_listed_for_everybody():
+    """The list of a tier is empty, and would block the servers that the admin allowed."""
+    doc = rows("Company", grant("legal", "Regulated"), grant("lab", "Personal"),
+               allowed_groups=["legal", "lab"])
+    assert policies(doc)[0]["code"]["allowedMcpServers"] == []
+    doc["policy"]["mcp"]["allowedMcpServers"] = [SERVER]
+    legal, lab, everybody, _ = policies(doc)
+    assert legal["code"]["allowedMcpServers"] == [SERVER] == everybody["code"]["allowedMcpServers"]
+    assert "allowedMcpServers" not in lab["code"]
+    own = {"serverName": "own"}
+    doc["mcp"]["grants"][0]["settings"]["claude"]["allowedMcpServers"] = [own]
+    assert policies(doc)[0]["code"]["allowedMcpServers"] == [own]
+
+
+def test_servers_for_everybody_are_in_each_row_once():
+    def names(policy: dict) -> list[str]:
+        return [server["name"] for server in policy["desktop"]["managedMcpServers"]]
+    doc = rows("Personal", grant("lab", "Team", "b", "a"), {"group": "ops", "servers": ["b"]},
+               grant("staff", "Team"), everyone=["a"])
+    lab, ops, staff, base = policies(doc)
+    assert (names(lab), names(ops), names(base)) == (["b", "a"], ["a", "b"], ["a"])
+    assert "managedMcpServers" not in staff["desktop"]           # the same as for everybody
+
+
+def test_email_domains_name_everybody_without_groups():
+    domains = ["example.com", "example.org"]
+    doc = rows("Company", grant("lab", "Personal"), allowed_email_domains=domains)
+    _, one, two, base = policies(doc)
+    assert [one.pop("match"), two.pop("match")] == [{"email_domain": d} for d in domains]
+    assert one == two and one["code"]["disableAutoMode"] == "disable" and base["match"] == {}
+    doc["gateway"]["oidc"]["allowed_groups"] = ["lab"]
+    assert [p["match"] for p in policies(doc)[1:]] == [{"groups": ["lab"]}, {}]
+
+
+def test_a_looser_row_without_a_way_to_name_everybody_is_refused():
+    doc = rows("Company", OPS, grant("lab", "Personal"))
+    with pytest.raises(ConfigError, match="disableAutoMode") as e:
+        validate_document(doc)
+    assert str(e.value).startswith("mcp.grants[1].settings: a row is looser than the default in ")
+    assert "Set oidc.allowed_groups or oidc.allowed_email_domains" in str(e.value)
+    with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
+        render_served_block(doc)                # never a render that drops the locks
+
+
+@pytest.mark.parametrize("key, names", [("allowed_groups", ["lab", "${STAFF}"]),
+                                        ("allowed_email_domains", ["example.com", "${STAFF}"])])
+def test_a_reference_in_the_sign_in_lists_is_refused_by_its_own_sentence(key, names):
+    with pytest.raises(ConfigError, match=rf"so oidc\.{key} can't hold a \$\{{NAME\}}") as e:
+        validate_document(rows("Company", grant("lab", "Personal"), **{key: names}))
+    assert "STAFF" not in str(e.value)
+    validate_document(rows("Personal", grant("lab", "Company"), **{key: names}))
+
+
+def test_a_row_without_claude_desktop_has_only_its_claude_code_half():
+    """With a `desktop` block, this group alone would get into Claude Desktop."""
+    doc = without_desktop(rows("Company", grant("lab", "Personal", "a"), allowed_groups=["lab"]))
+    served = policies(doc)
+    assert len(served) == 3 and not any("desktop" in policy for policy in served)
+    assert [w for w in document_warnings(doc, render_checked(doc))
+            if w.startswith("mcp.grants[0] has servers, but this version has no fleet section")]
+
+
+def test_the_lane_does_not_hide_a_row():
+    row = {"group": "lab", "servers": [], "settings": {
+        "claude": {"permissions": {"ask": ["Bash"]}, "minimumVersion": "2.1.345"},
+        "desktop": {"isLocalDevMcpEnabled": False, "toolSearchEnabled": False}}}
+    doc = rows("Personal", row)
+    del doc["policy"]["security"]["permissions"]
+    doc["policy"]["lanes"]["gateway"] |= {
+        "cli": {"drop_keys": ["permissions"], "set": {"minimumVersion": "2.1.350"}},
+        "desktop": {"set": {"isLocalDevMcpEnabled": True, "toolSearchEnabled": True}}}
+    assert policies(doc)[0] == {"match": {"groups": ["lab"]}, "code": row["settings"]["claude"],
+                                "desktop": row["settings"]["desktop"]}
+
+
+def test_a_looser_row_does_not_change_the_warnings_about_the_default():
+    def warned(*grants, **oidc) -> list[str]:
+        doc = rows("Company", *grants, **oidc)
+        found = document_warnings(doc, render_checked(doc))
+        return [re.sub(r"policies\[\d+\]", "policies[n]", w) for w in found
+                if not grants or "policies[0]" not in w]
+    for limit in ({"allowed_groups": ["lab", "staff"]},
+                  {"allowed_email_domains": ["example.com", "example.org"]}):
+        before = warned(**limit)
+        assert any("every command asks first" in w for w in before)
+        assert warned(grant("lab", "Personal"), **limit) == before
+
+
+def test_a_strict_row_whose_locks_miss_the_code_tab_names_its_place():
+    def warned(doc: dict) -> list[str]:
+        return [w for w in document_warnings(doc, render_checked(doc))
+                if "the locks for Claude Code don't reach Claude Desktop's Code tab" in w]
+    doc = rows("Personal", OPS, grant("legal", "Regulated"))
+    assert warned(doc) == []
+    del doc["policy"]["lanes"]["gateway"]["settings_under"]
+    [found] = warned(doc)
+    assert found.startswith("mcp.grants[1].settings: policy: ")
+    assert warned(without_desktop(doc)) == []
+
+
+def test_a_row_gets_the_other_warnings_of_the_default_too():
+    row = {"group": "lab", "servers": [], "settings": {"desktop": {
+        "isDesktopExtensionEnabled": True, "isDesktopExtensionSignatureRequired": False}}}
+    doc = rows("Personal", row)
+    assert [w for w in document_warnings(doc, render_checked(doc)) if w.startswith(
+        "mcp.grants[0].settings: fleet.policy.isDesktopExtensionSignatureRequired is not true")]
+
+
+@pytest.mark.parametrize("grants", [None, 3, [None], [{"settings": 3}],
+                                    [{"settings": {"claude": 3}}]])
+def test_damaged_rows_give_no_error_in_the_warnings(grants):
+    doc = rows("Personal")
+    text = render_checked(doc)
+    doc["mcp"]["grants"] = grants
+    assert isinstance(document_warnings(doc, text), list)

@@ -2,19 +2,27 @@
 tier's name. A version has the tier whose values the gateway would serve from it, so an edit on any
 page, or a release that changes a tier, shows up as a difference.
 
-Pure functions. They read stored documents, which may hold any shape: apply_tier and differences
-then raise, and tier_of says Custom."""
+Also the rows: groups with settings of their own, in `mcp.grants`. In `settings`, a key that is
+missing means the same as for everybody, and None means not set for this group.
+
+Pure functions. They read stored documents, which may hold any shape: most functions then raise,
+tier_of says Custom, and row_warnings has nothing to say."""
 from __future__ import annotations
 
 import copy
 from typing import NamedTuple
 
-from app.control_plane.model import _at
+from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, PERMITTED_POLICY_KEYS,
+                                     fleet_warnings, project_desktop)
+from app.control_plane.mcp import grant_policies, render_servers
+from app.control_plane.model import ConfigError, _at, document_mcp, validate_document
 from app.control_plane.policy.keys import KNOWN_KEYS
 from app.control_plane.policy.merge import render_managed_block, settings_under
 from app.control_plane.policy.sections import (PROTECTION, SECTIONS, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
+from app.control_plane.policy.validate import policy_warnings
 from app.control_plane.starter import starter_sections
+from app.control_plane.validate_gateway_config import _settings
 
 
 class Tier(NamedTuple):
@@ -72,6 +80,8 @@ HELD_OUT_CLAUDE = ("disableAutoMode", "allowedMcpServers")
 HELD_OUT_DESKTOP = ("autoModeEnabled", "isDesktopExtensionEnabled", "autoUpdaterEnforcementHours")
 HELD_OUT_ASK = tuple(rule for field in ("rerun_asks", "powershell_asks", "bash_asks")
                      for rule in PROTECTION[field].rules)
+_ROW_KEYS = {"claude": frozenset().union(*KNOWN_KEYS.values()),
+             "desktop": GATEWAY_DESKTOP_ACCEPTED | {"isLocalDevMcpEnabled"}}
 
 # What every tier has, beside the starter's `deny` rules and the switch `desktop_tools`.
 _FLOOR_CLAUDE = {"permissions.disableBypassPermissionsMode": "disable",
@@ -97,6 +107,11 @@ def _set(node: dict, key: str, value) -> None:
     for parent in parents:
         node = node.setdefault(parent, {})
     node[last] = copy.deepcopy(value)
+
+
+def _section_of(key: str) -> str:
+    """The part of `policy` that holds a setting for Claude Code."""
+    return next(part for part, keys in KNOWN_KEYS.items() if key in keys)
 
 
 def _is_own_list(key: str, stored) -> bool:
@@ -132,7 +147,7 @@ def apply_tier(document: dict, name: str) -> dict:
         if value is not None and "drop_keys" in lane_cli:
             lane_cli["drop_keys"] = [k for k in lane_cli["drop_keys"] if k != top]
         lane_cli.get("set", {}).pop(top, None)
-        node = policy[next(part for part, keys in KNOWN_KEYS.items() if top in keys)]
+        node = policy[_section_of(top)]
         if _is_own_list(key, node.get(key)):
             continue
         if value is None:
@@ -157,13 +172,17 @@ def apply_tier(document: dict, name: str) -> dict:
     return {**document, "policy": policy, "fleet": {**document["fleet"], "policy": fleet_policy}}
 
 
+def _default(document: dict) -> dict:
+    """The policy for everybody, as the gateway would serve it without rows."""
+    fleet_policy = document["fleet"]["policy"] if "fleet" in document else None
+    return render_managed_block(document["policy"], fleet_policy)["policies"][0]
+
+
 def differences(document: dict, name: str) -> list[str]:
     """The names of the settings that the gateway would serve differently under the tier, never
     their values. Without a fleet section, only those for Claude Code count."""
     tier = TIERS[name]
-    policy = document["policy"]
-    fleet_policy = document["fleet"]["policy"] if "fleet" in document else None
-    served = render_managed_block(policy, fleet_policy)["policies"][0]
+    policy, served = document["policy"], _default(document)
     cli = served[settings_under(policy["lanes"]["gateway"])]
 
     form = section_form({**policy, "security": cli}, "protection")
@@ -192,3 +211,196 @@ def tier_of(document: dict) -> str:
         return next((name for name in TIERS if not differences(document, name)), "Custom")
     except Exception:                            # noqa: BLE001 -- a damaged document has no tier
         return "Custom"
+
+
+def _shell_rules(claude: dict) -> list[str]:
+    """The held-out rules under `ask`, as they are written."""
+    return [rule for rule in _at(claude, "permissions", "ask") or []
+            if rule.removesuffix("(*)") in HELD_OUT_ASK]                     # Bash(*) is Bash
+
+
+def held_out(policy: dict) -> tuple[dict, dict]:
+    """The policy for everybody without the settings that a row can't undo, and a policy body with
+    only those."""
+    rest, held = copy.deepcopy(policy), {}
+    name, claude = _settings(rest)
+    for part, keys in ((name, HELD_OUT_CLAUDE), ("desktop", HELD_OUT_DESKTOP)):
+        if found := [key for key in keys if key in rest.get(part, {})]:
+            held[part] = {key: rest[part].pop(key) for key in found}
+    if shell := _shell_rules(claude):
+        held.setdefault(name, {})["permissions"] = {"ask": shell}
+        permissions = claude["permissions"]
+        permissions["ask"] = [rule for rule in permissions["ask"] if rule not in shell]
+        if not permissions["ask"]:
+            del permissions["ask"]
+    return rest, held
+
+
+def _looser(default: dict, grant: dict) -> list[str]:
+    settings = grant.get("settings", {})
+    claude, desktop = settings.get("claude", {}), settings.get("desktop", {})
+    served = _settings(default)[1]
+    names = [key for key in HELD_OUT_CLAUDE if key in served and claude.get(key, "") is None]
+    if (own := _at(claude, "permissions", "ask")) is not None:
+        rules = {rule.removesuffix("(*)") for rule in own}
+        if any(rules.isdisjoint((rule.removesuffix("(*)"), rule.split("(")[0]))
+               for rule in _shell_rules(served)):
+            names.append("permissions.ask")
+    return names + [key for key in HELD_OUT_DESKTOP
+                    if key in default.get("desktop", {}) and desktop.get(key, "") is None]
+
+
+def looser_settings(document: dict, grant: dict) -> list[str]:
+    """The names of the settings in which a row is looser than everybody else, where the gateway
+    lets no group undo them: they then have to leave the policy for everyone."""
+    return _looser(_default(document), grant)
+
+
+def _everybody(document: dict, looser: list[str]) -> list[dict]:
+    """The matches that together name everybody who can sign in, for the settings in `looser`."""
+    oidc = _at(document, "gateway", "oidc")
+    for key in ("allowed_groups", "allowed_email_domains"):
+        if not (isinstance(names := _at(oidc, key), list) and names):
+            continue
+        if any("${" in str(name) for name in names):
+            raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, so "
+                              f"oidc.{key} can't hold a ${{NAME}} reference. Write the names out")
+        return ([{"groups": list(names)}] if key == "allowed_groups"
+                else [{"email_domain": name} for name in names])
+    raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, and the gateway "
+                      "can't name everybody else. Set oidc.allowed_groups or "
+                      "oidc.allowed_email_domains, or make the default looser")
+
+
+def _over(below, above):
+    """A copy of `above` on top of `below`, also inside mappings. A list replaces a list."""
+    if isinstance(below, dict) and isinstance(above, dict):
+        return copy.deepcopy(below) | {k: _over(below.get(k), v) for k, v in above.items()}
+    return copy.deepcopy(above)
+
+
+def _row_policy(grant: dict, policy: dict, default: dict, held: dict) -> dict:
+    """`policy` has the match and the servers of the row."""
+    name, served = _settings(default)
+    settings = grant.get("settings", {})
+    claude = _over(held.get(name, {}), settings.get("claude", {}))
+    if "sandbox" in claude:                     # the gateway replaces the whole block
+        claude["sandbox"] = _over(served.get("sandbox"), claude["sandbox"])
+    if claude.get("allowedMcpServers") == []:   # a tier's, and it would block the admin's own list
+        claude["allowedMcpServers"] = copy.deepcopy(served.get("allowedMcpServers", []))
+    desktop = held.get("desktop", {}) | settings.get("desktop", {}) | policy.get("desktop", {})
+    if "settings" in grant and "desktop" not in default:
+        desktop = {}                # or this group alone would get into Claude Desktop
+    body = {part: {key: value for key, value in values.items() if value is not None}
+            for part, values in ((name, claude), ("desktop", desktop))}
+    return {"match": policy["match"]} | {part: values for part, values in body.items() if values}
+
+
+def render_rows(document: dict, default: dict) -> list[dict]:
+    """Every policy, in the order of the gateway, which takes the first that matches: the rows,
+    then the one for everybody. A looser row moves the settings that it couldn't undo from there
+    into a policy between them, which names everybody."""
+    mcp = document_mcp(document) or {}
+    grants = mcp.get("grants", [])
+    if everyone := mcp.get("everyone"):
+        default["desktop"]["managedMcpServers"] = render_servers(mcp, everyone)
+    rest, held, between = default, {}, []
+    if looser := list(dict.fromkeys(name for g in grants for name in _looser(default, g))):
+        rest, held = held_out(default)
+        between = [{"match": match, **copy.deepcopy(held)}
+                   for match in _everybody(document, looser)]
+    rows = [_row_policy(grant, policy, default, held)
+            for grant, policy in zip(grants, grant_policies(mcp))]
+    return [*rows, *between, rest]
+
+
+def _with_row(document: dict, settings: dict) -> dict:
+    """The document with the settings of a row for everybody, and no rows, so that the checks of
+    the sections can read them."""
+    policy = copy.deepcopy(document["policy"])
+    lane = policy["lanes"]["gateway"]
+    lane_cli = lane.get("cli", {})
+    claude = settings.get("claude", {})
+    # A row doesn't go through the lane.
+    if "drop_keys" in lane_cli:
+        lane_cli["drop_keys"] = [key for key in lane_cli["drop_keys"] if key not in claude]
+    for key, value in claude.items():
+        lane_cli.get("set", {}).pop(key, None)
+        node = policy[_section_of(key)]
+        node[key] = _over(node.get(key), value)
+        if value is None:
+            del node[key]
+    new = {key: part for key, part in document.items() if key != "mcp"} | {"policy": policy}
+    if "fleet" in document:
+        fleet_policy = project_desktop(document["fleet"]["policy"])
+        rows = lane.setdefault("desktop", {}).setdefault("set", {})
+        for key, value in settings.get("desktop", {}).items():
+            rows.pop(key, None)
+            fleet_policy.pop(key, None)
+            if value is not None:
+                (fleet_policy if key in PERMITTED_POLICY_KEYS else rows)[key] = value
+        new["fleet"] = {**document["fleet"], "policy": fleet_policy}
+    return new
+
+
+def _check_shape(path: str, settings) -> None:
+    if not isinstance(settings, dict) or set(settings) - set(_ROW_KEYS):
+        raise ConfigError(f"{path} must be a mapping with `claude` and `desktop`")
+    for half, values in settings.items():
+        here = f"{path}.{half}"
+        if not isinstance(values, dict):
+            raise ConfigError(f"{here} must be a mapping")
+        if "managedMcpServers" in values:
+            raise ConfigError(f"{here} can't hold managedMcpServers. Name the servers of the "
+                              "group in `servers`")
+        if set(values) - _ROW_KEYS[half]:
+            raise ConfigError(f"{here} has an unknown key; allowed: "
+                              f"{', '.join(sorted(_ROW_KEYS[half]))}")
+        for key, value in values.items():
+            if value is None and key not in (*HELD_OUT_CLAUDE, *HELD_OUT_DESKTOP):
+                raise ConfigError(f"{here}.{key} can't be null. Leave it out for the same value "
+                                  "as everybody, or write another value")
+            if isinstance(value, dict) and None in value.values():
+                raise ConfigError(f"{here}.{key} can't hold a null")
+
+
+def validate_rows(document: dict) -> None:
+    """The settings of each row. The rest of the document is already checked."""
+    default = _default(document)
+    for i, grant in enumerate((document_mcp(document) or {}).get("grants", [])):
+        if "settings" not in grant:
+            continue
+        path = f"mcp.grants[{i}].settings"
+        _check_shape(path, grant["settings"])
+        try:
+            validate_document(_with_row(document, grant["settings"]))
+            if looser := _looser(default, grant):
+                _everybody(document, looser)
+        except ConfigError as e:
+            raise ConfigError(f"{path}: {e}") from None
+
+
+def _section_warnings(document: dict) -> list[str]:
+    fleet = document.get("fleet", {})
+    return policy_warnings(document["policy"], fleet.get("policy")) + fleet_warnings(fleet)
+
+
+def row_warnings(document: dict) -> list[str]:
+    """What the settings of a row add to the warnings that the rendered text doesn't show. It never
+    raises."""
+    warnings = []
+    try:
+        known = _section_warnings(document)
+        for i, grant in enumerate((document_mcp(document) or {}).get("grants", [])):
+            if "settings" not in grant:
+                continue
+            if grant["servers"] and "fleet" not in document:
+                warnings.append(f"mcp.grants[{i}] has servers, but this version has no fleet "
+                                "section. A row with settings then doesn't let its group into "
+                                "Claude Desktop, so nobody gets these servers")
+            warnings += [f"mcp.grants[{i}].settings: {warning}" for warning in
+                         _section_warnings(_with_row(document, grant["settings"]))
+                         if warning not in known]
+    except Exception:                            # noqa: BLE001 -- validate_rows refuses it
+        pass
+    return warnings

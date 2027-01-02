@@ -20,7 +20,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.control_plane import validate_gateway_config
 from app.control_plane.validate_gateway_config import (  # noqa: F401 -- shared by the sections
-    ENV_REF as _ENV_REF, _SECRET_KEY, _SECRET_VALUE, redact, secret_paths as _secret_paths)
+    ENV_REF as _ENV_REF, MERGED_MAPS, _SECRET_KEY, _SECRET_VALUE, redact,
+    secret_paths as _secret_paths)
 
 REQUIRED_TOP_LEVEL = ("listen", "oidc", "session", "store", "upstreams")
 
@@ -128,6 +129,9 @@ def validate_document(document: dict) -> None:
         if not document_has_policy(document):
             raise ConfigError("document carries mcp without policy; grants render only "
                               "alongside a policy section")
+        if mcp.get("everyone") and document_fleet(document) is None:
+            raise ConfigError("mcp.everyone needs a fleet section: without one, the gateway lets "
+                              "only groups with a grant into Claude Desktop")
 
     if "fleet" in document and not isinstance(document.get("fleet"), dict):
         raise ConfigError("document.fleet must be a mapping with policy, mcp and inference")
@@ -146,6 +150,10 @@ def validate_document(document: dict) -> None:
         from app.control_plane.site import validate_site
         validate_site(document["site"])
 
+    if mcp is not None:             # last, because it reads the other sections
+        from app.control_plane.tiers import validate_rows
+        validate_rows(document)
+
 
 def attach_policy(document: dict, policy: dict, mcp: dict | None = None,
                   fleet: dict | None = None) -> dict:
@@ -162,23 +170,24 @@ def attach_policy(document: dict, policy: dict, mcp: dict | None = None,
 
 
 def render_served_block(document: dict) -> dict:
-    """The whole `managed:` block. Grant policies come FIRST: the gateway takes the first
-    matching policy in document order and never unions, so order IS precedence.
-    The single place the two halves are combined -- render_gateway_yaml and the version
+    """The whole `managed:` block. The policies of the grants come FIRST: the gateway takes the
+    first matching policy in document order and never unions, so order IS precedence.
+    The single place the halves are combined -- render_gateway_yaml and the version
     page's diff both call it, so the YAML the gateway boots and the diff the admin reviews
     cannot disagree."""
-    from app.control_plane.mcp import grant_policies
     from app.control_plane.policy.merge import render_managed_block
+    from app.control_plane.tiers import render_rows
     # document_fleet(), not document.get(): it type-guards a non-dict `fleet`, which would
     # otherwise AttributeError past the friendly ConfigError and reach the admin as a bare 500.
     base = render_managed_block(document["policy"],
                                 (document_fleet(document) or {}).get("policy"))
-    return {"policies": [*grant_policies(document_mcp(document)), *base["policies"]]}
+    return {"policies": render_rows(document, base["policies"][0])}
 
 
 SOURCE_GATEWAY = ("the gateway itself (upstreams / telemetry / session / pricing) - "
                   "Gateway config")
 SOURCE_IMPORTED = "Gateway config (managed)"
+SOURCE_ROW = "Who gets what (your row)"
 SOURCE_DRIFT = ("NOT in the active version - a page key the gateway is serving from elsewhere "
                 "(a pod on an older version, or drift)")
 
@@ -213,13 +222,16 @@ def _disables_desktop_tools(cli) -> bool:
         for rule in deny)
 
 
-def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
-    """Where the active version sets each key the gateway serves -- the /config/served legend.
+def served_key_sources(document: dict, groups=()) -> dict[str, dict[str, str]]:
+    """Where the active version sets each key the gateway serves to a person in `groups` -- the
+    /config/served legend.
     `desktop` covers /user/bootstrap, `cli` covers /managed/settings. A served key absent
     from the map gets served_key_default's label. It names sources and compares no values."""
     gateway = _at(document, "gateway")
     has_policy = document_has_policy(document)
     cli, desktop = _policy_sources(document) if has_policy else _imported_sources(gateway)
+    if has_policy:
+        _name_row(document, groups, cli, desktop)
     if _at(gateway, "pricing"):
         cli.setdefault("modelPricing", SOURCE_GATEWAY)      # an authored one replaces it whole
     if _at(gateway, "telemetry", "forward_to") and _at(gateway, "listen", "public_url"):
@@ -229,6 +241,27 @@ def served_key_sources(document: dict) -> dict[str, dict[str, str]]:
     if _at(gateway, "models"):
         desktop["inferenceModels"] = "Model catalog (gateway.models)"
     return {"cli": cli, "desktop": desktop}
+
+
+def _name_row(document: dict, groups, cli: dict[str, str], desktop: dict[str, str]) -> None:
+    """Put the person's own row over the labels of the settings for everybody."""
+    from app.control_plane.mcp import effective_grant
+    row = effective_grant(document_mcp(document) or {}, groups) or {}
+    claude = _at(row, "settings", "claude") or {}
+    own = _at(row, "settings", "desktop") or {}
+    halves = [(cli, claude)]
+    if document_fleet(document) is not None:
+        derived = {"disabledBuiltinTools": _disables_desktop_tools(claude),
+                   "coworkEgressAllowedHosts": _at(claude, "sandbox", "network", "allowedDomains")}
+        halves.append((desktop, {key: True for key, on in derived.items() if on} | own))
+    for labels, settings in halves:
+        for key, value in settings.items():
+            if value is None:
+                labels.pop(key, None)
+            elif key in (*MERGED_MAPS, "builtinToolPolicy", "disabledBuiltinTools"):
+                labels[key] = _both(labels.get(key), SOURCE_ROW)
+            else:
+                labels[key] = SOURCE_ROW
 
 
 def _both(first: str | None, second: str) -> str:
@@ -276,8 +309,11 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
     if fleet_policy is not None and _at(policy, "security", "sandbox", "network",
                                         "allowedDomains"):
         desktop.setdefault("coworkEgressAllowedHosts", "Managed policy - 20-security (raw)")
-    if (document_mcp(document) or {}).get("grants"):
+    mcp = document_mcp(document) or {}
+    if mcp.get("grants"):
         desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
+    elif mcp.get("everyone"):
+        desktop["managedMcpServers"] = "MCP catalog (servers for everybody)"
     for key in policy.get("base") or {}:
         in_form = key in ("requiredMinimumVersion", "minimumVersion", "autoUpdatesChannel",
                           "companyAnnouncements")
@@ -339,10 +375,12 @@ def document_warnings(document: dict, rendered: str) -> list[str]:
     """What an admin should see before they publish this version. It never refuses one."""
     from app.control_plane.fleet import ended_key_warnings, fleet_warnings
     from app.control_plane.policy.validate import policy_warnings
+    from app.control_plane.tiers import row_warnings
     warnings = validate_gateway_config.warn_text(rendered)
     fleet = document_fleet(document) or {}
     if document_has_policy(document):
         warnings += policy_warnings(document["policy"], fleet.get("policy"))
+        warnings += row_warnings(document)
     else:
         if fleet.get("policy"):
             warnings.append("fleet.policy: this version has no policy section, so the gateway "

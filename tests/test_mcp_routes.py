@@ -103,6 +103,15 @@ def test_grants_save_creates_a_draft(truncate_db):
     assert latest_version()["document"]["mcp"]["grants"] == grants
 
 
+def test_a_saved_group_name_is_trimmed(truncate_db):
+    """Groups match exactly, so a space would make a row that never counts."""
+    seed_active({"catalog": CATALOG, "grants": []})
+    grants = [{"group": f" {G_FIRST}\n", "servers": ["learn"]}]
+    with signed_in() as c:
+        c.post("/config/mcp/grants", data={"grants": json.dumps(grants)}, follow_redirects=False)
+    assert latest_version()["document"]["mcp"]["grants"][0]["group"] == G_FIRST
+
+
 def test_saves_chain_via_version_so_grants_can_reference_a_drafted_catalog(truncate_db):
     """The catalog and its grants must be able to land together. Save the catalog (a
     draft), then save grants AGAINST THAT DRAFT -- basing on active instead would validate

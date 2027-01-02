@@ -1032,6 +1032,31 @@ def test_a_group_with_the_sandbox_of_everyone_repeats_no_warning():
         assert [w.split(": ", 1)[1] for w in rows] == [w.split(": ", 1)[1] for w in alone]
 
 
+ALL_GROUPS = yaml.safe_load(FULL)["oidc"]["allowed_groups"]
+
+
+@pytest.mark.parametrize("matches, last", [
+    ([{"groups": ALL_GROUPS}], False),
+    ([{"groups": ALL_GROUPS[1:]}], True),
+    ([{"groups": ALL_GROUPS, "email_domain": "example.com"}], True),
+    ([{"email_domain": "example.com"}, {"email_domain": " @Example.org "}], False),
+    ([{"email_domain": "example.com"}], True),
+])
+def test_a_policy_that_nobody_gets_alone_gives_refusals_and_no_warnings(matches, last):
+    """The policies before it, which together name everybody, hold the rest of the settings."""
+    def sends(send, *changes):
+        text = changed(FULL, put("oidc", "allowed_email_domains", ["Example.com", "example.org"]),
+                       drop(*CLI, "allowManagedMcpServersOnly"), *changes)
+        return [m.split(":")[0] for m in send(text)
+                if "allowManagedMcpServersOnly" in m or "apiKeyHelper" in m]
+    held = [first_policy({"match": match, "cli": {"allowManagedMcpServersOnly": True}})
+            for match in matches]
+    assert sends(v.warn_text) == ["managed.policies[0]"]
+    assert sends(v.warn_text, *held) == ([f"managed.policies[{len(matches)}]"] if last else [])
+    assert sends(v.validate_text, put(*CLI, "apiKeyHelper", "x"), *held) == [
+        f"managed.policies[{len(matches)}]"]
+
+
 def test_the_code_tab_is_named_once_for_all_groups():
     row = for_group(code={"env": {"A": "x"}})
     warnings = v.warn_text(changed(FULL, drop(*CLI), row, row))
@@ -1086,6 +1111,11 @@ HOOK_A, HOOK_B = ({"hooks": [{"type": "prompt", "prompt": p}]} for p in "ab")
 @pytest.mark.parametrize("block,base,policy,effective", [
     *[("cli", {"permissions": {key: ["a"]}}, {"permissions": {key: ["b"]}},
        {"permissions": {key: ["a", "b"]}}) for key in ("deny", "ask")],
+    # Each entry once.
+    ("cli", {"permissions": {"ask": ["a", "a", "b"]}}, {"permissions": {"ask": ["c", "b", "c"]}},
+     {"permissions": {"ask": ["a", "b", "c"]}}),
+    ("cli", {"hooks": {"Stop": [HOOK_A]}}, {"hooks": {"Stop": [HOOK_B, HOOK_A]}},
+     {"hooks": {"Stop": [HOOK_A, HOOK_B]}}),
     ("cli", {"permissions": {"allow": ["a"], "defaultMode": "plan", "deny": ["c"]}},
      {"permissions": {"allow": ["b"], "defaultMode": "default"}},
      {"permissions": {"allow": ["b"], "defaultMode": "default", "deny": ["c"]}}),

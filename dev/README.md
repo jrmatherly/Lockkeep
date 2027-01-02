@@ -216,3 +216,5 @@ docker compose -f dev/docker-compose.yml down -v
   the console shows.
 - `scripts/lane-bootgate.sh dev-gateway <file>` starts it once with a config file and says whether it
   accepts the file. The stack must be running.
+- `uv run --no-project --with pyjwt --with pyyaml scripts/tiers-gatecheck.py` compares what it serves to groups with
+  settings of their own with what the config check expects. It needs the network and the database of the stack.

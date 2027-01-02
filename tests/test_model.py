@@ -280,3 +280,36 @@ def test_an_empty_desktop_home_doesnt_hide_the_warning():
 def test_a_malformed_imported_block_gives_no_error_in_the_warnings():
     for junk in (None, 3, "x", [], {"desktop": 3}, {"desktop": {"chatTabEnabled": {}}}):
         assert isinstance(_imported_warnings(junk), list)
+
+
+def test_a_key_of_the_admin_s_own_row_names_the_row():
+    from app.control_plane.model import served_key_sources
+    from tests.test_served import served_doc
+    doc = served_doc(security={"permissions": {"deny": []}, "disableAutoMode": "disable"})
+    doc["fleet"]["policy"] = {"banner": {}, "autoModeEnabled": False}
+    doc["mcp"] = {"catalog": {}, "grants": [
+        {"group": "lab", "servers": [], "settings": {
+            "claude": {"allowManagedHooksOnly": False, "disableAutoMode": None,
+                       "permissions": {"deny": ["WebFetch"]},
+                       "sandbox": {"network": {"allowedDomains": ["example.com"]}}},
+            "desktop": {"banner": {}, "autoModeEnabled": None}}},
+        {"group": "staff", "servers": []}]}
+    row = "Who gets what (your row)"
+    both = f"Managed policy - 20-security (raw) + {row}"
+    mine = served_key_sources(doc, ["staff", "lab"])
+    assert mine["cli"]["allowManagedHooksOnly"] == row == mine["desktop"]["banner"]
+    assert mine["cli"]["permissions"] == both                  # the gateway adds these up
+    assert mine["desktop"]["disabledBuiltinTools"] == row
+    assert mine["desktop"]["coworkEgressAllowedHosts"] == row
+    assert "disableAutoMode" not in mine["cli"] and "autoModeEnabled" not in mine["desktop"]
+    assert served_key_sources(doc, ["staff"]) == served_key_sources(doc)
+    assert row not in str(served_key_sources(doc))
+    without = served_key_sources({**doc, "fleet": None}, ["lab"])
+    assert without["cli"]["allowManagedHooksOnly"] == row and row not in str(without["desktop"])
+
+
+def test_servers_for_everybody_have_a_source():
+    from app.control_plane.model import served_key_sources
+    from tests.test_served import served_doc
+    doc = {**served_doc(), "mcp": {"catalog": {}, "grants": [], "everyone": ["a"]}}
+    assert served_key_sources(doc)["desktop"]["managedMcpServers"].startswith("MCP catalog")

@@ -205,7 +205,7 @@ KNOWN_KEYS = frozenset(SECTION_TYPES) | frozenset(PROVIDERS) | frozenset(NAMED_M
     ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL ANTHROPIC_API_KEY
     ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OTEL_EXPORTER_OTLP_HEADERS
-    Authorization authorization X-Api-Key x-api-key api-key
+    Authorization authorization X-Api-Key x-api-key api-key grants claude
     """.split())
 
 
@@ -710,18 +710,28 @@ def reaches_code_tab(d: dict) -> bool:
     return name == "code" and bool(settings) and serves_desktop(d)
 
 
+def _joined(below: list, above: list) -> list:
+    """Both lists, with each entry once. An entry may be a mapping, so a set can't do it."""
+    joined = []
+    for entry in below + above:
+        if entry not in joined:
+            joined.append(entry)
+    return joined
+
+
 def _merged(base: dict, own: dict) -> dict:
     merged = {**base, **own}
     for key in base.keys() & own.keys():
         below, above = base[key], own[key]
         if isinstance(below, list) and isinstance(above, list) and key in ADDED_LISTS:
-            merged[key] = below + above
+            merged[key] = _joined(below, above)
         elif isinstance(below, dict) and isinstance(above, dict):
             if key in MERGED_MAPS:
                 merged[key] = _merged(below, above)
             elif key == "hooks":
                 merged[key] = {**below, **above, **{
-                    event: below[event] + above[event] for event in below.keys() & above.keys()
+                    event: _joined(below[event], above[event])
+                    for event in below.keys() & above.keys()
                     if isinstance(below[event], list) and isinstance(above[event], list)}}
             elif key == "builtinToolPolicy":
                 # A wrong value stays, so that the check can refuse it.
@@ -736,6 +746,28 @@ def _effective(base: dict, policy: dict) -> dict:
     return {**base, **policy, **{
         block: _merged(base[block], policy[block]) for block in (*SETTINGS_KEYS, "desktop")
         if isinstance(base.get(block), dict) and isinstance(policy.get(block), dict)}}
+
+
+def _names_everybody(d: dict, matches: list) -> list[int]:
+    """The places of the policies that together take everybody who can sign in, so that nobody gets
+    the last policy alone. Empty if there are none."""
+    oidc = d.get("oidc", {})
+    groups, domains = oidc.get("allowed_groups"), oidc.get("allowed_email_domains")
+    by_domain = {}
+    for i, match in enumerate(matches):
+        if not isinstance(match, dict) or len(match) != 1:
+            continue
+        if (_is_text_list(groups) and _is_text_list(match.get("groups"))
+                and set(groups) <= set(match["groups"])):
+            return [i]
+        if _is_text(match.get("email_domain")):
+            by_domain.setdefault(_domain(match["email_domain"]), i)
+    wanted = {_domain(name) for name in domains} if _is_text_list(domains) else set()
+    return sorted(by_domain[name] for name in wanted) if wanted <= set(by_domain) else []
+
+
+def _domain(name: str) -> str:
+    return name.strip().removeprefix("@").lower()
 
 
 def _managed(d: dict, refuse, warn) -> None:
@@ -789,8 +821,9 @@ def _managed(d: dict, refuse, warn) -> None:
     base = policies[last]
     name, settings = _settings(base)
     sandboxed = _get(settings, "sandbox", "enabled") is True
+    everybody = _names_everybody(d, [policy.get("match") for policy in policies[:last]])
     said = []
-    for i in (last, *range(last)):
+    for i in dict.fromkeys((last, *everybody, *range(last))):
         here = f"managed.policies[{i}]:"
         policy = base if i == last else _effective(base, policies[i])
         found = []
@@ -799,10 +832,12 @@ def _managed(d: dict, refuse, warn) -> None:
         _claude_code(d, policy, here, *sends)
         _desktop(policy, here, *sends)
         for send, message, about in found:
+            if i == last and everybody and send is warn:
+                continue                         # nobody gets this policy alone
             rule = (message.removeprefix(here), about)
             if rule in said:                     # a group inherits the value
                 continue
-            if i == last or not about:
+            if i in (last, *everybody) or not about:
                 said.append(rule)
             send(message)
         if sandboxed and _get(_settings(policy)[1], "sandbox", "enabled") is not True:

@@ -75,6 +75,14 @@ DAMAGE = {
     "sign-in-groups-number": lambda d: d["gateway"].update(oidc={"allowed_groups": 5}),
     "mcp-nulls": lambda d: d.update(mcp={"catalog": None, "grants": None}),
     "mcp-catalog-list": lambda d: d.update(mcp={"catalog": [None], "grants": []}),
+    **{f"mcp-row-{i}": lambda d, row=row: d.update(mcp={"catalog": {}, "grants": [row]})
+       for i, row in enumerate((
+           {"group": "g", "servers": [], "settings": 3},
+           {"group": "g", "servers": [], "settings": {"claude": 3, "desktop": None}},
+           {"group": "g", "settings": {"claude": {"permissions": {"ask": 3}, "sandbox": 3}}}))},
+    "mcp-everyone-number": lambda d: d.update(mcp={"catalog": {}, "grants": [], "everyone": 3}),
+    "mcp-everyone-of-objects": lambda d: d.update(
+        mcp={"catalog": {}, "grants": [], "everyone": [{}]}),
     "mcp-without-parts": lambda d: d.update(mcp={"x": None}),
     "policy-text": lambda d: d.update(policy="x"),
     "policy-parts-missing": lambda d: d.update(policy={"base": {}}),

@@ -707,6 +707,10 @@ async def _mcp_save(request: Request, section: str, version: int | None):
     mcp = dict(document_mcp(doc) or {"catalog": {}, "grants": []})
     try:
         mcp[section] = strict_json.loads(raw)
+        if section == "grants" and isinstance(mcp[section], list):
+            for grant in mcp[section]:          # a group matches exactly, also its spaces
+                if isinstance(grant, dict) and isinstance(grant.get("group"), str):
+                    grant["group"] = grant["group"].strip()
         doc["mcp"] = mcp
         validate_document(doc)
         rendered = render_checked(doc)
@@ -906,7 +910,8 @@ async def served_page(request: Request):
     sources = {"cli": {}, "desktop": {}}
     try:
         with stored_part("policy or fleet"):
-            sources = served_key_sources(active["document"]) if active else sources
+            sources = (served_key_sources(active["document"], admin.groups) if active
+                       else sources)
     except PolicyError as e:
         errors.append(f"Version {active['id']}: {e}")
         sources = None          # no legend: it would call every key drift

@@ -32,7 +32,7 @@ from app.control_plane.model import (
 from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.validate_gateway_config import validate_text
-from tests.test_policy_merge import policy_with_lane
+from tests.test_policy_merge import fleet_section, policy_with_lane
 from tests.test_policy_model import FIXTURE
 
 
@@ -312,6 +312,7 @@ def test_ungranted_lists_staged_catalog_entries():
     mcp = {"catalog": {"learn": GOOD_REMOTE, "staged": GOOD_CONNECTOR},
            "grants": [{"group": G_SECOND, "servers": ["learn"]}]}
     assert ungranted(mcp) == ["staged"]
+    assert ungranted({**mcp, "everyone": ["staged"]}) == []
 
 
 def test_render_entry_remote_shape():
@@ -510,3 +511,67 @@ def test_refuses_a_non_mapping_mcp_on_the_document():
     with pytest.raises(ConfigError) as e:
         validate_document(doc)
     assert "must be a mapping" in str(e.value)
+
+
+def test_without_settings_in_a_row_nothing_changes():
+    """Each policy for a group has its servers and nothing else, before the one for everybody."""
+    doc = _doc(MCP)
+    learn, m365 = ({"name": name, **entry} for name, entry in MCP["catalog"].items())
+    expected = {**doc["gateway"], "managed": {"policies": [
+        {"match": {"groups": [G_FIRST]}, "desktop": {"managedMcpServers": [learn, m365]}},
+        {"match": {"groups": [G_SECOND]}, "desktop": {"managedMcpServers": [dict(learn)]}},
+        *render_managed_block(doc["policy"], None)["policies"]]}}
+    assert render_gateway_yaml(doc) == yaml.safe_dump(expected, sort_keys=False,
+                                                      allow_unicode=True, width=1000)
+
+
+def _row(settings=None, servers=("learn",), fleet=True, **mcp) -> dict:
+    row = {"group": G_FIRST, "servers": list(servers)}
+    if settings is not None:
+        row["settings"] = settings
+    doc = _doc({**MCP, "grants": [{"group": G_SECOND, "servers": ["learn"]}, row], **mcp})
+    return {**doc, "fleet": fleet_section()} if fleet else doc
+
+
+def test_a_row_may_have_settings_and_no_servers():
+    validate_document(_row({}, servers=()))
+    validate_document(_row({"claude": {"disableAutoMode": "disable", "sandbox": {}},
+                            "desktop": {"autoModeEnabled": None}}))
+    validate_document(_row(everyone=["m365"]))
+
+
+TYPED = "sk-abcdefgh12345"
+
+
+@pytest.mark.parametrize("doc, message", [
+    (_row(3), r"mcp\.grants\[1\]\.settings must be a mapping with `claude` and `desktop`"),
+    (_row(None, servers=()), r"mcp\.grants\[1\]\.servers must be a non-empty list"),
+    (_row({"claude": []}), r"settings\.claude must be a mapping"),
+    (_row({"cli": {}}), "settings must be a mapping with `claude` and `desktop`"),
+    (_row({"claude": {TYPED: 1}}), r"settings\.claude has an unknown key"),
+    (_row({"claude": {"claudeMd": "x"}}), r"settings\.claude has an unknown key"),
+    (_row({"claude": {"sandbox": None}}), r"settings\.claude\.sandbox can't be null"),
+    (_row({"claude": {"permissions": {"ask": None}}}),
+     r"settings\.claude\.permissions can't hold a null"),
+    (_row({"claude": {"allowManagedHooksOnly": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: security\.allowManagedHooksOnly may only be true or false"),
+    (_row({"claude": {"env": {"DISABLE_TELEMETRY": TYPED}}}),
+     r"literal secret at mcp\.grants\[1\]\.settings\..*users or devices receive this text"),
+    (_row({"desktop": {"nonsense": 1}}), r"settings\.desktop has an unknown key"),
+    (_row({"desktop": {"managedMcpServers": []}}),
+     r"settings\.desktop can't hold managedMcpServers"),
+    (_row({"desktop": {"banner": None}}), r"settings\.desktop\.banner can't be null"),
+    (_row({"desktop": {"autoModeEnabled": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.autoModeEnabled: must be true or false"),
+    (_row({"desktop": {"autoUpdaterEnforcementHours": 9999}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.autoUpdaterEnforcementHours: "),
+    (_row({"desktop": {"isLocalDevMcpEnabled": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: .*isLocalDevMcpEnabled"),
+    (_row(everyone=["learn", "typed"]), r"mcp\.everyone\[1\] is not in mcp\.catalog"),
+    (_row(everyone="learn"), r"mcp\.everyone must be a list of catalog names"),
+    (_row(everyone=["learn"], fleet=False), r"mcp\.everyone needs a fleet section"),
+])
+def test_a_row_that_cannot_work_is_refused(doc, message):
+    with pytest.raises(ConfigError, match=message) as e:
+        validate_document(doc)
+    assert TYPED not in str(e.value) and "typed" not in str(e.value)
