@@ -132,7 +132,7 @@ In the setup, choose **Another provider**, because the choice **Microsoft Entra 
 
 If you move from way 1 to way 2 in a repair, the setup keeps the client secret. The token then has roles in place of
 object IDs, and each setting that still names an object ID fits nobody. So replace the object IDs in **Who may use
-Claude**, in the caps of groups on **Spend limits**, in policies and in the grants on **MCP catalog**. Give each person a
+Claude**, in the caps of groups on **Spend limits**, in policies and in the rows on **Who gets what**. Give each person a
 role that these name.
 
 Microsoft describes the roles in

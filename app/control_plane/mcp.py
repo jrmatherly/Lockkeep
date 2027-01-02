@@ -19,7 +19,8 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from app.control_plane.model import _ENV_REF, _SECRET_KEY, _secret_paths
+from app.control_plane.model import (_ENV_REF, _SECRET_KEY, _secret_paths, document_fleet,
+                                     document_mcp)
 from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.validate_gateway_config import (MCP_REFUSED_KEYS, MCP_REFUSED_TRANSPORTS,
                                                        secret_advice, shown, sign_in_names)
@@ -277,6 +278,30 @@ def effective_grant(mcp, groups):
         if grant.get("group") in member:
             return grant
     return None
+
+
+def explain(document: dict, groups: list[str]) -> dict:
+    """What a person in `groups` gets: the row that counts, if any, and its servers with the ones
+    for everybody. `hidden` has the other rows that fit, with the servers and the names of the
+    settings that the person misses. Rows have the numbers of the page, from 1."""
+    from app.control_plane.tiers import missed_settings
+    mcp = document_mcp(document) or {}
+
+    def servers(row: dict | None) -> list[str]:
+        if row is None or ("settings" in row and document_fleet(document) is None):
+            return []                            # such a group doesn't get into Claude Desktop
+        return row["servers"]
+
+    row = effective_grant(mcp, groups)
+    fitting = [(i, grant) for i, grant in enumerate(mcp.get("grants", []), 1)
+               if grant.get("group") in groups]
+    own = servers(row)
+    gets = [name for name in mcp.get("everyone", []) if name not in own] + own
+    return {"number": fitting[0][0] if fitting else None, "row": row, "servers": gets,
+            "hidden": [{"number": i, "row": grant,
+                        "servers": [name for name in servers(grant) if name not in gets],
+                        "settings": missed_settings(document, grant, row)}
+                       for i, grant in fitting[1:]]}
 
 
 def ungranted(mcp) -> list[str]:

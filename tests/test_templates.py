@@ -149,7 +149,9 @@ def test_a_table_that_stacks_names_each_cell():
     for name, table in tables:
         head = table.split("</thead>")[0]
         heads = [h for h in re.findall("<th(?: [^>]*)?>(.*?)</th>", head) if h]
-        assert re.findall(r'<td[^>]* data-label="([^"]*)"', table) == heads, name
+        labels = re.findall(r'<td[^>]* data-label="([^"]*)"', table)
+        # A table can have more than one kind of row.
+        assert labels and labels == heads * (len(labels) // len(heads)), name
 
 
 def test_a_table_with_an_action_stacks():

@@ -14,6 +14,7 @@ from app.control_plane.mcp import (
     TOOL_POLICY_VALUES,
     tool_policy_problem,
     effective_grant,
+    explain,
     grant_policies,
     render_entry,
     ungranted,
@@ -311,6 +312,45 @@ def test_effective_grant_is_first_match_in_document_order():
 def test_effective_grant_none_when_no_group_matches():
     assert effective_grant(MCP, [G_OTHER]) is None
     assert effective_grant(MCP, []) is None
+
+
+def test_explain_names_the_row_that_counts_and_what_the_others_had():
+    strict = {"claude": {"disableAutoMode": "disable", "allowManagedHooksOnly": False,
+                         "permissions": {"ask": ["Bash"], "defaultMode": "plan"}},
+              "desktop": {"autoModeEnabled": False}}
+    first = {"group": G_FIRST, "servers": ["learn"], "settings": {
+        "claude": {"permissions": {"defaultMode": "plan"}}}}
+    second = {"group": G_SECOND, "servers": ["learn", "m365"], "settings": strict}
+    doc = _doc({**MCP, "grants": [{"group": G_OTHER, "servers": ["m365"]}, first, second]})
+    doc["fleet"] = fleet_section()
+    found = explain(doc, [G_SECOND, G_FIRST])
+    assert (found["number"], found["row"], found["servers"]) == (2, first, ["learn"])
+    [hidden] = found["hidden"]
+    assert (hidden["number"], hidden["row"], hidden["servers"]) == (3, second, ["m365"])
+    # Not the start mode, which is the same, and not the hooks, where off means not set.
+    assert hidden["settings"] == ["disableAutoMode", "permissions.ask", "autoModeEnabled"]
+
+
+def test_explain_names_what_a_hidden_row_would_have_left_as_it_is_for_everybody():
+    """A row without settings can be the stricter one, because everybody is."""
+    own = {"group": G_FIRST, "servers": [], "settings": {"claude": {"disableAutoMode": None}}}
+    doc = _doc({**MCP, "grants": [own, {"group": G_SECOND, "servers": ["learn"]}]})
+    doc["policy"]["security"]["disableAutoMode"] = "disable"
+    assert explain(doc, [G_FIRST, G_SECOND])["hidden"][0]["settings"] == ["disableAutoMode"]
+
+
+def test_explain_counts_the_servers_for_everybody():
+    doc = {**_doc({**MCP, "everyone": ["m365"]}), "fleet": fleet_section()}
+    assert explain(doc, [G_SECOND])["servers"] == ["m365", "learn"]
+    assert explain(doc, [G_OTHER]) == {"number": None, "row": None, "servers": ["m365"],
+                                       "hidden": []}
+
+
+def test_explain_knows_that_settings_without_claude_desktop_bring_no_servers():
+    row = {"group": G_FIRST, "servers": ["learn"]}
+    assert explain(_doc({**MCP, "grants": [row]}), [G_FIRST])["servers"] == ["learn"]
+    own = {**row, "settings": {"claude": {"allowManagedHooksOnly": True}}}
+    assert explain(_doc({**MCP, "grants": [own]}), [G_FIRST])["servers"] == []
 
 
 def test_ungranted_lists_staged_catalog_entries():

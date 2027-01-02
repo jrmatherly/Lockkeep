@@ -144,8 +144,8 @@ app.include_router(secrets_router)
 app.include_router(setup_router)
 
 # The pages whose forms are sent to an address below them, the longest first.
-FORM_PAGES = ("/config/policy", "/config/mcp", "/config/models", "/config/fleet", "/config/site",
-              "/config/secrets", "/config", "/spend/limits")
+FORM_PAGES = ("/config/audiences", "/config/policy", "/config/mcp", "/config/models",
+              "/config/fleet", "/config/site", "/config/secrets", "/config", "/spend/limits")
 
 
 @app.exception_handler(405)

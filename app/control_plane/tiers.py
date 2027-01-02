@@ -131,6 +131,17 @@ def row_settings(name: str) -> dict:
     return {"claude": claude, "desktop": copy.deepcopy(tier.desktop)}
 
 
+SAME = "Same as everybody"
+
+
+def row_tier(grant: dict) -> str:
+    """What the settings of a row are called: a tier whose values they have, SAME or Custom."""
+    settings = grant.get("settings") or {}
+    if not any(settings.values()):
+        return SAME
+    return next((name for name in TIERS if settings == row_settings(name)), "Custom")
+
+
 def apply_tier(document: dict, name: str) -> dict:
     """A copy with the tier for everybody. What the organization wrote itself stays. Without a
     fleet section, only the settings for Claude Code change."""
@@ -314,11 +325,60 @@ def render_rows(document: dict, default: dict) -> list[dict]:
     return [*rows, *between, rest]
 
 
+def _served_row(default: dict, grant: dict) -> dict:
+    """What the group of a row gets, without its servers."""
+    rest, held = held_out(default)
+    return _effective(rest, _row_policy(grant, {"match": {}}, default, held))
+
+
+def missed_settings(document: dict, hidden: dict, winner: dict) -> list[str]:
+    """The names of the settings that the row `hidden` would give somebody with another value than
+    `winner`, the row that counts for them."""
+    default = _default(document)
+    policies = [_served_row(default, grant) for grant in (hidden, winner)]
+    served = {"claude": [_settings(policy)[1] for policy in policies],
+              "desktop": [policy.get("desktop", {}) for policy in policies]}
+    paths = dict.fromkeys(
+        (half, key, *inner) for grant in (hidden, winner)
+        for half, settings in grant.get("settings", {}).items() for key, value in settings.items()
+        for inner in ([(k,) for k in value] if key in ("permissions", "sandbox") else [()]))
+    names = []
+    for half, *path in paths:
+        theirs, mine = (_at(policy, *path) for policy in served[half])
+        if half == "claude":                    # there, off means the same as not set
+            theirs, mine = (None if value is False else value for value in (theirs, mine))
+        if theirs != mine:
+            names.append(_LABELS.get(".".join(path), ".".join(path)))
+    return names
+
+
+def _locks(policy: dict) -> set[str]:
+    """What a policy locks, of the settings in which the strictest tier differs from the loosest,
+    and the shell tools that always ask."""
+    _, claude = _settings(policy)
+    halves = ((claude, _PERSONAL.claude, _REGULATED.claude),
+              (policy.get("desktop", {}), _PERSONAL.desktop, _REGULATED.desktop))
+    locks = {key for served, loose, strict in halves for key in loose if loose[key] != strict[key]
+             and _at(served, *key.split(".")) not in (None, loose[key])}
+    if _at(claude, "sandbox", "enabled"):
+        locks.add("sandbox")
+    return locks | {rule.split("(")[0] for rule in _shell_rules(claude)}
+
+
+def looser_above(document: dict) -> list[tuple[int, list[int]]]:
+    """The places of the rows that lack a lock of a row below them, with the places of those.
+    Somebody in both groups gets only the upper row."""
+    default = _default(document)
+    locks = [_locks(_served_row(default, grant)) for grant in document_mcp(document)["grants"]]
+    found = [(i, [j for j in range(i + 1, len(locks)) if locks[j] - locks[i]])
+             for i in range(len(locks))]
+    return [(i, below) for i, below in found if below]
+
+
 def _with_row(document: dict, default: dict, grant: dict) -> dict:
     """The document with what the group of a row gets as the settings for everybody, and no rows,
     so that the checks of the sections can read it. The organization's text stays out."""
-    rest, held = held_out(default)
-    served = _effective(rest, _row_policy(grant, {"match": {}}, default, held))
+    served = _served_row(default, grant)
     name, claude = _settings(served)
     lane = {"settings_under": name}
     policy = {part: {key: value for key, value in claude.items() if key in keys}

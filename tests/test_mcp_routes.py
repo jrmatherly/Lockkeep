@@ -16,7 +16,7 @@ from app.control_plane.model import (
 )
 from app.control_plane.store import Store
 from tests.conftest import TEST_DB, requires_db
-from tests.test_mcp import MCP, GOOD_REMOTE, G_FIRST, G_SECOND, G_OTHER
+from tests.test_mcp import MCP, GOOD_REMOTE, G_FIRST, G_OTHER
 from tests.test_policy_merge import policy_with_lane
 from tests.test_policy_model import FIXTURE
 from tests.test_policy_routes import signed_in
@@ -163,30 +163,20 @@ def test_signed_out_is_redirected_to_signin(truncate_db):
     assert r.headers["location"] == "/signin"
 
 
-def test_page_lists_grants_in_precedence_order(truncate_db):
-    seed_active(MCP)
-    with signed_in() as c:
-        body = c.get("/config/mcp").text
-    # Precedence must be visible, and Research (grant 0) must appear before Support.
-    assert body.index("Research") < body.index("Support")
-    assert "first match wins" in body.lower()
-
-
-def test_resolver_shows_the_single_winning_grant(truncate_db):
-    seed_active(MCP)
-    with signed_in() as c:
-        r = c.get(f"/config/mcp?groups={G_FIRST}%0D%0A{G_SECOND}")
-    assert r.status_code == 200
-    assert "Research" in r.text
-    assert "learn" in r.text
-
-
 def test_ungranted_entries_are_surfaced_as_a_warning_not_an_error(truncate_db):
     seed_active({"catalog": CATALOG, "grants": []})
     with signed_in() as c:
         r = c.get("/config/mcp")
     assert r.status_code == 200
-    assert "not granted to any group" in r.text
+    assert "Nobody gets these yet" in r.text
+
+
+def test_the_catalog_says_who_gets_each_server(truncate_db):
+    seed_active(MCP)
+    with signed_in() as c:
+        body = c.get("/config/mcp").text
+    assert "Research, Support</td>" in body and "Research</td>" in body
+    assert 'href="/config/audiences?version=1"' in body and "/config/mcp/grants" not in body
 
 
 def test_import_carries_the_active_mcp_forward(truncate_db):
@@ -249,14 +239,6 @@ def test_missing_form_field_is_a_flash_not_a_500(truncate_db):
     assert r.status_code == 303
     assert "nothing%20submitted" in r.headers["location"]
     assert count_versions() == before
-
-
-def test_resolver_reports_no_match_through_the_template(truncate_db):
-    seed_active(MCP)
-    with signed_in() as c:
-        r = c.get(f"/config/mcp?groups={G_OTHER}")     # granted to nobody in MCP
-    assert r.status_code == 200
-    assert "No grant matches" in r.text
 
 
 @pytest.mark.parametrize("path,data", [

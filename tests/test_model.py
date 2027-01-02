@@ -311,5 +311,13 @@ def test_a_key_of_the_admin_s_own_row_names_the_row():
 def test_servers_for_everybody_have_a_source():
     from app.control_plane.model import served_key_sources
     from tests.test_served import served_doc
-    doc = {**served_doc(), "mcp": {"catalog": {}, "grants": [], "everyone": ["a"]}}
-    assert served_key_sources(doc)["desktop"]["managedMcpServers"].startswith("MCP catalog")
+
+    def source(everyone=(), **row) -> str | None:
+        doc = {**served_doc(), "mcp": {"catalog": {}, "everyone": list(everyone),
+                                       "grants": [{"group": "lab", "servers": [], **row}]}}
+        return served_key_sources(doc, ["lab"])["desktop"].get("managedMcpServers")
+    everybody = "MCP catalog + Who gets what (servers for everybody)"
+    mine = "MCP catalog + Who gets what (your row)"
+    assert source(["a"]) == everybody == source(["a"], settings={"claude": {}})
+    assert source(servers=["a"]) == mine == source(["a"], servers=["b"])
+    assert source() is None and source(group="staff", servers=["a"]) is None

@@ -8,9 +8,9 @@ of the document they edit, and so in who gets the change.
 
 | Client | Reads | Pages that set it |
 |---|---|---|
-| Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy |
-| Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Model catalog, and the desktop rows of Managed policy |
-| The Code tab of Claude Desktop, on a device with the [device files](devices.md) | Also `/managed/settings`, if you choose it under **Gateway lane** | Managed policy |
+| Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy, and Who gets what for a group |
+| Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Who gets what, Model catalog, and the desktop rows of Managed policy |
+| The Code tab of Claude Desktop, on a device with the [device files](devices.md) | Also `/managed/settings`, if you choose it under **Gateway lane** | Managed policy, and Who gets what for a group |
 | Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
@@ -27,14 +27,14 @@ point at it. It isn't published yet.
 |---|---|---|
 | `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, Model catalog for `models`, and Keys for a pasted key |
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
-| `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
+| `mcp` | MCP servers for Claude Desktop through the gateway in `catalog`, the rows of the groups in `grants`, and the servers for everybody in `everyone` | MCP catalog, Who gets what |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
 | `site` | The organization's own details | Site |
 
 The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
-one policy for each MCP grant, then one for everyone. Between them can be policies that name everybody who can
-sign in, see [MCP catalog](#mcp-catalog). A document without a `policy` section keeps the
-`managed` block that you imported.
+one policy for each row of Who gets what, then one for everyone. Between them can be policies that name everybody who
+can sign in, see [A row that is less strict](#a-row-that-is-less-strict). A document without a `policy` section keeps
+the `managed` block that you imported.
 
 ## Site
 
@@ -372,11 +372,11 @@ A version's page has a link that downloads the settings as files.
 
 ### Tiers
 
-A tier is a set of settings for everybody. It is a starting point: after you choose one, you can change every setting
-on this page and on [Fleet lane](#fleet-lane). Choosing a tier saves a draft, and nothing reaches a device before you
-publish it. The page lists what each tier would change, without the values. It calls a version **Custom** if its
-settings fit no tier. The recommended settings fit none: they allow auto mode, as Personal and Team do, but block the
-MCP servers that people add, as Company and Regulated do.
+A tier is a set of settings, here for everybody. [Who gets what](#who-gets-what) gives one to a group. It is a starting
+point: after you choose one, you can change every setting on this page and on [Fleet lane](#fleet-lane). Choosing a tier
+saves a draft, and nothing reaches a device before you publish it. The page lists what each tier would change, without
+the values. It calls a version **Custom** if its settings fit no tier. The recommended settings fit none: they allow
+auto mode, as Personal and Team do, but block the MCP servers that people add, as Company and Regulated do.
 
 | Setting | Personal | Team | Company | Regulated |
 |---|---|---|---|---|
@@ -571,21 +571,56 @@ wasn't tried. The question [comes back](https://code.claude.com/docs/en/server-m
 settings that need an approval change, or the gateway or its certificate does. The other templates don't cause it, but
 other settings can, such as hooks or an address for telemetry.
 
-## MCP catalog
+## Who gets what
 
-The version needs a `policy` section. If it has none, select **Start with recommended settings** on Managed policy and
-publish that draft, because this page opens on the active version. First save the catalog, then save the grants on the
-draft that this made. The page keeps you on it.
+This page gives a group its own settings and MCP servers. It is a list of rows. **The first row that fits a person
+counts,** from the top, and nothing adds up: somebody in two groups gets only the upper row, its tier and its servers.
+Everybody without a row gets the last line, the settings on Managed policy and Fleet lane. The version needs a `policy`
+section. If it has none, select **Start with recommended settings** on Managed policy and publish that draft.
 
-- **The first matching grant wins.** The gateway never combines two grants, so order them from the most
-  specific group to the most general.
-- If the gateway limits sign-in to certain groups, a grant must name one of them.
-- An entry may not hold a credential, a header or a command, because every device in the group would get it.
-  Use `oauth`.
-- A server that no grant names reaches nobody.
+- **Group** is the name or the ID that your sign-in provider sends, exact, with upper and lower case. The page cuts only
+  the spaces around it. Use the ID if your provider has one, because a renamed group stops matching, and no message says
+  so. Write the readable name into **Name or note**. If the gateway limits sign-in to certain groups, it must be one of
+  them.
+- **One person** can't have a row. Make a group with one member at your provider, and give that group a row.
+- **Tier** gives the group [a set of settings](#tiers). **Same as everybody** gives it only MCP servers. The page
+  compares the values, so a row whose settings fit no tier is **Custom**. To change such a row's servers, note or place
+  doesn't change its settings.
+- **MCP servers** are names from [MCP catalog](#mcp-catalog), for Claude Desktop. The **Servers for everybody** are in
+  each row too. They need settings on Fleet lane.
+- A new row goes to the end. **Move up** and **Move down** change the order, and each makes a draft. So for many rows,
+  sort them under **Rows as JSON**.
 
-A grant can also hold `settings` for its group, with the keys of Managed policy under `claude` and the ones of Fleet
-lane under `desktop`. Its `servers` may then be empty:
+Each change is a draft, and nothing reaches a device before you publish it. Moving or removing a row can loosen
+somebody's settings or make them stricter. So before you publish, enter the groups of a person under **Check one
+person**. It names the row that counts, and what the other rows that fit would give this person instead. The page also
+warns when a row is less strict than one below it. Somebody in both groups then gets the less strict one.
+
+**What a tier in a row doesn't set:** the settings that every tier has, such as the `Read` rules, come from Managed
+policy. Your own **MCP allowlist** also counts for a row with Company or Regulated.
+
+**Company and Regulated need two more things.** Their locks reach the Code tab of Claude Desktop only if you
+[let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. That is one choice for
+all groups. And unless the group's devices may [use only this gateway](devices.md#allow-only-this-gateway), people can
+sign in to claude.ai in Claude Desktop and leave these settings.
+
+### A row that is less strict
+
+Some settings can't be undone for a group once the policy for everyone has them: `disableAutoMode`, `allowedMcpServers`,
+`autoModeEnabled`, `isDesktopExtensionEnabled`, `autoUpdaterEnforcementHours`, and the rules under `ask` that the
+switches of [Shell commands and secret files](#shell-commands-and-secret-files) write. If a row is less strict in one of
+them, the console moves them out of that policy, into a policy that names everybody who can sign in. So
+`oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
+console refuses the save and names the settings.
+
+**After you take a group out of `oidc.allowed_groups`,** its members keep their sign-in until the gateway next refreshes
+it, at most `session.ttl_hours`. Until then, they get the settings for everybody, but without the ones that such a row
+moved out.
+
+### Rows as JSON
+
+Here you can write settings that no tier has. `claude` takes the keys of Managed policy, and `desktop` the ones of Fleet
+lane. A row with `settings` may have no servers:
 
 ```json
 [{"group": "lab", "servers": [], "settings": {
@@ -600,24 +635,29 @@ lane under `desktop`. Its `servers` may then be empty:
   [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay,
   because the gateway adds such rules up. `permissions.deny` adds rules too.
 - **An empty `allowedMcpServers`** means the list that everybody has, if there is one.
-- **A version without a `fleet` section** gives such a group only the settings for Claude Code. Its servers then reach
-  nobody, and the version gets a warning.
+- **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers then
+  reach nobody, and the version gets a warning.
 
-The gateway lets no group undo those five settings and the shell rules once the policy for everyone has them. If a group
-is looser in one of them, the console moves it out of that policy, into a policy that names everybody who can sign in.
-So `oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
-console refuses the save and names the settings.
+Messages about this field and the warnings of a version count the rows from 0: `mcp.grants[0]` is row 1.
 
-**Effective for a user** shows which grant wins for a list of groups.
+## MCP catalog
+
+This page holds the MCP servers that Claude Desktop can offer through the gateway. [Who gets what](#who-gets-what) says
+who gets them. The version needs a `policy` section. First save the catalog. Then open **Who gets what** from the draft
+that this made, so that it knows the new servers.
+
+- An entry may not hold a credential, a header or a command, because every device that gets it would receive them.
+  Use `oauth`.
+- A server that no row names, and that isn't for everybody, reaches nobody. The page lists such servers.
 
 ## Fleet lane
 
 If a version with a `policy` section has no `fleet` section, the gateway refuses Claude Desktop, except for groups that
-have servers on MCP catalog. Select **Start with recommended settings**, and publish the draft. The gateway gets the
-settings of this page only from a version with a `policy` section. Without one, the page leads to Managed policy, where
-the button of the same name adds it, and a `fleet` section if there is none. If you wrote the `managed` block yourself,
-add `desktop: {}` to its policy with `match: {}` instead, because that button replaces the block. The import form is for
-the two files of the Office service.
+have servers and no tier on [Who gets what](#who-gets-what). Select **Start with recommended settings**, and publish the
+draft. The gateway gets the settings of this page only from a version with a `policy` section. Without one, the page
+leads to Managed policy, where the button of the same name adds it, and a `fleet` section if there is none. If you wrote
+the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead, because that button replaces the
+block. The import form is for the two files of the Office service.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:

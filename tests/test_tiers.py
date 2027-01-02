@@ -10,9 +10,10 @@ from app.control_plane.model import (ConfigError, attach_policy, document_warnin
 from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
 from app.control_plane.starter import starter_sections
-from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, TIERS,
-                                     apply_tier, differences, held_out, looser_settings,
-                                     row_settings, tier_of, validate_rows)
+from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, SAME, TIERS,
+                                     apply_tier, differences, held_out, looser_above,
+                                     looser_settings, row_settings, row_tier, tier_of,
+                                     validate_rows)
 from app.control_plane.validate_gateway_config import _effective
 
 MINIMAL = (Path(__file__).parent / "fixtures/gateway.minimal.yaml").read_text()
@@ -672,3 +673,28 @@ def test_damaged_rows_give_no_error_in_the_warnings(grants):
     text = render_checked(doc)
     doc["mcp"]["grants"] = grants
     assert isinstance(document_warnings(doc, text), list)
+
+
+def test_a_row_shows_the_tier_whose_values_it_has():
+    assert [row_tier(grant("lab", name)) for name in TIERS] == list(TIERS)
+    assert row_tier({"group": "lab", "servers": ["a"]}) == SAME
+    assert row_tier({"group": "lab", "servers": [], "settings": {}}) == SAME
+    assert row_tier(OPS) == "Custom"
+
+
+@pytest.mark.parametrize("above, below, looser", [
+    (upper, lower, list(TIERS).index(upper) < list(TIERS).index(lower))
+    for upper in TIERS for lower in TIERS])
+def test_a_looser_tier_above_a_stricter_one_is_found(above, below, looser):
+    doc = rows("Company", grant("lab", above), grant("staff", below), allowed_groups=["lab"])
+    assert looser_above(doc) == ([(0, [1])] if looser else [])
+
+
+def test_a_row_without_settings_is_as_strict_as_the_default():
+    plain = {"group": "lab", "servers": ["a"]}
+    strict = grant("staff", "Regulated")
+    assert looser_above(rows("Team", plain, strict)) == [(0, [1])]
+    assert looser_above(rows("Regulated", plain, strict)) == []
+    own = {"group": "lab", "servers": [], "settings": {
+        "claude": {"sandbox": {"enabled": False}, "permissions": {"ask": []}}}}
+    assert looser_above(rows("Regulated", own, strict, allowed_groups=["lab"])) == [(0, [1])]

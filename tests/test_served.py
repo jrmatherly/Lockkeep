@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from app.gateway_client import GatewayClient, GatewayError
-from tests.conftest import requires_db
+from tests.conftest import FIXTURE_GROUPS, requires_db
 from tests.test_mcp import MCP
 from tests.test_mcp_routes import seed_active
 from tests.test_policy_routes import signed_in
@@ -191,7 +191,6 @@ def test_served_key_sources_names_the_page_that_set_each_key():
     assert s["desktop"]["endUserAttribution"].startswith("Fleet lane")
     assert s["desktop"]["chatTabEnabled"].startswith("Managed policy - Lanes (raw)")
     assert "otlpEndpoint" not in s["desktop"]          # refused on this lane: gateway-injected
-    assert s["desktop"]["managedMcpServers"].startswith("MCP catalog")
     assert s["desktop"]["inferenceModels"].startswith("Model catalog")
     assert s["cli"]["permissions"] == "Managed policy - 20-security (raw)"
     assert s["cli"]["env"] == "Managed policy - 10-gateway env (raw)"
@@ -351,13 +350,14 @@ def test_malformed_imported_policies_give_no_labels(policies):
 @requires_db
 def test_served_page_legend_attributes_each_served_key(truncate_db, fake_gateway):
     from app.control_plane.model import SOURCE_GATEWAY
-    seed_active(MCP)
+    mine = FIXTURE_GROUPS[1]
+    seed_active({**MCP, "grants": [{"group": mine, "servers": ["learn"]}]})
     fake_gateway.settings_body = {"checksum": "c", "uuid": "u",
                                   "settings": {"permissions": {"deny": []}}}
     fake_gateway.bootstrap_body = {"managedMcpServers": [{"name": "learn"}], "expiresAt": 1}
     with signed_in() as c:
         body = c.get("/config/served").text
-    assert "MCP catalog (your first matching grant)" in body
+    assert "MCP catalog + Who gets what (your row)" in body
     assert SOURCE_GATEWAY in body                       # expiresAt: no page sets it by name
     assert "Managed policy - 20-security (raw)" in body
     assert "<td class=\"mono\">checksum</td>" not in body   # the envelope is not a policy key

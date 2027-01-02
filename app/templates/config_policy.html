@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <h1>Managed policy</h1>
-  <p class="page-header__description">The settings that everybody's Claude Code gets from this gateway.</p>
+  <p class="page-header__description">The settings that everybody's Claude Code gets from this gateway. A group can have other ones, on <a href="/config/audiences{% if base %}?version={{ base.id }}{% endif %}">Who gets what</a>.</p>
   {% include "_editing.html" %}
   <details class="page-help">
     <summary>Which apps read this page</summary>

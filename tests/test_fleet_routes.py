@@ -104,7 +104,9 @@ def test_the_start_adds_no_id_where_a_group_already_uses_claude_desktop(truncate
     with signed_in() as c:
         doc = _store_run(lambda s: s.get_active())["document"]
         group = doc["gateway"]["oidc"]["allowed_groups"][0]
-        for grants, has_id in (([{"group": group, "servers": ["learn"]}], False), ([], True)):
+        tier = {"group": group, "servers": [], "settings": {"claude": {}}}
+        for grants, has_id in (([{"group": group, "servers": ["learn"]}], False), ([], True),
+                               ([tier], True)):
             new = {**doc, "mcp": {**MCP, "grants": grants}}
             vid = _store_run(lambda s: s.create_version(new, "x", "0" * 64, "oidc:x", ""))["id"]
             draft = _new_version(c.post(f"/config/fleet/start?version={vid}",
@@ -118,7 +120,7 @@ def test_the_warning_on_site_leads_to_the_start_and_ends_with_its_publish(trunca
     seed_active_with_policy()
     with signed_in() as c:
         page = c.get("/config/site").text
-        assert NO_DESKTOP in page and 'servers on <a href="/config/mcp">' in page
+        assert NO_DESKTOP in page and 'no tier on <a href="/config/audiences">' in page
         assert 'start on <a href="/config/fleet">' in page and "desktop: {}" not in page
         assert "has no policy section" not in c.get("/config/fleet").text
         _publish(c, _new_version(c.post("/config/fleet/start", follow_redirects=False)))
@@ -622,8 +624,8 @@ def test_a_list_where_an_mcp_name_belongs_is_a_banner(truncate_db, section, valu
     with signed_in() as c:
         r = c.post(f"/config/mcp/{section}", data={section: json.dumps(value)},
                    follow_redirects=False)
-        assert r.status_code == 303 and f"error=MCP {section}: mcp." in unquote(
-            r.headers["location"])
+        title = {"catalog": "MCP catalog", "grants": "Who gets what"}[section]
+        assert r.status_code == 303 and f"error={title}: mcp." in unquote(r.headers["location"])
 
 
 @requires_db
@@ -670,5 +672,5 @@ def test_a_group_name_may_hold_a_comma_in_both_resolvers(truncate_db):
                                                                 "groups": groups}).text)
             assert ('"name": "learn"' in page) == granted
         assert "one per line" in page
-        mcp = html.unescape(c.get("/config/mcp", params={"groups": f"a\n{group}"}).text)
-        assert f">a\n{group}</textarea>" in mcp and "one per line" in mcp
+        page = html.unescape(c.get("/config/audiences", params={"groups": f"a\n{group}"}).text)
+        assert f">a\n{group}</textarea>" in page and "one per line" in page

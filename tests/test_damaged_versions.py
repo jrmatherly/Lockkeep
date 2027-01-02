@@ -7,7 +7,7 @@ from psycopg.types.json import Json
 
 from tests.conftest import requires_db
 from app.control_plane.policy.sections import FIELDS
-from app.control_plane.routes import router
+from app.control_plane.routes import AUDIENCE_FORMS, router
 from tests.test_fleet import MCP_TEXT, POLICY_TEXT
 from tests.test_fleet_routes import INFERENCE_FORM, _import, _publish, entry_form
 from tests.test_policy_routes import seed_active_with_policy, signed_in
@@ -22,9 +22,12 @@ FORM = {**entry_form(name="a", label="b"), **INFERENCE_FORM, **ORG, "key": "disa
         "yaml": MINIMAL.read_text(), "json": "{}"}
 FORM |= {field: "" for fields in FIELDS.values() for field in fields} | {"settings_under": "cli"}
 FORM |= dict.fromkeys(FIELDS["protection"], "off") | {"tier": "Company"}
-SAVES = sorted(r.path.replace("{section}", section) for r in router.routes
+FORM |= {"row": "g", "note": "", "servers": "", "direction": "up"}
+PLACES = {"{section}": ("security", *FIELDS), "{action}": AUDIENCE_FORMS}
+SAVES = sorted(r.path.replace(place, name) for r in router.routes
                if "POST" in r.methods and "{version_id}" not in r.path
-               for section in (("security", *FIELDS) if "{section}" in r.path else ("",)))
+               for place in [next((p for p in PLACES if p in r.path), "")]
+               for name in PLACES.get(place, ("",)))
 PAGES = sorted(r.path for r in router.routes if "GET" in r.methods and "{" not in r.path)
 
 
@@ -110,7 +113,7 @@ DAMAGE = {
 def test_every_page_opens_and_every_save_gives_a_reason(truncate_db, change):
     vid = _damage(change)
     with signed_in() as c:
-        for path in [*PAGES, "/config/fleet?groups=g", "/config/mcp?groups=g",
+        for path in [*PAGES, "/config/fleet?groups=g", "/config/audiences?groups=g&row=1",
                      *(f"/config/versions/{vid}{p}" for p in ("", "/export.tar", "/site.yaml"))]:
             r = c.get(path, follow_redirects=False)
             assert r.status_code == 200 or "error=" in r.headers["location"], path
@@ -171,10 +174,21 @@ def test_managed_policy_offers_the_start_when_the_section_is_no_section(truncate
 def test_mcp_catalog_shows_only_the_error_of_a_damaged_section(truncate_db):
     _damage(lambda d: d.update(mcp={"catalog": None, "grants": None}))
     with signed_in() as c:
-        page = c.get("/config/mcp?groups=g").text
+        page = c.get("/config/mcp").text
     assert "the mcp section is damaged" in page
-    assert "No MCP catalog" not in page and "No device receives" not in page
-    assert "No grant matches" not in page and 'action="/config/mcp/' not in page
+    assert "No MCP catalog" not in page and 'action="/config/mcp/' not in page
+
+
+@requires_db
+@pytest.mark.parametrize("damage", [
+    "mcp-nulls", "mcp-catalog-list", "mcp-row-0", "mcp-row-1", "mcp-row-2", "mcp-everyone-number",
+    "policy-parts-missing", "policy-lanes-null", "fleet-policy-null"])
+def test_who_gets_what_shows_only_the_error_of_a_damaged_section(truncate_db, damage):
+    _damage(DAMAGE[damage])
+    with signed_in() as c:
+        page = c.get("/config/audiences?groups=g&row=1").text
+    assert "Who gets what: " in page and "no policy section" not in page
+    assert 'action="/config/audiences' not in page and "No row fits" not in page
 
 
 @requires_db

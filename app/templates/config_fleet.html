@@ -12,7 +12,7 @@
   <details class="page-help">
     <summary>Which apps read which part</summary>
     <ul>
-      <li><strong>(A) Claude Desktop through the gateway</strong> reads only the policy keys with the badge <span class="badge badge--success">Both lanes</span>, from <span class="mono">/user/bootstrap</span>. The MCP and Inference cards never reach it: its MCP servers are on <a href="/config/mcp">MCP catalog</a>, and its models on <a href="/config/models">Model catalog</a>.</li>
+      <li><strong>(A) Claude Desktop through the gateway</strong> reads only the policy keys with the badge <span class="badge badge--success">Both lanes</span>, from <span class="mono">/user/bootstrap</span>. The MCP and Inference cards never reach it: its MCP servers are on <a href="/config/mcp">MCP catalog</a>, its models on <a href="/config/models">Model catalog</a>, and the other settings that a group can have on <a href="/config/audiences">Who gets what</a>.</li>
       <li><strong>(B) The M365 add-in</strong> reads the MCP catalog and grants, and the inference <span class="mono">gateway_url</span> (or <span class="mono">addin_gateway_url</span> when set), from the Office service's <span class="mono">/bootstrap</span>. Nothing else on this page reaches it.</li>
       <li><strong>(C) Claude Desktop through the Office service</strong> is for devices whose bootstrap URL is <span class="mono">/cowork-bootstrap</span> of that service instead of the gateway. It reads everything here except <span class="mono">addin_gateway_url</span>. Only this client reads the last section and the OIDC fields under Inference.</li>
     </ul>
@@ -33,7 +33,7 @@
 <div class="container">
   <div class="container__header"><h2>Let Claude Desktop in</h2></div>
   <div class="container__body">
-    <p>This version has no settings for Claude Desktop, so the gateway refuses its sign-in with HTTP 404, except for groups that have servers on <a href="/config/mcp">MCP catalog</a>. This adds the recommended ones as a draft: no bypass permissions mode, new sessions in the Code tab start in Manual mode, and Claude asks before it starts a subagent. If no group has servers there, the draft also gets a deployment ID, made from the gateway's address. Claude Desktop can sign in after you publish it.</p>
+    <p>This version has no settings for Claude Desktop, so the gateway refuses its sign-in with HTTP 404, except for groups that have servers and no tier on <a href="/config/audiences{{ v }}">Who gets what</a>. This adds the recommended ones as a draft: no bypass permissions mode, new sessions in the Code tab start in Manual mode, and Claude asks before it starts a subagent. If there is no such group, the draft also gets a deployment ID, made from the gateway's address. Claude Desktop can sign in after you publish it.</p>
     <form method="post" action="/config/fleet/start{{ v }}" data-confirm="Add the recommended settings for Claude Desktop as a new draft?">
       <button class="btn btn--primary" type="submit">Start with recommended settings</button>
     </form>
@@ -63,7 +63,7 @@
 {% else %}
 
 <div class="container">
-  <div class="container__header"><h2>Effective for a user</h2><span class="text-secondary">what the Office service sends: <span class="mono">addin</span> to the M365 add-in, <span class="mono">cowork</span> to Claude Desktop. For Desktop through the gateway, use <a href="/config/mcp">MCP catalog</a></span></div>
+  <div class="container__header"><h2>Effective for a user</h2><span class="text-secondary">what the Office service sends: <span class="mono">addin</span> to the M365 add-in, <span class="mono">cowork</span> to Claude Desktop. For Desktop through the gateway, use <a href="/config/audiences">Who gets what</a></span></div>
   <div class="container__body">
     <form method="get" action="/config/fleet">
       {% if base %}<input type="hidden" name="version" value="{{ base.id }}">{% endif %}

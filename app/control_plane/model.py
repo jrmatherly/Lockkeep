@@ -188,6 +188,7 @@ SOURCE_GATEWAY = ("the gateway itself (upstreams / telemetry / session / pricing
                   "Gateway config")
 SOURCE_IMPORTED = "Gateway config (managed)"
 SOURCE_ROW = "Who gets what (your row)"
+SOURCE_EVERYBODY = "Who gets what (servers for everybody)"
 SOURCE_DRIFT = ("NOT in the active version - a page key the gateway is serving from elsewhere "
                 "(a pod on an older version, or drift)")
 
@@ -244,13 +245,20 @@ def served_key_sources(document: dict, groups=()) -> dict[str, dict[str, str]]:
 
 
 def _name_row(document: dict, groups, cli: dict[str, str], desktop: dict[str, str]) -> None:
-    """Put the person's own row over the labels of the settings for everybody."""
+    """Put the person's own row over the labels of the settings for everybody, and name what
+    gives them their MCP servers."""
     from app.control_plane.mcp import effective_grant
-    row = effective_grant(document_mcp(document) or {}, groups) or {}
+    mcp = document_mcp(document) or {}
+    row = effective_grant(mcp, groups) or {}
+    has_desktop = document_fleet(document) is not None
+    if row.get("servers") and (has_desktop or "settings" not in row):
+        desktop["managedMcpServers"] = _both("MCP catalog", SOURCE_ROW)
+    elif mcp.get("everyone") and has_desktop:
+        desktop["managedMcpServers"] = _both("MCP catalog", SOURCE_EVERYBODY)
     claude = _at(row, "settings", "claude") or {}
     own = _at(row, "settings", "desktop") or {}
     halves = [(cli, claude)]
-    if document_fleet(document) is not None:
+    if has_desktop:
         derived = {"disabledBuiltinTools": _disables_desktop_tools(claude),
                    "coworkEgressAllowedHosts": _at(claude, "sandbox", "network", "allowedDomains")}
         halves.append((desktop, {key: True for key, on in derived.items() if on} | own))
@@ -309,11 +317,6 @@ def _policy_sources(document: dict) -> tuple[dict[str, str], dict[str, str]]:
     if fleet_policy is not None and _at(policy, "security", "sandbox", "network",
                                         "allowedDomains"):
         desktop.setdefault("coworkEgressAllowedHosts", "Managed policy - 20-security (raw)")
-    mcp = document_mcp(document) or {}
-    if mcp.get("grants"):
-        desktop["managedMcpServers"] = "MCP catalog (your first matching grant)"
-    elif mcp.get("everyone"):
-        desktop["managedMcpServers"] = "MCP catalog (servers for everybody)"
     for key in policy.get("base") or {}:
         in_form = key in ("requiredMinimumVersion", "minimumVersion", "autoUpdatesChannel",
                           "companyAnnouncements")

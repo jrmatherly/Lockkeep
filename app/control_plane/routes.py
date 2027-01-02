@@ -14,6 +14,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import re
 from collections.abc import Callable
 from urllib.parse import quote
 
@@ -75,9 +76,10 @@ from app.control_plane.catalog import (
     remove_model,
     upstream_names,
 )
-from app.control_plane.mcp import effective_grant, ungranted
+from app.control_plane.mcp import explain, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments, stored_part
+from app.control_plane.policy.merge import settings_under
 from app.control_plane.policy.sections import (
     PROTECTION, SECTIONS, TEMPLATE_SWITCHES, TEMPLATES, apply_section, check_complete,
     section_form, template_of)
@@ -89,7 +91,9 @@ from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yam
 from app.control_plane.starter import DEPLOYMENT_ID, starter_sections, written_id
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
-from app.control_plane.tiers import TIERS, apply_tier, differences
+from app.control_plane.tiers import (
+    HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, SAME, TIERS, apply_tier, differences, looser_above,
+    row_settings, row_tier)
 from app.gateway_client import GatewayClient, GatewayError
 
 
@@ -628,20 +632,21 @@ async def config_site_yaml(request: Request, version_id: int):
 
 
 def _granted_to(mcp) -> dict[str, list[str]]:
-    """catalog name -> the grants that reference it, for the inventory table. Computed
+    """catalog name -> who gets it, for the inventory table. Computed
     here rather than in Jinja: a template that mutates a list inside a loop to build this
     is the kind of thing that reads fine and breaks quietly."""
-    out: dict[str, list[str]] = {n: [] for n in (mcp or {}).get("catalog", {})}
+    everyone = (mcp or {}).get("everyone", [])
+    out = {n: ["everybody"] if n in everyone else [] for n in (mcp or {}).get("catalog", {})}
     for g in (mcp or {}).get("grants", []):
         for n in g.get("servers", []):
-            if n in out:
+            if n in out and n not in everyone:
                 out[n].append(g.get("note") or g["group"])
     return out
 
 
 @router.get("/config/mcp", response_class=HTMLResponse)
 async def mcp_page(request: Request, version: int | None = None,
-                   error: str = "", success: str = "", groups: str = ""):
+                   error: str = "", success: str = ""):
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -656,10 +661,7 @@ async def mcp_page(request: Request, version: int | None = None,
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
     mcp = document_mcp(base["document"]) if base else None
-    allowed = _at(base["document"], "gateway", "oidc", "allowed_groups") if base else None
-    # The resolver: which single grant a user in these groups receives.
-    picked = [g.strip() for g in groups.splitlines() if g.strip()]
-    unused, granted_to, resolved = [], {}, None
+    unused, granted_to = [], {}
     try:
         with stored_part("mcp"):
             if mcp is not None:
@@ -669,22 +671,18 @@ async def mcp_page(request: Request, version: int | None = None,
                     raise PolicyError("the mcp section is damaged. Start from an earlier version")
             unused = ungranted(mcp) if mcp else []
             granted_to = _granted_to(mcp)
-            resolved = effective_grant(mcp, picked) if (mcp and picked) else None
     except PolicyError as e:
         mcp, error = None, error or f"MCP catalog: {e}"
     return _page(
         request, "config_mcp.html", admin, nav="mcp", base=base, active=active, mcp=mcp,
-        allowed_groups=allowed if isinstance(allowed, list) else [], ungranted=unused,
-        granted_to=granted_to, picked=picked, resolved=resolved,
-        error=error or None, success=success or None,
+        ungranted=unused, granted_to=granted_to, error=error or None, success=success or None,
     )
 
 
-async def _mcp_save(request: Request, section: str, version: int | None):
-    """`version` makes saves CHAIN: saving a catalog produces a draft, and the grants form
-    then posts ?version=<that draft> so the grants can reference the catalog entries. Basing
-    every save on the ACTIVE version instead would validate grants against a catalog that is
-    still sitting in an unpublished draft, and refuse them."""
+@router.post("/config/mcp/catalog")
+async def mcp_catalog_save(request: Request, version: int | None = None):
+    """`version` makes saves CHAIN: saving the catalog produces a draft, and the forms of Who gets
+    what then post ?version=<that draft>, so that a row can name the new servers."""
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -698,45 +696,190 @@ async def _mcp_save(request: Request, section: str, version: int | None):
     if base is None or not document_has_policy(base["document"]):
         return _redirect_to("/config/mcp", error="No base version with a policy section to edit",
                             version=base["id"] if base else None)
-    form = await request.form()
-    raw = form.get(section)
+    raw = (await request.form()).get("catalog")
     if not isinstance(raw, str):
-        return _redirect_to("/config/mcp", error=f"MCP {section}: nothing submitted",
+        return _redirect_to("/config/mcp", error="MCP catalog: nothing submitted",
                             version=base["id"])
     doc = dict(base["document"])
-    mcp = dict(document_mcp(doc) or {"catalog": {}, "grants": []})
     try:
-        mcp[section] = strict_json.loads(raw)
-        if section == "grants" and isinstance(mcp[section], list):
-            for grant in mcp[section]:          # a group matches exactly, also its spaces
-                if isinstance(grant, dict) and isinstance(grant.get("group"), str):
-                    grant["group"] = grant["group"].strip()
-        doc["mcp"] = mcp
+        doc["mcp"] = {**(document_mcp(doc) or {"grants": []}), "catalog": strict_json.loads(raw)}
         validate_document(doc)
         rendered = render_checked(doc)
     except json.JSONDecodeError as e:
         return _redirect_to(
-            "/config/mcp", error=f"MCP {section}: not valid JSON ({e.msg} at line {e.lineno})",
+            "/config/mcp", error=f"MCP catalog: not valid JSON ({e.msg} at line {e.lineno})",
             version=base["id"])
     except (PolicyError, ConfigError) as e:
-        return _redirect_to("/config/mcp", error=f"MCP {section}: {e}", version=base["id"])
+        return _redirect_to("/config/mcp", error=f"MCP catalog: {e}", version=base["id"])
     new = await store.create_version(doc, rendered, sha256_of(rendered),
-                                     _actor(admin), f"mcp: {section}")
+                                     _actor(admin), "mcp: catalog")
     await store.audit(_actor(admin), "mcp_edit", new["id"],
-                      {"section": section, "base_version": base["id"]})
+                      {"section": "catalog", "base_version": base["id"]})
     return _redirect_to("/config/mcp",
-                        success=f"Version {new['id']} saved as a draft (mcp: {section})",
+                        success=f"Version {new['id']} saved as a draft (mcp: catalog)",
                         version=new["id"])
 
 
-@router.post("/config/mcp/catalog")
-async def mcp_catalog_save(request: Request, version: int | None = None):
-    return await _mcp_save(request, "catalog", version)
+# ---- /config/audiences: the rows of mcp.grants, and the servers for everybody ---------------
+
+@router.get("/config/audiences", response_class=HTMLResponse)
+async def audiences_page(request: Request, version: int | None = None, row: int | None = None,
+                         error: str = "", success: str = "", groups: str = ""):
+    """`row` is the number of the row that the form shows. `groups` are those of one person."""
+    admin = require_admin(request)
+    if not admin:
+        return RedirectResponse("/signin", status_code=303)
+    store = _store(request)
+    if store is None:
+        return _redirect(error=NOT_CONFIGURED)      # /config explains; self-redirect loops
+    base, active = None, None
+    try:
+        base, active = await _page_base(store, version)
+    except (psycopg.Error, PoolTimeout) as e:
+        error = _db_banner(e)
+    if version is not None and base is None and not error:
+        error = f"Version {version} does not exist"
+    picked = [g.strip() for g in groups.splitlines() if g.strip()]
+    view = None
+    if base and document_has_policy(base["document"]):
+        try:
+            with stored_part("policy, mcp or fleet"):
+                view = _audiences(base["document"], picked)
+        except PolicyError as e:
+            error = error or f"Who gets what: {e}"
+    rows = view["rows"] if view else []
+    return _page(
+        request, "config_audiences.html", admin, nav="audiences", base=base, active=active,
+        view=view, picked=picked, tiers=[SAME, *TIERS],
+        held_out=[*HELD_OUT_CLAUDE, *HELD_OUT_DESKTOP],
+        edited=rows[row - 1] if row and 0 < row <= len(rows) else None,
+        error=error or None, success=success or None,
+    )
+
+
+def _audiences(document: dict, picked: list[str]) -> dict:
+    """What the page shows of a version. It raises on a damaged one."""
+    mcp = {"catalog": {}, "grants": [], "everyone": [], **(document_mcp(document) or {})}
+    if not (isinstance(mcp["catalog"], dict) and isinstance(mcp["grants"], list)
+            and isinstance(mcp["everyone"], list)):
+        raise PolicyError("the mcp section is damaged. Start from an earlier version")
+    document = {**document, "mcp": mcp}
+    names = settings.group_names
+    rows = [{"number": i, "group": g["group"], "note": g.get("note") or "",
+             "name": g.get("note") or names.get(g["group"], g["group"]),
+             "servers": list(g["servers"]), "tier": row_tier(g)}
+            for i, g in enumerate(mcp["grants"], 1)]
+    found = explain(document, picked) if picked else None
+    if found:
+        for part in (found, *found["hidden"]):
+            part["row"] = rows[part["number"] - 1] if part["number"] else None
+    allowed, domains = (_at(document, "gateway", "oidc", key)
+                        for key in ("allowed_groups", "allowed_email_domains"))
+    allowed = [g for g in allowed if isinstance(g, str)] if isinstance(allowed, list) else []
+    return {
+        "rows": rows, "catalog": list(mcp["catalog"]), "everyone": mcp["everyone"],
+        "grants": mcp["grants"], "found": found,
+        "default": [n for n in TIERS if not differences(document, n)] or ["Custom"],
+        "looser": [(rows[i], [rows[j] for j in below]) for i, below in looser_above(document)],
+        "has_desktop": "fleet" in document,
+        "reaches_code_tab": settings_under(document["policy"]["lanes"]["gateway"]) == "code",
+        "allowed_groups": allowed,
+        "can_be_looser": bool(allowed or domains),
+        "known_groups": allowed or list(names),
+    }
+
+
+def _row_from_form(row: dict, form) -> dict:
+    """`row` with what the form of a row says. Settings that no tier has stay under Custom."""
+    picked = [name for name in form.getlist("servers") if name]
+    stored = [name for name in row.get("servers", []) if name in picked]     # keeps their order
+    new = {**row, "group": form["group"].strip(), "note": form["note"].strip(),
+           "servers": list(dict.fromkeys(stored + picked))}
+    if not new["note"]:
+        del new["note"]
+    if (tier := form["tier"]) != row_tier(row):
+        new.pop("settings", None)
+        if tier in TIERS:
+            new["settings"] = row_settings(tier)
+        elif tier != SAME:
+            raise PolicyError(f"choose {', '.join((SAME, *TIERS))}")
+    if not new["servers"] and "settings" not in new:
+        raise PolicyError("choose a server or a tier. A row without both changes nothing")
+    return new
+
+
+AUDIENCE_FORMS = {"add": ("group", "note", "servers", "tier"),
+                  "save": ("row", "group", "note", "servers", "tier"),
+                  "move": ("row", "direction"), "remove": ("row",),
+                  "everyone": ("servers",), "raw": ("grants",)}
+
+
+def _edit_audiences(document: dict, action: str, form) -> dict:
+    """The document after one form of the page. `row` is the group of a stored row."""
+    if action not in AUDIENCE_FORMS:
+        raise PolicyError("the page has no such form, so nothing was saved")
+    check_complete(form, AUDIENCE_FORMS[action])
+    if not all(isinstance(value, str) for _, value in form.multi_items()):
+        raise PolicyError("a field holds a file, so nothing was saved")
+    if not document_has_policy(document):
+        raise PolicyError("this version has no policy section. Add one on Managed policy")
+    mcp = {"catalog": {}, **(document_mcp(document) or {})}
+    rows = list(mcp.get("grants", []))
+    if action == "raw":
+        try:
+            rows = strict_json.loads(form["grants"])
+        except json.JSONDecodeError as e:
+            raise PolicyError(f"not valid JSON ({e.msg} at line {e.lineno})") from None
+        for row in rows if isinstance(rows, list) else ():   # a group matches exactly
+            if isinstance(row, dict) and isinstance(row.get("group"), str):
+                row["group"] = row["group"].strip()
+    elif action == "everyone":
+        mcp["everyone"] = [name for name in form.getlist("servers") if name]
+    elif action == "add":
+        rows.append(_row_from_form({}, form))
+    else:
+        at = next((i for i, row in enumerate(rows) if row["group"] == form["row"]), None)
+        if at is None:
+            raise PolicyError("this version has no such row. Reload the page and try again")
+        if action == "save":
+            rows[at] = _row_from_form(rows[at], form)
+        elif action == "remove":
+            del rows[at]
+        else:
+            if form["direction"] not in ("up", "down"):
+                raise PolicyError("a row moves up or down")
+            to = at + (1 if form["direction"] == "down" else -1)
+            if not 0 <= to < len(rows):
+                raise PolicyError("this row can't move further")
+            rows[at], rows[to] = rows[to], rows[at]
+    return {**document, "mcp": {**mcp, "grants": rows}}
+
+
+@router.post("/config/audiences/{action}")
+async def audience_save(request: Request, action: str, version: int | None = None):
+    form = await request.form()
+
+    def op(document: dict) -> dict:
+        with stored_part("mcp"):
+            new = _edit_audiences(document, action, form)
+        if action == "raw":
+            return new
+        try:
+            validate_document(new)
+        except ConfigError as e:                 # the page counts the rows from 1
+            raise ConfigError(re.sub(r"mcp\.grants\[(\d+)\]",
+                                     lambda m: f"row {int(m[1]) + 1}", str(e))) from None
+        return new
+    group = form.get("row") or form.get("group")
+    return await _section_save(
+        request, version, "/config/audiences", "Who gets what", "audience_edit", op,
+        f"who gets what: {action}",
+        {"action": action, **({"group": group.strip()} if isinstance(group, str) else {})})
 
 
 @router.post("/config/mcp/grants")
 async def mcp_grants_save(request: Request, version: int | None = None):
-    return await _mcp_save(request, "grants", version)
+    return await audience_save(request, "raw", version)
 
 
 @router.get("/config/models", response_class=HTMLResponse)
@@ -1022,7 +1165,9 @@ async def fleet_start(request: Request, version: int | None = None):
             raise ConfigError("the gateway gets these settings only from a version with a policy "
                               "section. Add both on Managed policy")
         fleet = starter_sections(document_gateway(doc))["fleet"]
-        if _at(doc, "mcp", "grants"):   # those groups already use Claude Desktop, without an ID
+        grants = _at(doc, "mcp", "grants")
+        if isinstance(grants, list) and any(    # those groups already use it, without an ID
+                _at(g, "servers") and "settings" not in g for g in grants):
             fleet["policy"].pop(DEPLOYMENT_ID, None)
         return {**doc, "fleet": fleet}
     return await _fleet_save(request, version, "start", op, "recommended settings", {})
