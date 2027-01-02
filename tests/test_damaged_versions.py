@@ -21,7 +21,7 @@ FORM = {**entry_form(name="a", label="b"), **INFERENCE_FORM, **ORG, "key": "disa
         "grants": "[]", "models_json": "[]", "mcp_json": MCP_TEXT, "policy_json": POLICY_TEXT,
         "yaml": MINIMAL.read_text(), "json": "{}"}
 FORM |= {field: "" for fields in FIELDS.values() for field in fields} | {"settings_under": "cli"}
-FORM |= dict.fromkeys(FIELDS["protection"], "off")
+FORM |= dict.fromkeys(FIELDS["protection"], "off") | {"tier": "Company"}
 SAVES = sorted(r.path.replace("{section}", section) for r in router.routes
                if "POST" in r.methods and "{version_id}" not in r.path
                for section in (("security", *FIELDS) if "{section}" in r.path else ("",)))
@@ -141,6 +141,15 @@ def test_managed_policy_offers_no_start_on_a_damaged_section(truncate_db, policy
         page = c.get("/config/policy").text
     assert "the policy section is damaged" in page
     assert "/config/policy/start" not in page and "no policy section" not in page
+
+
+@requires_db
+def test_managed_policy_shows_no_tier_beside_a_damaged_fleet_section(truncate_db):
+    _damage(_fleet(policy=None))
+    with signed_in() as c:
+        page = c.get("/config/policy").text
+    assert "Tier: the policy or fleet section is damaged" in page and "<h2>Tier</h2>" not in page
+    assert 'action="/config/policy/security' in page
 
 
 @requires_db

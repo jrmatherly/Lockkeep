@@ -312,8 +312,8 @@ model list. Without one, they get the newest if the built-in models are on and e
 proxy for it, without a `models` list of its own. Otherwise they stay blank. If the document has a
 hand-written `managed` block, the button replaces it, so copy what you want to keep first.
 
-The typed sections cover the common edits. The sections marked **raw** take JSON, for the other
-settings that the console accepts.
+**Tier**, at the top of the page, sets the most important settings in one step, see [Tiers](#tiers). The typed
+sections cover the common edits. The sections marked **raw** take JSON, for the other settings that the console accepts.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
   such as `WebFetch`, also turns that tool off in Claude Desktop. Gateway lane can send all the rules to its Code tab.
@@ -342,7 +342,7 @@ settings that the console accepts.
 - Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
 
 These settings lock Claude Code down. Apart from three keys of `sandbox`, they have no field, so add them to the raw
-section in the table. Only `sandbox` is in the recommended settings.
+section in the table, or choose a [tier](#tiers) that has them. Only `sandbox` is in the recommended settings.
 
 | Setting | Section | What it does |
 |---|---|---|
@@ -366,6 +366,78 @@ tasks and the Code tab's sandbox [in Claude Desktop](https://claude.com/docs/thi
 To use another list there, set `coworkEgressAllowedHosts` on Fleet lane.
 
 A version's page has a link that downloads the settings as files.
+
+### Tiers
+
+A tier is a set of settings for everybody. It is a starting point: after you choose one, you can change every setting
+on this page and on [Fleet lane](#fleet-lane). Choosing a tier saves a draft, and nothing reaches a device before you
+publish it. The page lists what each tier would change, without the values. It calls a version **Custom** if its
+settings fit no tier. The recommended settings fit none: they allow auto mode, as Personal and Team do, but block the
+MCP servers that people add, as Company and Regulated do.
+
+| Setting | Personal | Team | Company | Regulated |
+|---|---|---|---|---|
+| For | One person, as at home | Small teams that trust each other | Most companies | Regulated work |
+| [Shell commands](#shell-commands-and-secret-files) | **Sandbox** | **Sandbox** | **Sandbox, fewer questions** | **Sandbox, fewer questions** |
+| **Only admins exclude commands from the sandbox** | On | On | On | On |
+| **Claude can't read outside of the session's folder** | Off | Off | Off | On |
+| Auto mode: `disableAutoMode`, and `autoModeEnabled` in Claude Desktop | Allowed | Allowed | Off | Off |
+| New sessions start in Manual mode: `permissions.defaultMode`, and `codeDefaultPermissionMode` in Claude Desktop | Yes | Yes | Yes | Yes |
+| People's own permission rules: `allowManagedPermissionRulesOnly` | Count | Count | Ignored | Ignored |
+| People's own hooks: `allowManagedHooksOnly` | Run | Run | Blocked | Blocked |
+| People's own MCP servers in Claude Code: `allowManagedMcpServersOnly` and **MCP allowlist** | Allowed | Allowed | Only the servers in your list | Only the servers in your list |
+| Local MCP servers in Claude Desktop: `isLocalDevMcpEnabled` | Allowed | Allowed | Off | Off |
+| People's own plugins in Claude Desktop: `userPluginMarketplacesEnabled` and `userPluginUploadsEnabled` | Allowed | Off | Off | Off |
+| Desktop extensions: `isDesktopExtensionEnabled` | Off | Off | Off | Off |
+| Nonessential services of Claude Desktop: `disableNonessentialServices` | On | On | On | Off |
+| A downloaded update of Claude Desktop installs after: `autoUpdaterEnforcementHours` | Not set | Not set | 24 hours | 24 hours |
+
+Every tier also has these settings, and a version without one of them is **Custom**:
+
+- the `Read` rules of the recommended settings for files with credentials
+- no mode that skips all permission questions, in Claude Code and in Claude Desktop
+- `parentSettingsBehavior` set to `merge`
+- a question before Claude Desktop starts a subagent: `Task` set to `ask` in `builtinToolPolicy`
+- **Claude Desktop's own tools run without asking**
+
+**What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
+list of MCP servers stays too. In Personal and Team, people can then
+[add other servers to it in their own settings](https://code.claude.com/docs/en/managed-mcp). Only an empty list goes
+there, because it blocks every server. If **Gateway lane** or **Lanes (raw)** leaves out or replaces a setting of the
+tier, choosing the tier removes that.
+
+**A version without a `fleet` section** has no settings for Claude Desktop. A tier then changes only Claude Code, and
+Personal and Team are the same.
+
+What to know before you choose:
+
+- **Every tier** runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. If a tool fails there, exclude its
+  command with `excludedCommands` in **20-security (raw)**. Before Claude Code 2.1.345, a repository can still exclude
+  commands by itself.
+- **Auto mode in Personal and Team:** from 2027-02-16, it needs
+  [a model provider that returns Anthropic's safety checks](https://claude.com/docs/third-party/claude-desktop/gateway-auto-mode),
+  and Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.
+- **Personal and Team on Windows** have no sandbox outside of WSL 2. PowerShell asks for every command, also in auto
+  mode. Bash from Git for Windows searches a folder without asking, and can show a secret file. In WSL 2, commands run in
+  the sandbox instead. If you turn off **PowerShell always asks**, auto mode runs commands without a question, and a
+  folder search there can show a secret file too.
+- **Company and Regulated** use **Sandbox, fewer questions**. Claude Code then asks each person once to approve the
+  settings, and exits if they refuse. [Tell people about it first](#shell-commands-and-secret-files). In plan mode, every
+  Bash command asks. `/goal`, people's own status lines and the hooks of most plugins
+  [stop working](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+- **The locks of Company and Regulated for Claude Code** count in the terminal and in editors. They reach the Code tab of
+  Claude Desktop only if you
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. Without that, the page
+  and the version's page say so. They never reach Cowork or Chat, where only the settings on Fleet lane count. People can
+  also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device may
+  [use only this gateway](devices.md#allow-only-this-gateway).
+- **Regulated** can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.
+
+Anthropic has [profiles for Claude Desktop](https://claude.com/docs/third-party/claude-desktop/security-profiles) called
+Standard, Restricted and Locked down. They are something else: examples for Claude Desktop alone, with other values.
+
+Each tier was started on a real gateway. Auto mode, `allowManagedExcludedCommandsOnly` and
+`blockReadsOutsideWorkingDirectories` weren't tried on a Mac or on Windows.
 
 ### Shell commands and secret files
 

@@ -16,7 +16,9 @@ from app.control_plane.model import (
     sha256_of,
 )
 from app.control_plane.policy.sections import FIELDS, TEMPLATE_SWITCHES, TEMPLATES
+from app.control_plane.starter import starter_sections
 from app.control_plane.store import Store
+from app.control_plane.tiers import TIERS, differences, tier_of
 from app.main import app
 from tests.conftest import TEST_DB, admin_claims, requires_db, session_cookie
 from tests.test_policy_merge import fleet_section, policy_with_lane
@@ -296,6 +298,105 @@ def test_the_settings_can_reach_the_code_tab(truncate_db):
     rendered = _store_run(lambda s: s.get_version(vid + 1))["rendered"]
     policy = yaml.safe_load(rendered)["managed"]["policies"][-1]
     assert set(policy) == {"match", "code", "desktop"}
+
+
+def seed_recommended(publish: bool = True, **lane) -> int:
+    doc = attach_policy(import_gateway_yaml(FIXTURE.read_text()), **starter_sections({}))
+    doc["policy"]["lanes"]["gateway"] |= lane
+    return save(doc, publish)
+
+
+def tier_card(page: str) -> str:
+    return html.unescape(page.split("<h2>Tier</h2>")[1].split('<div class="container"')[0])
+
+
+def choice(card: str, name: str) -> str:
+    """The part of the card about one tier."""
+    return card.split(f'value="{name}"')[1].split('<input type="radio"')[0]
+
+
+def test_a_tier_becomes_an_audited_draft(truncate_db):
+    vid = seed_recommended()
+    with signed_in() as c:
+        r = c.post(f"/config/policy/tier?version={vid}", data={"tier": "Company"},
+                   follow_redirects=False)
+        location = unquote(r.headers["location"])
+        assert f"success=Version {vid + 1} saved as a draft (policy: tier Company)" in location
+        assert location.endswith(f"version={vid + 1}")
+        assert "<strong>Company</strong>" in tier_card(c.get(r.headers["location"]).text)
+    new = _store_run(lambda s: s.get_version(vid + 1))
+    assert new["state"] == "draft" and tier_of(new["document"]) == "Company"
+    event = _store_run(lambda s: s.list_audit(1))[0]
+    assert event["action"] == "policy_edit" and event["version_id"] == vid + 1
+    assert event["detail"] == {"section": "tier", "base_version": vid}
+
+
+def test_the_page_shows_what_each_tier_would_change(truncate_db):
+    vid = seed_recommended()
+    with signed_in() as c:
+        card = tier_card(c.get("/config/policy").text)
+        assert "fit no tier (<strong>Custom</strong>)" in card
+        for name in TIERS:
+            part = choice(card, name)
+            for setting in differences(_store_run(lambda s: s.get_version(vid))["document"],
+                                       name):
+                assert f"<li>{setting}</li>" in part, (name, setting)
+        c.post("/config/policy/tier", data={"tier": "Company"})
+        card = tier_card(c.get(f"/config/policy?version={vid + 1}").text)
+    assert "fit the tier <strong>Company</strong>" in card and "Custom" not in card
+    assert "<li>" not in choice(card, "Company") and "Fits now" in choice(card, "Company")
+    assert "2 settings would change" in choice(card, "Regulated")
+    assert "<li>disableNonessentialServices</li>" in choice(card, "Regulated")
+
+
+def test_the_page_says_where_the_locks_of_a_tier_do_not_count(truncate_db):
+    hint = "don't reach the Code tab"
+    with signed_in() as c:
+        seed_recommended()
+        card = tier_card(c.get("/config/policy").text)
+        for name in TIERS:
+            assert (hint in choice(card, name)) == (name in ("Company", "Regulated"))
+        page = c.get(f"/config/policy?version={seed_recommended(settings_under='code')}").text
+        assert hint not in tier_card(page)
+    # The link goes to the card of Gateway lane.
+    target = re.search(r'href="#([\w-]+)"', choice(card, "Company"))[1]
+    assert page.split(f'id="{target}"')[1].split("<h2>")[1].startswith("Gateway lane</h2>")
+
+
+def test_without_settings_for_claude_desktop_a_tier_changes_only_claude_code(truncate_db):
+    vid = seed_active_with_policy()
+    with signed_in() as c:
+        assert "changes only Claude Code" in tier_card(c.get("/config/policy").text)
+        r = c.post("/config/policy/tier", data={"tier": "Team"}, follow_redirects=False)
+        assert "success=" in r.headers["location"], unquote(r.headers["location"])
+        card = tier_card(c.get(r.headers["location"]).text)
+    assert "fit the tiers <strong>Personal</strong> and <strong>Team</strong>" in card
+    assert "fleet" not in _store_run(lambda s: s.get_version(vid + 1))["document"]
+
+
+@pytest.mark.parametrize("form", [{"tier": "CorrectHorseBattery"}, {"tier": ""}, {}])
+def test_an_unknown_tier_is_refused_without_repeating_it(truncate_db, form):
+    vid = seed_recommended()
+    with signed_in() as c:
+        r = c.post("/config/policy/tier", data=form, follow_redirects=False)
+    location = unquote(r.headers["location"])
+    assert "error=Tier: " in location and "CorrectHorse" not in location
+    assert form == {} or "choose Personal, Team, Company or Regulated" in location
+    assert _store_run(lambda s: s.count_versions()) == vid
+
+
+def test_a_tier_needs_a_base_version_that_has_a_policy(truncate_db):
+    save({"gateway": HAND_WRITTEN}, publish=True)
+    with signed_in() as c:
+        r = c.post("/config/policy/tier", data={"tier": "Team"}, follow_redirects=False)
+        assert "No base version with a policy section" in unquote(r.headers["location"])
+        assert "<h2>Tier</h2>" not in c.get("/config/policy").text
+
+
+def test_a_tier_requires_admin(truncate_db):
+    with TestClient(app) as c:
+        r = c.post("/config/policy/tier", data={"tier": "Team"}, follow_redirects=False)
+    assert r.headers["location"] == "/signin"
 
 
 def test_a_floor_that_is_not_a_version_is_refused(truncate_db):
