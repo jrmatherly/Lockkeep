@@ -87,24 +87,33 @@ SECTIONS: dict[str, Section] = {
 
 
 class Switch(NamedTuple):
-    """Where a choice of on or off is stored in `security`: in the list `part.key` if it has
-    rules, otherwise as a true there."""
+    """Its name on the page, and where a choice of on or off is stored in `security`: in the list
+    `part.key` if it has rules, otherwise as a true there."""
+    label: str
     part: str
     key: str
     rules: tuple[str, ...] = ()
 
 
 PROTECTION = {
-    "sandbox": Switch("sandbox", "enabled"),
-    "sandbox_auto": Switch("sandbox", "autoAllowBashIfSandboxed"),
-    "rerun_asks": Switch("permissions", "ask", ("Bash(dangerouslyDisableSandbox:true)",)),
-    "powershell_asks": Switch("permissions", "ask", ("PowerShell",)),
-    "bash_asks": Switch("permissions", "ask", ("Bash",)),
-    "powershell_blocks": Switch("permissions", "deny", (
-        "PowerShell(Select-String *)", "PowerShell(Get-Content *)", "PowerShell(Format-Hex *)",
-        "PowerShell(git grep *)", "PowerShell(git diff --no-index *)")),
-    "desktop_tools": Switch("permissions", "allow", (
-        "mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up")),
+    "sandbox": Switch("Run shell commands in a sandbox", "sandbox", "enabled"),
+    "sandbox_auto": Switch("Sandboxed commands run without asking", "sandbox",
+                           "autoAllowBashIfSandboxed"),
+    "rerun_asks": Switch("Retries outside the sandbox always ask", "permissions", "ask",
+                         ("Bash(dangerouslyDisableSandbox:true)",)),
+    "powershell_asks": Switch("PowerShell always asks", "permissions", "ask", ("PowerShell",)),
+    "bash_asks": Switch("Bash always asks", "permissions", "ask", ("Bash",)),
+    "admin_excludes": Switch("Only admins exclude commands from the sandbox", "sandbox",
+                             "allowManagedExcludedCommandsOnly"),
+    "reads_blocked": Switch("Claude can't read outside of the session's folder", "permissions",
+                            "blockReadsOutsideWorkingDirectories"),
+    "powershell_blocks": Switch("Block PowerShell commands that get around a Read rule",
+                                "permissions", "deny", (
+                                    "PowerShell(Select-String *)", "PowerShell(Get-Content *)",
+                                    "PowerShell(Format-Hex *)", "PowerShell(git grep *)",
+                                    "PowerShell(git diff --no-index *)")),
+    "desktop_tools": Switch("Claude Desktop's own tools run without asking", "permissions",
+                            "allow", ("mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up")),
 }
 
 # The switches that a template turns on, in the order of the page. It turns off the others of
@@ -250,7 +259,8 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
                 f"MCP allowlist: refusing to clear all {len(had)} entries -- an empty "
                 "allowlist blocks every MCP server on every managed device. Use `30-mcp (raw)` "
                 "if that is the intent.")
-        p["mcp"]["allowedMcpServers"] = entries
+        if entries or "allowedMcpServers" in p["mcp"]:    # without a list, people can add servers
+            p["mcp"]["allowedMcpServers"] = entries
     elif section == "claude_md":
         p["claude_md"] = form["text"].replace("\r\n", "\n")
         if not p["claude_md"].endswith("\n"):

@@ -14,6 +14,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+from collections.abc import Callable
 from urllib.parse import quote
 
 import psycopg
@@ -78,8 +79,8 @@ from app.control_plane.mcp import effective_grant, ungranted
 from app.control_plane.policy.export import export_tree, tar_bytes
 from app.control_plane.policy.fragments import PolicyError, render_fragments, stored_part
 from app.control_plane.policy.sections import (
-    SECTIONS, TEMPLATE_SWITCHES, TEMPLATES, apply_section, check_complete, section_form,
-    template_of)
+    PROTECTION, SECTIONS, TEMPLATE_SWITCHES, TEMPLATES, apply_section, check_complete,
+    section_form, template_of)
 from app.control_plane.secret_files import files_used
 from app.control_plane.setup_document import StepError
 from app.control_plane.setup_routes import (
@@ -88,6 +89,7 @@ from app.control_plane.site import ORGANIZATION_KEYS, set_organization, site_yam
 from app.control_plane.starter import DEPLOYMENT_ID, starter_sections, written_id
 from app.control_plane.store import (
     PRUNE_POD, STALE_POD, Store, StoreError, error_text, log_error)
+from app.control_plane.tiers import TIERS, apply_tier, differences
 from app.gateway_client import GatewayClient, GatewayError
 
 
@@ -300,10 +302,18 @@ async def policy_page(request: Request, version: int | None = None,
                      } if policy is not None else {}
     except PolicyError as e:
         policy, error = None, error or f"Managed policy: {e}"
+    tier_changes = {}
+    try:
+        with stored_part("policy or fleet"):
+            tier_changes = {name: differences(base["document"], name) for name in TIERS
+                            } if policy is not None else {}
+    except PolicyError as e:
+        error = error or f"Tier: {e}"
     return _page(
-        request, "config_policy.html", admin, nav="policy", base=base,
+        request, "config_policy.html", admin, nav="policy", base=base, tier_changes=tier_changes,
         active=active, policy=policy, sections=SECTIONS, forms=forms,
-        protection_templates=TEMPLATES, template_switches=TEMPLATE_SWITCHES,
+        protection=PROTECTION, protection_templates=TEMPLATES,
+        template_switches=TEMPLATE_SWITCHES,
         template_of=template_of,
         error=error or None, success=success or None,
     )
@@ -355,8 +365,33 @@ async def policy_start(request: Request, version: int | None = None):
     )
 
 
+# Above /config/policy/{section} too.
+@router.post("/config/policy/tier")
+async def policy_tier(request: Request, version: int | None = None):
+    def change(document: dict, form: dict) -> tuple[dict, str]:
+        check_complete(form, ("tier",))
+        if (name := form["tier"]) not in TIERS:
+            *others, last = TIERS
+            raise PolicyError(f"choose {', '.join(others)} or {last}")
+        with stored_part("policy or fleet"):
+            return apply_tier(document, name), f"policy: tier {name}"
+    return await _policy_save(request, version, "tier", "Tier", change)
+
+
 @router.post("/config/policy/{section}")
 async def policy_save(request: Request, section: str, version: int | None = None):
+    def change(document: dict, form: dict) -> tuple[dict, str]:
+        with stored_part("policy"):
+            policy = apply_section(document["policy"], section, form)
+        return {**document, "policy": policy}, f"policy: {section}"
+    title = SECTIONS[section].title if section in SECTIONS else "Policy"
+    return await _policy_save(request, version, section, title, change)
+
+
+async def _policy_save(request: Request, version: int | None, section: str, title: str,
+                       change: Callable[[dict, dict], tuple[dict, str]]) -> RedirectResponse:
+    """Save a draft with what `change` makes of the base version's document and the form. It also
+    gives the draft's note."""
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -372,23 +407,20 @@ async def policy_save(request: Request, section: str, version: int | None = None
                             error="No base version with a policy section to edit",
                             version=base["id"] if base else None)
     form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
-    title = SECTIONS[section].title if section in SECTIONS else "Policy"
     try:
-        with stored_part("policy"):
-            policy = apply_section(base["document"]["policy"], section, form)
-        doc = {**base["document"], "policy": policy}
+        doc, note = change(base["document"], form)
         validate_document(doc)
         rendered = render_checked(doc)
     except (PolicyError, ConfigError) as e:
         return _redirect_to("/config/policy", error=f"{title}: {e}", version=base["id"])
     new = await store.create_version(
-        doc, rendered, sha256_of(rendered), _actor(admin), f"policy: {section}",
+        doc, rendered, sha256_of(rendered), _actor(admin), note,
     )
     await store.audit(_actor(admin), "policy_edit", new["id"],
                       {"section": section, "base_version": base["id"]})
     return _redirect_to(
         "/config/policy",
-        success=f"Version {new['id']} saved as a draft (policy: {section})", version=new["id"],
+        success=f"Version {new['id']} saved as a draft ({note})", version=new["id"],
     )
 
 

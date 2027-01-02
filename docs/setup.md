@@ -230,7 +230,8 @@ doesn't have, a failed test is normal. You can then
 **Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
 
 - The recommended settings from the setup block every MCP server that a person added. They also turn off the mode that
-  skips all permission questions. On [Managed policy](configuration-pages.md#managed-policy), you can change both.
+  skips all permission questions, and new sessions in a terminal start in Manual mode. On
+  [Managed policy](configuration-pages.md#managed-policy), you can change all three.
 - They run shell commands in a sandbox on a Mac, on Linux and in WSL 2. There, Claude can change files in the session's
   folder and read files that no rule covers without asking, and some commands, such as `git init`, can fail. Claude Code
   may ask you first to approve your organization's settings, and exits if you refuse. In a terminal or an editor on

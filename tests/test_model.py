@@ -11,6 +11,7 @@ from app.control_plane.model import (
     sha256_of,
     validate_gateway,
 )
+from app.control_plane.policy.validate import policy_warnings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gateway.full.yaml"
 
@@ -236,6 +237,31 @@ def test_a_lane_row_that_ended_reaches_the_version_page():
                                "inference": {}})
     assert [w for w in document_warnings(doc, render_gateway_yaml(doc))
             if "lanes.gateway.desktop.set.chatTabEnabled" in w]
+
+
+@pytest.mark.parametrize("lock", ["allowManagedHooksOnly", "allowManagedPermissionRulesOnly"])
+def test_locks_that_do_not_reach_the_code_tab_get_a_warning(lock):
+    from app.control_plane.model import attach_policy, document_warnings
+    from app.control_plane.starter import starter_sections
+
+    def warned(doc):
+        return ("policy: the locks for Claude Code don't reach Claude Desktop's Code tab, because "
+                "these settings apply to the terminal and editors only. Change that under "
+                "Gateway lane") in document_warnings(doc, render_gateway_yaml(doc))
+    doc = attach_policy(import_gateway_yaml(FIXTURE.read_text()), **starter_sections({}))
+    assert not warned(doc)                              # the recommended settings have no lock
+    security, lane = doc["policy"]["security"], doc["policy"]["lanes"]["gateway"]
+    security[lock] = False
+    assert not warned(doc)
+    security[lock] = True
+    assert warned(doc)
+    assert not warned({key: value for key, value in doc.items() if key != "fleet"})
+    lane["cli"] = {"drop_keys": [lock]}
+    assert not warned(doc)                              # the gateway doesn't serve it
+    assert policy_warnings({**doc["policy"], "lanes": {"gateway": {"cli": {"drop_keys": 3}}}}, {})
+    lane["cli"] = {}
+    lane["settings_under"] = "code"
+    assert not warned(doc)
 
 
 def test_an_empty_desktop_home_doesnt_hide_the_warning():

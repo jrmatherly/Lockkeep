@@ -312,8 +312,8 @@ model list. Without one, they get the newest if the built-in models are on and e
 proxy for it, without a `models` list of its own. Otherwise they stay blank. If the document has a
 hand-written `managed` block, the button replaces it, so copy what you want to keep first.
 
-The typed sections cover the common edits. The sections marked **raw** take JSON, for the other
-settings that the console accepts.
+**Tier**, at the top of the page, sets the most important settings in one step, see [Tiers](#tiers). The typed
+sections cover the common edits. The sections marked **raw** take JSON, for the other settings that the console accepts.
 
 - The **Permissions** rules reach Claude Code only, with one exception. A deny rule that is only a tool's name,
   such as `WebFetch`, also turns that tool off in Claude Desktop. Gateway lane can send all the rules to its Code tab.
@@ -324,9 +324,16 @@ settings that the console accepts.
   create or change a file that a `Read` rule covers. A shell command can still get around the rule, see
   [Shell commands and secret files](#shell-commands-and-secret-files). An existing version doesn't get `Read(//**/.env)` by
   itself: add it under **Permissions**, in **Never allow**.
-- While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
-  adds to Claude Code. The typed box refuses to clear a list
-  that has entries. The raw section allows it.
+- The recommended settings set `permissions.defaultMode` to `default`, so that new sessions in a terminal start in Manual
+  mode. Without it, they
+  [normally start in Auto mode](https://code.claude.com/docs/en/permission-modes#which-mode-a-session-starts-in). This
+  isn't a lock: people can pick another mode. An existing version doesn't get it by itself: add it in
+  **20-security (raw)**.
+- A saved but empty **MCP allowlist** [blocks every MCP server](https://code.claude.com/docs/en/managed-mcp) that a user
+  adds to Claude Code. Without a saved list, none is blocked. The box is blank in both cases, and the text below it says
+  which one it is. While `allowManagedMcpServersOnly` is off, people can still allow a server in their own settings. To
+  let them add servers without that step, remove `allowedMcpServers` in **30-mcp (raw)**, or choose the [tier](#tiers)
+  Personal or Team. The typed box refuses to clear a list that has entries. The raw section allows it.
 - **Gateway lane** sets values that the gateway serves instead of the ones above. **Where these settings apply** is for
   the whole page, but Claude Desktop never takes the model or the provider from here. With **Terminal, editors and Claude Desktop's Code tab**, the gateway gets the settings under `code`
   instead of `cli`. First [give the devices their files](devices.md#let-your-rules-reach-the-code-tab), because on a
@@ -336,8 +343,8 @@ settings that the console accepts.
   Claude Code [ignores it from a gateway](https://code.claude.com/docs/en/claude-apps-gateway-config#managed).
 - Desktop rows under **Lanes (raw)** need a `fleet` section. A key can't be set both there and on Fleet lane.
 
-These settings lock Claude Code down. Apart from two keys of `sandbox`, they have no field, so add them to the raw
-section in the table. Only `sandbox` is in the recommended settings.
+These settings lock Claude Code down. Apart from three keys of `sandbox`, they have no field, so add them to the raw
+section in the table, or choose a [tier](#tiers) that has them. Only `sandbox` is in the recommended settings.
 
 | Setting | Section | What it does |
 |---|---|---|
@@ -361,6 +368,103 @@ tasks and the Code tab's sandbox [in Claude Desktop](https://claude.com/docs/thi
 To use another list there, set `coworkEgressAllowedHosts` on Fleet lane.
 
 A version's page has a link that downloads the settings as files.
+
+### Tiers
+
+A tier is a set of settings for everybody. It is a starting point: after you choose one, you can change every setting
+on this page and on [Fleet lane](#fleet-lane). Choosing a tier saves a draft, and nothing reaches a device before you
+publish it. The page lists what each tier would change, without the values. It calls a version **Custom** if its
+settings fit no tier. The recommended settings fit none: they allow auto mode, as Personal and Team do, but block the
+MCP servers that people add, as Company and Regulated do.
+
+| Setting | Personal | Team | Company | Regulated |
+|---|---|---|---|---|
+| For | One person, as at home | Small teams that trust each other | Most companies | Regulated work |
+| [Shell commands](#shell-commands-and-secret-files) | **Sandbox** | **Sandbox** | **Sandbox, fewer questions** | **Sandbox, fewer questions** |
+| **Only admins exclude commands from the sandbox** | On | On | On | On |
+| **Claude can't read outside of the session's folder** | Off | Off | Off | On |
+| Auto mode: `disableAutoMode`, and `autoModeEnabled` in Claude Desktop | Allowed, in Claude Desktop only in the Code tab | The same | Off | Off |
+| New sessions in a terminal and in the Code tab start in Manual mode: `permissions.defaultMode`, and `codeDefaultPermissionMode` in Claude Desktop | Yes | Yes | Yes | Yes |
+| People's own permission rules: `allowManagedPermissionRulesOnly` | Count | Count | Ignored | Ignored |
+| People's own hooks: `allowManagedHooksOnly` | Run | Run | Blocked | Blocked |
+| People's own MCP servers in Claude Code: `allowManagedMcpServersOnly` and **MCP allowlist** | Allowed | Allowed | Only the servers in your list | Only the servers in your list |
+| Local MCP servers in Claude Desktop: `isLocalDevMcpEnabled` | Allowed | Allowed | Off | Off |
+| People's own plugins in Claude Desktop: `userPluginMarketplacesEnabled` and `userPluginUploadsEnabled` | Allowed | Off | Off | Off |
+| Desktop extensions: `isDesktopExtensionEnabled` | Not set, which means off | The same | The same | The same |
+| Nonessential services of Claude Desktop: `disableNonessentialServices` | On | On | On | Off |
+| A downloaded update of Claude Desktop installs after: `autoUpdaterEnforcementHours` | Not set: 72 hours, once the device is idle | The same | 24 hours | 24 hours |
+
+Every tier also has these settings, and a version without one of them is **Custom**:
+
+- the `Read` rules of the recommended settings for files with credentials. A tier adds the missing ones, but not the
+  exception for `.env.example`: add `Read(!**/.env.example)` at the end of **Never allow** yourself if you need it
+- no mode that skips all permission questions, in Claude Code and in Claude Desktop
+- `parentSettingsBehavior` set to `merge`
+- a question before Claude Desktop starts a subagent: `Task` set to `ask` in `builtinToolPolicy`
+- **Claude Desktop's own tools run without asking**
+
+The page doesn't notice an exception of your own, such as `Read(!**/.env)`, that undoes one of these `Read` rules.
+
+**What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
+list of MCP servers stays too. In Personal and Team, people can then
+[add other servers to it in their own settings](https://code.claude.com/docs/en/managed-mcp). Only an empty list goes
+there, because it blocks every server. If **Gateway lane** or **Lanes (raw)** leaves out or replaces a setting of the
+tier, choosing the tier removes that. Personal and Team don't set `allowedMcpServers` and `disableAutoMode`, so one that
+is left out there stays left out.
+
+**A version without a `fleet` section** has no settings for Claude Desktop. A tier then changes only Claude Code, and
+Personal and Team are the same.
+
+What to know before you choose:
+
+- **Every tier** runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. If a tool fails there, exclude its
+  command with `excludedCommands` in **20-security (raw)**. Before Claude Code 2.1.345, a repository can still exclude
+  commands by itself.
+- **Auto mode in Personal and Team:** from 2027-02-16, it needs
+  [a model provider that returns Anthropic's safety checks](https://claude.com/docs/third-party/claude-desktop/gateway-auto-mode),
+  [Claude Code 2.1.345 or later](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode), and
+  Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.
+- **Personal and Team on Windows** have no sandbox outside of WSL 2. PowerShell asks for every command, also in auto
+  mode. Bash from Git for Windows searches a folder without asking, and can show a secret file. In WSL 2, commands run in
+  the sandbox instead. If you turn off **PowerShell always asks**, auto mode runs commands without a question, and a
+  folder search there can show a secret file too.
+- **Company and Regulated** use **Sandbox, fewer questions**. Claude Code then asks each person once to approve the
+  settings, and exits if they refuse. [Tell people about it first](#shell-commands-and-secret-files). In plan mode, every
+  Bash command asks. `/goal`, people's own status lines and the hooks of most plugins
+  [stop working](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+- **Company and Regulated ignore the permission rules in people's own files and in projects,** also those that block
+  something. Copy the ones that you rely on into **Permissions** first.
+- **Company and Regulated stop the MCP servers that people already use in Claude Code,** unless they are in your **MCP
+  allowlist**. Without a list, all of them stop.
+- **People's own plugins off in Claude Desktop,** as in Team, Company and Regulated, doesn't remove plugins that somebody
+  [already uploaded](https://claude.com/docs/third-party/claude-desktop/configuration#userpluginuploadsenabled), and
+  doesn't limit Claude Code in a terminal.
+- **Desktop extensions** stay unset, because `false`
+  [also stops the `.mcpb` bundles of plugins](https://claude.com/docs/third-party/claude-desktop/configuration#isdesktopextensionenabled),
+  your organization's own too. In Company and Regulated, `isLocalDevMcpEnabled` stops most of them anyway. Choosing a
+  tier removes a value that you set.
+- **Company and Regulated in Claude Desktop** also stop
+  [most plugins' local servers](https://claude.com/docs/third-party/claude-desktop/configuration#islocaldevmcpenabled).
+  24 hours after an update is downloaded, the app
+  [restarts, also while somebody uses it](https://claude.com/docs/third-party/claude-desktop/configuration#autoupdaterenforcementhours),
+  but not while Claude works on a task.
+- **The locks of Company and Regulated for Claude Code** count in the terminal and in editors. They reach the Code tab of
+  Claude Desktop only if you
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. Without that, the page
+  and the version's page say so. They never reach Cowork or Chat, where only the settings on Fleet lane count. People can
+  also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device may
+  [use only this gateway](devices.md#allow-only-this-gateway).
+- **Regulated** can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.
+  In Claude Desktop, [connector icons, hosted previews and MCP Apps widgets](https://claude.com/docs/third-party/claude-desktop/configuration#disablenonessentialservices)
+  don't work.
+
+Anthropic has [profiles for Claude Desktop](https://claude.com/docs/third-party/claude-desktop/security-profiles) called
+Standard, Restricted and Locked down. They are something else: examples for Claude Desktop alone, with other values.
+
+Each tier was started on a real gateway. Auto mode, `allowManagedExcludedCommandsOnly` and
+`blockReadsOutsideWorkingDirectories` weren't tried on a Mac or on Windows. Also not tried: whether a terminal session
+starts in Manual mode with `permissions.defaultMode`, and whether skills in the Code tab can read their own files with
+`allowManagedPermissionRulesOnly`.
 
 ### Shell commands and secret files
 
@@ -387,6 +491,9 @@ shows **Custom**.
 | **Sandbox, fewer questions**, in the recommended settings | Yes | Yes | By **Bash always asks** | Yes | Yes |
 | **Ask before every command** | | | | Yes | Yes |
 
+In auto mode, **Sandbox, fewer questions** asks for each Bash command, even `ls`, from Claude Code 2.1.345. With
+**Sandbox**, in a test on Linux, commands that only read ran without a question, and `grep -r` couldn't read the `.env`.
+
 | Switch | What it does | Its price |
 |---|---|---|
 | **Run shell commands in a sandbox** | On a Mac, on Linux and in WSL 2, the system itself keeps commands and scripts from files that a `Read` rule covers | Commands can't write outside of the session's folders and a temporary folder, `git init` and `git config` can fail, and new websites ask. Tools that need a saved login or their own connection, such as `kubectl`, `aws`, `docker`, `gh` or Git over SSH, [can fail](https://code.claude.com/docs/en/sandbox-troubleshooting). On Linux and in WSL 2, commands can't read `.env.example` either |
@@ -394,6 +501,8 @@ shows **Custom**.
 | **Retries outside the sandbox always ask** | When the sandbox blocks a command, Claude can [try it again outside](https://code.claude.com/docs/en/sandbox-setup#the-unsandboxed-retry-escape-hatch). Without this switch, an allow rule or auto mode can approve that without a question. It doesn't cover commands that somebody excluded from the sandbox. **Bash always asks** covers both | A question for each retry, and `claude -p` can't run them |
 | **PowerShell always asks** | On Windows, no PowerShell command runs without an approval | A question for every command, and `claude -p` can't use PowerShell. Whoever approves a command that reads the file shows it to Claude |
 | **Bash always asks** | The same for Bash, which is also on Windows when Git for Windows is installed | A question for every command on every system, and `claude -p` can't use Bash. Where sandboxed commands run without asking, it counts only outside the sandbox, in plan mode and in auto mode |
+| **Only admins exclude commands from the sandbox** | Claude Code ignores the commands that a repository excludes from the sandbox. Only `excludedCommands` in **20-security (raw)** counts. In the recommended settings, and no template changes it | A tool that fails in the sandbox has to be excluded here, not by each person. Needs [Claude Code 2.1.345](https://code.claude.com/docs/en/changelog) |
+| **Claude can't read outside of the session's folder** | [Claude's file tools can't read files there](https://code.claude.com/docs/en/settings-reference#permissions-blockreadsoutsideworkingdirectories), and commands in the sandbox can't read the rest of the home folder, other people's home folders or other drives. People can still add a folder with `/add-dir`. Other shell commands aren't blocked, but those that Claude Code recognizes as reading a file there usually ask. Needs Claude Code 2.1.257. Not in the recommended settings, and no template changes it | Tools that a command reads from the home folder, such as a Node.js or Python installed there, can stop working |
 | **Block PowerShell commands that get around a Read rule** | Refuses `Select-String`, `Get-Content`, `Format-Hex`, `git grep` and `git diff --no-index` for every file. Claude's own search tool still works, and keeps to the rule | The list can never be complete |
 | **Claude Desktop's own tools run without asking** | Allows `mcp__ccd_turn__update_plan` and `mcp__ccd_turn__wrap_up`, which ask in the Code tab while `allowManagedPermissionRulesOnly` is on | None known |
 
@@ -414,6 +523,7 @@ What to know for each system:
   with such files, as in `Read(//srv/**/.env)`.
 - **A file without a rule stays readable.** One example is a `.env.local` outside of the session's folder, which the
   recommended rules don't cover. With **Sandboxed commands run without asking**, a script then reads it without a question.
+  **Claude can't read outside of the session's folder** stopped that in a test on Linux.
 - **Your own `Read` rules count in the sandbox too.** The recommended ones cover the saved logins of Git, `gh`, `docker`
   and `kubectl`, and `.pem` files in the session's folder, also the certificates that a tool there may need. If a tool
   fails, name its command under
@@ -421,10 +531,11 @@ What to know for each system:
   in **20-security (raw)**. Such a command then runs without the sandbox. Removing the rule is enough only for some
   tools, because [the sandbox hides the logins](https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default)
   of SSH, AWS, Azure and Google Cloud also without a rule.
-- **People and repositories can exclude commands from the sandbox.** With `"excludedCommands": ["grep *"]` in a
-  repository's `.claude/settings.json`, `grep -r` printed a `.env` without a question under the template **Sandbox**. With
-  **Sandbox, fewer questions** it asked. `"allowUnsandboxedCommands": false` in `sandbox`, under **20-security (raw)**,
-  also stopped it: Claude Code then
+- **People and repositories can exclude commands from the sandbox,** unless **Only admins exclude commands from the
+  sandbox** is on. With `"excludedCommands": ["grep *"]` in a repository's `.claude/settings.json`, `grep -r` printed a
+  `.env` without a question under the template **Sandbox**, in Manual mode and in auto mode. With the switch on, it no
+  longer did. Claude Code before 2.1.345 doesn't know the switch. With **Sandbox, fewer questions**, the command asked.
+  `"allowUnsandboxedCommands": false` in `sandbox`, under **20-security (raw)**, also stopped it: Claude Code then
   [ignores a repository's list](https://code.claude.com/docs/en/sandbox-admin-config#repository-settings-under-an-admin-required-sandbox),
   and Claude can't leave the sandbox by itself. On Windows outside of WSL 2, most PowerShell commands then don't run.
 - **The Code tab of Claude Desktop** gets these switches only if you choose it under **Gateway lane**. Without that,
@@ -435,13 +546,16 @@ No setting replaces this: keep secret files out of the folders that people open 
 the values of `.env` files is possible, but it needs a script on every device, and parts of a value still get through.
 
 The recommended settings use **Sandbox, fewer questions**, because in a terminal or an editor, a shell command outside
-of the sandbox then always asks: on Windows, also with Git for Windows, and when a repository excludes the command.
+of the sandbox then always asks: on Windows, also with Git for Windows, and when a command is excluded from it.
 The version page gives two warnings about it, one for computers where the sandbox doesn't run, and one for what
 sandboxed commands can do without a question. An existing version changes only when you save this section.
 
 Both sandbox templates were tried on a Mac and on Windows, with `claude -p` and in the Code tab, and in a Linux
-container. The PowerShell blocks were tried with `claude -p` on Windows. Not tried: WSL 2, auto mode, and Windows with Git
-for Windows.
+container. The PowerShell blocks were tried with `claude -p` on Windows. Auto mode and the switches **Only admins exclude
+commands from the sandbox** and **Claude can't read outside of the session's folder** were tried only in a Linux
+container, with `claude -p` 2.1.358. In auto mode under **Rules only**, `grep -r` printed the `.env` without a
+question, because auto mode takes it as a command that only reads. Not tried: WSL 2, Windows with Git for Windows, and
+commands that change something in auto mode.
 
 **Tell people about the approval before you publish Sandbox, fewer questions.** When they next start Claude Code 2.1.353
 or later in a terminal, it says "Managed settings require approval", names `sandbox.autoAllowBashIfSandboxed`, and warns
