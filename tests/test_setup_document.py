@@ -799,3 +799,18 @@ def test_a_reference_to_a_group_must_be_written_out():
     document["gateway"]["admin"]["admin_groups"] = ["admins", "${ADMINS}"]
     with pytest.raises(StepError, match="admin_groups must not hold"):
         build_document(answers_of(document), document)
+
+
+def test_a_repair_needs_a_list_while_a_row_is_less_strict():
+    from tests.test_tiers import grant, rows
+    row = grant("lab", "Personal")
+    document = rows("Company", row, allowed_groups=["lab", "authors"])
+    blank = answers_of(document)
+    del blank["people"]["allowed_groups"]
+    with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
+        build_document(blank, document)
+    document["gateway"]["oidc"]["allowed_email_domains"] = ["example.com"]
+    assert "allowed_groups" not in build_document(blank, document)["gateway"]["oidc"]
+    blank["sign_in"]["leave_out"] = True
+    with pytest.raises(ConfigError, match="the gateway can't name everybody else"):
+        build_document(blank, document)

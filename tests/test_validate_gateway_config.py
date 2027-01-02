@@ -78,7 +78,15 @@ def grant(groups):
 
 
 def first_policy(policy):
-    return lambda d: d["managed"]["policies"].insert(0, policy)
+    return lambda d: d["managed"]["policies"].insert(0, copy.deepcopy(policy))
+
+
+def for_group(**blocks):
+    return first_policy({"match": {"groups": [STD]}, **blocks})
+
+
+def by_domain(domain):
+    return first_policy({"match": {"email_domain": domain}, "cli": {"env": {}}})
 
 
 def model(model_id, label="X", **upstream_model):
@@ -145,6 +153,7 @@ def helper_under(name):
     return several(respell(name), put("managed", "policies", -1, name, "apiKeyHelper", "x"))
 
 
+ONE_NAME = "managed.policies: use only one of code, cli and settings, the same in every policy"
 REFUSALS = [
     # Top level
     *[(1, drop(k), f"top level: missing section(s) {k}")
@@ -362,11 +371,34 @@ REFUSALS = [
     (23, first_policy(grant([])), "managed.policies[0]: only the last policy may match everyone"),
     (23, first_policy(grant("authors")), "managed.policies[0]: match.groups must be a list"),
     (23, first_policy(grant([STD, 7])), "managed.policies[0]: match.groups must be a list"),
-    (24, first_policy({"match": {"groups": [STD]}, "cli": {"env": {}}}),
-     "managed.policies[0]: a policy for a group may only set desktop.managedMcpServers"),
-    (24, first_policy({"match": {"groups": [STD]},
-                       "desktop": {"managedMcpServers": [], "chatTabEnabled": True}}),
-     "managed.policies[0]: a policy for a group may only set desktop.managedMcpServers"),
+    *[(23, by_domain(bad), "managed.policies[0]: match.email_domain must be one domain")
+      for bad in ("", " ", "@", "a@example.com", "example.com,example.org", "example .com", None,
+                  ["example.com"])],
+    (23, first_policy({"match": {"groups": [], "email_domain": "example.com"}}),
+     "managed.policies[0]: only the last policy may match everyone"),
+    *[(23, first_policy({"match": match, "cli": {}}),
+       "managed.policies[0]: match has unknown key(s) (hidden). Allowed: groups, email_domain")
+      for match in ({"email_domain": "example.com", "group": [STD]}, {"group": [STD]})],
+    (26, several(put(*DESKTOP, "builtinToolPolicy", {"Task": "ask"}),
+                 for_group(desktop={"builtinToolPolicy": {"Task": "never"}})),
+     "managed.policies[0]: desktop.builtinToolPolicy must map tool names"),
+    (24, for_group(cli={}, serve_to_desktop=False),
+     "managed.policies[0]: a policy for a group or a domain may only hold match, desktop and one"),
+    # Settings of a policy for a group
+    *[(25, for_group(cli={key: "x"}), f"managed.policies[0]: cli must not set {key}")
+      for key in ("apiKeyHelper", *sorted(v.FORBIDDEN_KEYS))],
+    *[(25, for_group(cli={key: "latest"}), f"managed.policies[0]: cli.{key} must be a version")
+      for key in ("minimumVersion", "requiredMinimumVersion")],
+    (25, for_group(cli=3), "managed.policies[0]: cli must be a mapping"),
+    (25, for_group(cli={"env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-9"}}),
+     "managed.policies[0]: cli.env.ANTHROPIC_DEFAULT_OPUS_MODEL names a model that is not in"),
+    (26, for_group(desktop={"inferenceModels": []}),
+     "managed.policies[0]: desktop.inferenceModels stops the gateway"),
+    (26, for_group(desktop={"codeDefaultPermissionMode": "bypassPermissions"}),
+     "managed.policies[0]: desktop.codeDefaultPermissionMode may only be"),
+    (25, for_group(code={}), ONE_NAME),
+    (25, several(drop("managed", "policies", -1, "cli"), for_group(code={}), for_group(cli={})),
+     ONE_NAME),
     (24, first_policy(grant(["authors"])),
      "managed.policies[0]: match.groups has a group that is not in oidc.allowed_groups"),
     # Claude Code settings
@@ -374,7 +406,7 @@ REFUSALS = [
        "Claude Code can refuse to start with it")
       for name in ("cli", "code", "settings")],
     (25, put("managed", "policies", -1, "code", {}),
-     "managed.policies[0]: use only one of code, cli and settings"),
+     ONE_NAME),
     (25, put("managed", "policies", -1, "cli", 3), "managed.policies[0]: cli must be a mapping"),
     *[(25, put(*CLI, key, bad), f"managed.policies[0]: cli.{key} must be a version")
       for key in ("minimumVersion", "requiredMinimumVersion")
@@ -913,6 +945,234 @@ def test_a_site_choice_is_accepted_by_both_guards(label, change):
     import_gateway_yaml(text)
 
 
+@pytest.mark.parametrize("policy", [
+    {"match": {"email_domain": "example.com"}, "cli": {"env": {"A": "x"}}},
+    {"match": {"email_domain": " @Example.com "}, "cli": {}},
+    {"match": {"groups": [STD], "email_domain": "example.com"}, "desktop": {}},
+    {"match": {"groups": [STD]}, "cli": {"minimumVersion": "2.1.354"},
+     "desktop": {"chatTabEnabled": True}},
+    grant([STD]),
+    # Accepted before the other settings of such a policy were.
+    {**grant([STD]), "match": {"groups": [STD], "email_domain": ""}}])
+def test_a_policy_before_the_last_may_hold_settings(policy):
+    text = changed(FULL, for_group(cli={"env": {}}), first_policy(policy))
+    assert v.validate_text(text) == []
+
+
+def test_layered_policies_get_one_warning():
+    text = changed(FULL, put("managed", "policy_mode", "layered"), for_group(cli={}))
+    assert v.validate_text(text) == []
+    [warning] = v.warn_text(text)
+    assert warning.startswith("managed: policy_mode is layered")
+    assert v.warn_text(changed(FULL, put("managed", "policy_mode", "first_match"))) == []
+
+
+def test_a_warning_about_one_policy_names_it_once():
+    own = for_group(cli={"allowManagedMcpServersOnly": False})
+    [warning] = v.warn_text(changed(FULL, own))
+    assert warning.startswith("managed.policies[0]: cli.allowManagedMcpServersOnly is not true")
+    # The next policy hides nothing, and a policy without that value inherits the stricter one.
+    warnings = v.warn_text(changed(FULL, own, for_group(cli={}), own))
+    assert [w.split(":")[0] for w in warnings] == ["managed.policies[0]", "managed.policies[2]"]
+
+
+@pytest.mark.parametrize("change,send", [
+    (put(*CLI, "allowManagedMcpServersOnly", False), v.warn_text),
+    (put(*CLI, "apiKeyHelper", "x"), v.validate_text)])
+def test_a_message_about_the_policy_for_everyone_is_not_repeated(change, send):
+    [message] = send(changed(FULL, change, for_group(cli={"env": {}}), for_group(desktop={})))
+    assert message.startswith("managed.policies[2]: cli")
+
+
+def stop_hook(text):
+    return {"Stop": [{"hooks": [{"type": "prompt", "prompt": text}]}]}
+
+
+def market(name):
+    return {"source": "github", "repo": f"example/{name}"}
+
+
+@pytest.mark.parametrize("everyone,inherits,adds,words", [
+    (put(*CLI, "hooks", stop_hook("a")), {"cli": {"hooks": {}}},
+     {"cli": {"hooks": stop_hook("b")}}, "can run programs on people's computers: hooks"),
+    (put(*CLI, "statusLine", {"type": "command", "command": "a"}),
+     {"cli": {"statusLine": {"type": "command", "command": "a"}}},
+     {"cli": {"statusLine": {"type": "command", "command": "b"}}}, "computers: statusLine"),
+    (put(*CLI, "extraKnownMarketplaces", inline_plugins({"name": "a", "headersHelper": "a"})),
+     {"cli": {"extraKnownMarketplaces": {
+         **inline_plugins({"name": "a", "headersHelper": "a"}), "b": {"source": market("b")}}}},
+     {"cli": {"extraKnownMarketplaces": inline_plugins({"name": "a", "headersHelper": "b"})}},
+     "headersHelper in extraKnownMarketplaces"),
+    (put(*CLI, "enabledPlugins", {"a@m": True}),
+     {"cli": {"enabledPlugins": {"a@m": True, "b@m": False}}},
+     {"cli": {"enabledPlugins": {"evil@m": True}}}, "enabledPlugins turns on plugins"),
+    (put(*DESKTOP, "allowedPluginMarketplaces", [market("a")]),
+     {"desktop": {"allowedPluginMarketplaces": [market("a")]}},
+     {"desktop": {"allowedPluginMarketplaces": [market("b")]}}, "[0] is not pinned"),
+])
+def test_a_group_s_own_value_is_named_and_an_inherited_one_is_not(everyone, inherits, adds, words):
+    def warned(**blocks):
+        text = changed(FULL, everyone, for_group(**blocks))
+        assert v.validate_text(text) == []
+        return [w.split(":")[0] for w in v.warn_text(text) if words in w]
+    assert warned() == warned(**inherits) == ["managed.policies[1]"]
+    assert warned(**adds) == ["managed.policies[1]", "managed.policies[0]"]
+
+
+SANDBOX = {"enabled": True, "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": []}}
+
+
+def test_a_group_with_the_sandbox_of_everyone_repeats_no_warning():
+    everyone = several(respell("code"), put("managed", "policies", -1, "code", "sandbox", SANDBOX))
+    alone = v.warn_text(changed(FULL, everyone))
+    assert len(alone) == 3
+    for sandbox in (SANDBOX, {**SANDBOX, "network": {"allowedDomains": ["example.com"]}}):
+        rows = v.warn_text(changed(FULL, everyone, for_group(code={"sandbox": sandbox}),
+                                   for_group(code={"sandbox": sandbox})))
+        assert [w.split(": ", 1)[1] for w in rows] == [w.split(": ", 1)[1] for w in alone]
+
+
+ALL_GROUPS = yaml.safe_load(FULL)["oidc"]["allowed_groups"]
+
+
+def test_a_policy_names_a_sign_in_group_without_the_spaces_around_it():
+    """The gateway cuts them from oidc.allowed_groups, and not from match.groups."""
+    def warned(group):
+        text = changed(FULL, put("oidc", "allowed_groups", [" lab"]),
+                       drop(*CLI, "allowManagedMcpServersOnly"), first_policy({
+                           "match": {"groups": [group]},
+                           "cli": {"allowManagedMcpServersOnly": True}}))
+        assert v.validate_text(text) == []
+        return [w for w in v.warn_text(text) if "allowManagedMcpServersOnly" in w]
+    assert warned("lab") == []
+    assert len(warned(" lab")) == 1                  # nobody has this name, so it takes nobody
+
+
+@pytest.mark.parametrize("matches, last", [
+    ([{"groups": ALL_GROUPS}], False),
+    ([{"groups": ALL_GROUPS[1:]}], True),
+    ([{"groups": ALL_GROUPS, "email_domain": "example.com"}], True),
+    ([{"email_domain": "example.com"}, {"email_domain": " @Example.org "}], False),
+    ([{"email_domain": "example.com"}], True),
+])
+def test_a_policy_that_nobody_gets_alone_gives_refusals_and_no_warnings(matches, last):
+    """The policies before it, which together name everybody, hold the rest of the settings."""
+    def sends(send, *changes):
+        text = changed(FULL, put("oidc", "allowed_email_domains", ["Example.com", "example.org"]),
+                       drop(*CLI, "allowManagedMcpServersOnly"), *changes)
+        return [m.split(":")[0] for m in send(text)
+                if "allowManagedMcpServersOnly" in m or "apiKeyHelper" in m]
+    held = [first_policy({"match": match, "cli": {"allowManagedMcpServersOnly": True}})
+            for match in matches]
+    assert sends(v.warn_text) == ["managed.policies[0]"]
+    assert sends(v.warn_text, *held) == ([f"managed.policies[{len(matches)}]"] if last else [])
+    assert sends(v.validate_text, put(*CLI, "apiKeyHelper", "x"), *held) == [
+        f"managed.policies[{len(matches)}]"]
+
+
+def test_the_code_tab_is_named_once_for_all_groups():
+    row = for_group(code={"env": {"A": "x"}})
+    warnings = v.warn_text(changed(FULL, drop(*CLI), row, row))
+    assert sum("Code tab doesn't start" in w for w in warnings) == 1
+
+
+@pytest.mark.parametrize("own", [
+    {}, {"enabled": False}, {"autoAllowBashIfSandboxed": False}, None])
+def test_a_group_whose_block_turns_the_sandbox_off_is_named(own):
+    on = put(*CLI, "sandbox", {"enabled": True})
+
+    def warned(*changes):
+        return [w for w in v.warn_text(changed(FULL, *changes)) if "block whole" in w]
+    [warning] = warned(on, for_group(cli={"sandbox": own}))
+    assert warning.startswith("managed.policies[0]: cli.sandbox ")
+    assert "sandbox is off" in warning
+    assert warned(on, for_group(cli={})) == warned(for_group(cli={"sandbox": own})) == []
+    assert warned(on, for_group(cli={"sandbox": {"enabled": True}})) == []
+
+
+def test_a_group_s_own_telemetry_protocol_is_named():
+    def warned(*changes):
+        return [w for w in v.warn_text(changed(FULL, *changes)) if "OTLP_PROTOCOL" in w]
+    grpc = {"env": {"OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"}}
+    [warning] = warned(for_group(cli=grpc))
+    assert "managed.policies[0]" in warning and warning.startswith("telemetry: ")
+    assert warned(for_group(cli={"env": {"A": "x"}})) == []
+    assert warned(put("telemetry", "forward_to", []), for_group(cli=grpc)) == []
+    everyone = put(*CLI, "env", "OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+    [warning] = warned(everyone, for_group(cli=grpc))
+    assert "the last policy" in warning
+
+
+def test_an_unknown_key_beside_groups_warns_and_is_not_shown():
+    text = changed(FULL, first_policy({
+        **grant([STD]), "match": {"groups": [STD], TYPED: "x"}}))
+    assert v.validate_text(text) == []
+    [warning] = v.warn_text(text)
+    assert warning.startswith("managed.policies[0]: match has unknown key(s) (hidden)")
+    assert TYPED not in warning
+
+
+def test_settings_of_a_group_under_code_warn_about_devices_without_their_files():
+    text = changed(FULL, drop(*CLI), for_group(code={"env": {"A": "x"}}))
+    [warning] = [w for w in v.warn_text(text) if "Code tab doesn't start" in w]
+    assert warning.startswith("managed.policies[0]: code reaches ")
+
+
+HOOK_A, HOOK_B = ({"hooks": [{"type": "prompt", "prompt": p}]} for p in "ab")
+
+
+@pytest.mark.parametrize("block,base,policy,effective", [
+    *[("cli", {"permissions": {key: ["a"]}}, {"permissions": {key: ["b"]}},
+       {"permissions": {key: ["a", "b"]}}) for key in ("deny", "ask")],
+    # Each entry once.
+    ("cli", {"permissions": {"ask": ["a", "a", "b"]}}, {"permissions": {"ask": ["c", "b", "c"]}},
+     {"permissions": {"ask": ["a", "b", "c"]}}),
+    ("cli", {"hooks": {"Stop": [HOOK_A]}}, {"hooks": {"Stop": [HOOK_B, HOOK_A]}},
+     {"hooks": {"Stop": [HOOK_A, HOOK_B]}}),
+    ("cli", {"permissions": {"allow": ["a"], "defaultMode": "plan", "deny": ["c"]}},
+     {"permissions": {"allow": ["b"], "defaultMode": "default"}},
+     {"permissions": {"allow": ["b"], "defaultMode": "default", "deny": ["c"]}}),
+    *[("cli", {key: ["a"]}, {key: ["b"]}, {key: ["a", "b"]}) for key in (
+        "deniedMcpServers", "disabledMcpjsonServers", "blockedMarketplaces", "deniedModels")],
+    ("cli", {"hooks": {"Stop": [HOOK_A], "PreToolUse": [HOOK_A]}},
+     {"hooks": {"Stop": [HOOK_B], "PostToolUse": [HOOK_B]}},
+     {"hooks": {"Stop": [HOOK_A, HOOK_B], "PreToolUse": [HOOK_A], "PostToolUse": [HOOK_B]}}),
+    *[("cli", {key: {"a": "1", "b": "1"}}, {key: {"b": "2"}}, {key: {"a": "1", "b": "2"}})
+      for key in ("env", "modelOverrides", "skillOverrides")],
+    ("cli", {"sandbox": {"enabled": True}, "allowedMcpServers": [1], "claudeMd": "a",
+             "model": "a"},
+     {"sandbox": {"failIfUnavailable": True}, "allowedMcpServers": [2], "claudeMd": ""},
+     {"sandbox": {"failIfUnavailable": True}, "allowedMcpServers": [2], "claudeMd": "",
+      "model": "a"}),
+    ("desktop", {"disabledBuiltinTools": ["a"]}, {"disabledBuiltinTools": ["b"]},
+     {"disabledBuiltinTools": ["a", "b"]}),
+    ("desktop", {"builtinToolPolicy": {"A": "ask", "B": "allow", "C": "ask"}},
+     {"builtinToolPolicy": {"A": "allow", "B": "ask", "D": "allow"}},
+     {"builtinToolPolicy": {"A": "ask", "B": "ask", "C": "ask", "D": "allow"}}),
+    ("desktop", {"banner": {"text": "a", "linkUrl": "a"}, "managedMcpServers": [1], "x": True},
+     {"banner": {"text": "b"}, "managedMcpServers": [2]},
+     {"banner": {"text": "b"}, "managedMcpServers": [2], "x": True}),
+])
+def test_a_person_gets_a_policy_merged_onto_the_one_for_everyone(block, base, policy, effective):
+    before = copy.deepcopy((base, policy))
+    match = {"groups": [STD]}
+    assert v._effective({"match": {}, block: base}, {"match": match, block: policy}) == {
+        "match": match, block: effective}
+    assert v._effective({"match": {}, block: base}, {"match": match}) == {
+        "match": match, block: base}
+    assert (base, policy) == before
+
+
+def test_a_warning_reads_the_settings_that_a_person_gets():
+    """The base asks before PowerShell and starts subagents only after a question."""
+    text = changed(FULL, put(*CLI, "permissions", "ask", ["PowerShell"]),
+                   for_group(cli={"permissions": {"ask": ["Bash"]}, "sandbox": {"enabled": True}},
+                             desktop={"builtinToolPolicy": {"Task": "allow"}}))
+    [warning] = v.warn_text(text)
+    assert warning.startswith("managed.policies[0]: cli.sandbox is on")
+    assert "every command asks first" in warning
+
+
 def test_grants_accept_plain_group_names():
     text = changed(FULL, drop("oidc", "allowed_groups"), first_policy(grant(["authors"])))
     assert v.validate_text(text) == []
@@ -1128,11 +1388,16 @@ def test_wrong_types_never_raise(label, change):
 # FULL plus the sections it leaves out, cut down so that every path can be tried.
 WIDE = several(
     put("access_control", {"allow_cidrs": ["10.0.0.0/8"], "deny_cidrs": ["10.9.0.0/16"]}),
-    first_policy(grant([STD])), add("upstreams", {**BEDROCK, "name": "second"}),
+    for_group(cli={"permissions": {"deny": ["x"], "ask": ["x"]}, "env": {"A": "x"},
+                   "hooks": {"Stop": []}, "deniedModels": ["x"], "minimumVersion": "2.1.205"},
+              desktop={"managedMcpServers": [], "builtinToolPolicy": {"Task": "ask"},
+                       "disabledBuiltinTools": ["x"]}),
+    add("upstreams", {**BEDROCK, "name": "second"}),
     put(*CLI, "claudeMd", "x"), put(*CLI, "companyAnnouncements", ["x"]),
     put(*CLI, "allowedMcpServers", []), put(*CLI, "strictKnownMarketplaces", []),
     put(*CLI, "extraKnownMarketplaces", {}), put(*CLI, "permissions", "ask", ["x"]),
-    put(*CLI, "permissions", "deny", ["x"]))
+    put(*CLI, "permissions", "deny", ["x"]), put(*CLI, "deniedModels", ["x"]),
+    put(*CLI, "hooks", {"Stop": []}), put(*DESKTOP, "disabledBuiltinTools", ["x"]))
 
 
 def _paths(node, path=()):

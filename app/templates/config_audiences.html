@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Who gets what - Lockkeep{% endblock %}
+{% block content %}
+{% set v = "?version=" ~ base.id if base else "" %}
+{# The hidden field tells "none ticked" from a form that lost the field. #}
+{% macro servers_field(legend, ticked) %}
+<fieldset class="fieldset--quiet">
+  <legend class="text-secondary">{{ legend }}</legend>
+  <input type="hidden" name="servers" value="">
+  <div class="form-field">
+    {% for name in view.catalog %}
+    <label><input type="checkbox" name="servers" value="{{ name }}"{% if name in ticked %} checked{% endif %}> <span class="mono">{{ name }}</span></label>
+    {% else %}
+    There are none yet. Add them on <a href="/config/mcp{{ v }}">MCP catalog</a>.
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+<div class="page-header">
+  <h1>Who gets what</h1>
+  <p class="page-header__description">Which settings and MCP servers a group gets. Everybody without a row gets the last line of the list.</p>
+  {% include "_editing.html" %}
+  <details class="page-help">
+    <summary>What to know about rows and tiers</summary>
+    <ul>
+      <li><strong>One person</strong> can't have a row. Make a group with one member at your sign-in provider, and give that group a row.</li>
+      <li><strong>Group names are exact,</strong> with upper and lower case. If your provider has IDs for groups, use the ID. Otherwise, a renamed group stops matching, and nothing tells you.</li>
+      <li><strong>A tier in a row</strong> sets what differs between the tiers. What all tiers share comes from <a href="/config/policy{{ v }}">Managed policy</a> and Fleet lane, also with Regulated: the rules for files with credentials, the lock on bypass permissions mode and the question before a subagent. So choose a tier for everybody on Managed policy first. That page also says what each tier does.</li>
+      <li><strong>Company and Regulated</strong> lock Claude Code in the terminal and in editors. The locks reach the Code tab of Claude Desktop only if you choose it under <a href="/config/policy{{ v }}#section-lane">Gateway lane</a>, which counts for all groups. Also give this group's devices the <a href="/config/site">files for only this gateway</a>. Without them, people can sign in to claude.ai in Claude Desktop and leave these settings.</li>
+      <li><strong>A row can be less strict than the settings for everybody.</strong> It can then need a list of groups or email domains for the sign-in, <span class="mono">oidc.allowed_groups</span> or <span class="mono">oidc.allowed_email_domains</span> on <a href="/config">Gateway config</a>. That is so if everybody has one of these settings and the row doesn't: {{ held_out | join(", ") }}, or a switch of <em>Shell commands and secret files</em> that makes commands ask. For <span class="mono">allowedMcpServers</span>, only an empty list counts. Without a list of groups or domains, the console refuses such a row and names the setting.</li>
+      <li><strong>A warning says when a row is less strict than one below it.</strong> It compares the settings in which the tiers differ, except <em>Sandboxed commands run without asking</em>, the ones that turn off bypass permissions mode, the question before a subagent, whether the sandbox is on, whether commands can leave it and who can exclude commands from it, and the rules under <span class="mono">deny</span>, without the exceptions that start with <span class="mono">!</span>. It doesn't compare other settings. <em>Check one person</em> names every setting that differs between two rows.</li>
+      <li><strong>The MCP servers here</strong> are for Claude Desktop through the gateway. Claude Code has its own list, <em>MCP allowlist</em> on Managed policy. A tier in a row keeps that list if it has entries. With Personal and Team, people can add other servers to it in their own settings. The M365 add-in has its own on <a href="/config/fleet">Fleet lane</a>.</li>
+    </ul>
+  </details>
+</div>
+{% if error %}<div class="alert alert--error">{{ error }}</div>{% endif %}
+{% if success %}<div class="alert alert--success">{{ success }}</div>{% endif %}
+{% include "_base_note.html" %}
+{% if base and base.document.policy is not mapping %}
+<div class="alert alert--info">This version has no policy section, and a row needs one. Add it on <a href="/config/policy{{ v }}">Managed policy</a> first.</div>
+{% endif %}
+{% if view %}
+{% for upper, below in view.looser %}
+<div class="alert alert--warning break-anywhere">Row {{ upper.number }} ({{ upper.name }}) is less strict than {% for r in below %}{% if not loop.first %} and {% endif %}row {{ r.number }} ({{ r.name }}){% endfor %}. {% if below|length > 1 %}Somebody in the group of row {{ upper.number }} and in one of the others{% else %}Somebody in both groups{% endif %} gets only row {{ upper.number }}. To change that, move the stricter row up.</div>
+{% endfor %}
+{% if not view.has_desktop %}
+<div class="alert alert--info">This version has no settings for Claude Desktop. So a row with settings of its own, as from a tier, reaches only Claude Code, and nobody gets its MCP servers. A row with servers and no settings of its own lets its group into Claude Desktop, with these servers. To let everybody in, start on <a href="/config/fleet{{ v }}">Fleet lane</a>.</div>
+{% endif %}
+
+<div class="container">
+  <div class="container__header"><h2>Rows</h2><span class="text-secondary">the first row that fits a person counts</span></div>
+  <div class="container__body">
+    <p>The gateway reads the rows from the top and stops at the first one with a group of the person. <strong>Somebody in two groups gets only the upper row:</strong> its tier and its servers, and nothing from the other row.</p>
+    <table class="data-table data-table--stack">
+      <thead><tr><th>#</th><th>Group</th><th>Tier</th><th>MCP servers</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for r in view.rows %}
+      {% set label = "row " ~ r.number ~ ", " ~ r.name %}
+        <tr>
+          <td data-label="#">{{ r.number }}</td>
+          <td class="break-anywhere" data-label="Group">
+            {% if r.name != r.group %}<div>{{ r.name }}</div>{% endif %}
+            <span class="mono{% if r.name != r.group %} text-secondary{% endif %}">{{ r.group }}</span>
+            <button class="copy-btn" type="button" data-copy="{{ r.group }}" title="Copy group" aria-label="Copy the group of {{ label }}"></button>
+          </td>
+          <td data-label="Tier">{{ r.tier }}</td>
+          <td data-label="MCP servers">{% if r.servers or not view.everyone %}<div class="mono">{{ r.servers | join(", ") or "—" }}</div>{% endif %}{% if view.everyone %}<div class="text-secondary">for everybody: <span class="mono">{{ view.everyone | join(", ") }}</span></div>{% endif %}</td>
+          <td data-label="Actions">
+            <div class="row-actions">
+              <a class="btn btn--small" href="/config/audiences{{ v }}&amp;row={{ r.number }}#row-form" aria-label="Change: {{ label }}">Change</a>
+              <form method="post" action="/config/audiences/move{{ v }}" class="row-actions">
+                <input type="hidden" name="row" value="{{ r.group }}">
+                <button type="submit" class="btn btn--small" name="direction" value="up" aria-label="Move up: {{ label }}"{% if loop.first %} disabled{% endif %}>Move up</button>
+                <button type="submit" class="btn btn--small" name="direction" value="down" aria-label="Move down: {{ label }}"{% if loop.last %} disabled{% endif %}>Move down</button>
+              </form>
+              <form method="post" action="/config/audiences/remove{{ v }}" data-confirm="Remove row {{ r.number }} in a new draft? The people of {{ r.name }} then get the next row that fits them, or the settings for everybody.">
+                <input type="hidden" name="row" value="{{ r.group }}">
+                <button type="submit" class="btn btn--small btn--danger" aria-label="Remove: {{ label }}">Remove</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+        <tr>
+          <td data-label="#">Last</td>
+          <td data-label="Group">Everybody else</td>
+          <td data-label="Tier">{{ view.default | join(" and ") }}</td>
+          <td class="mono" data-label="MCP servers">{{ view.everyone | join(", ") or "—" }}</td>
+          <td data-label="Actions">Change the settings on <a href="/config/policy{{ v }}">Managed policy</a>{% if view.has_desktop %} and <a href="/config/fleet{{ v }}">Fleet lane</a>{% endif %}</td>
+        </tr>
+      </tbody>
+    </table>
+    {% if not view.rows %}<p class="text-secondary">No group has a row yet, so everybody gets the same.</p>{% endif %}
+  </div>
+</div>
+
+<div class="container" id="row-form">
+  <div class="container__header"><h2>{% if edited %}Change row {{ edited.number }}{% else %}Add a row{% endif %}</h2><span class="text-secondary break-anywhere">{% if edited %}{{ edited.name }}{% else %}a new row goes to the end, above everybody else{% endif %}</span></div>
+  <div class="container__body">
+    <form method="post" action="/config/audiences/{{ 'save' if edited else 'add' }}{{ v }}">
+      {% if edited %}<input type="hidden" name="row" value="{{ edited.group }}">{% endif %}
+      <div class="form-field form-field--wide">
+        <label for="group">Group</label>
+        <input type="text" id="group" name="group" class="mono" list="known-groups" value="{{ edited.group if edited else '' }}" aria-describedby="group-hint" required>
+        <datalist id="known-groups">{% for g in view.known_groups %}<option value="{{ g }}">{{ group_name(g) }}</option>{% endfor %}</datalist>
+        <div class="form-field__hint" id="group-hint">Exactly as your sign-in provider sends it, with upper and lower case. Use the ID if there is one, because a renamed group stops matching. For one person, use a group with one member.{% if view.allowed_groups %} It must be one of the groups that may sign in.{% endif %}</div>
+      </div>
+      <div class="form-field form-field--wide">
+        <label for="note">Name or note, optional</label>
+        <input type="text" id="note" name="note" value="{{ edited.note if edited else '' }}" aria-describedby="note-hint">
+        <div class="form-field__hint" id="note-hint">This page shows it beside an ID. Devices don't get it.</div>
+      </div>
+      <div class="form-field">
+        <label for="tier">Tier</label>
+        {% set now = edited.tier if edited else tiers[0] %}
+        <select id="tier" name="tier" aria-describedby="tier-hint">
+          {% for name in tiers + (["Custom"] if now == "Custom" else []) %}
+          <option value="{{ name }}"{% if name == now %} selected{% endif %}>{{ name }}{% if name == "Custom" %} (keep the settings of this row){% endif %}</option>
+          {% endfor %}
+        </select>
+        <div class="form-field__hint" id="tier-hint">
+          {% if now == "Custom" %}Another choice replaces the settings of this row. You can edit them under <a href="#raw">Rows as JSON</a>. {% endif %}
+          Company and Regulated also need the Code tab choice under <a href="/config/policy{{ v }}#section-lane">Gateway lane</a> and the <a href="/config/site">files for only this gateway</a> on the devices of this group.{% if view.has_desktop and not view.reaches_code_tab %} <strong>In this version they don't reach the Code tab of Claude Desktop,</strong> because the settings apply to the terminal and editors only.{% endif %}
+          A tier that is less strict than the settings for everybody can need <span class="mono">oidc.allowed_groups</span> or <span class="mono">oidc.allowed_email_domains</span>, for example if it allows auto mode and everybody else may not use it.{% if not view.can_be_looser %} <strong>This version has neither.</strong>{% endif %}
+        </div>
+      </div>
+      {{ servers_field("MCP servers in Claude Desktop", edited.servers if edited else []) }}
+      <button type="submit" class="btn btn--primary">{% if edited %}Save row {{ edited.number }} as a new draft{% else %}Add the row in a new draft{% endif %}</button>
+      {% if edited %}<a class="btn" href="/config/audiences{{ v }}">Cancel</a>{% endif %}
+    </form>
+  </div>
+</div>
+
+<div class="container">
+  <div class="container__header"><h2>Servers for everybody</h2><span class="text-secondary">also for each group with a row</span></div>
+  <div class="container__body">
+    {% if view.has_desktop or view.everyone %}
+    <form method="post" action="/config/audiences/everyone{{ v }}">
+      {{ servers_field("MCP servers that everybody gets in Claude Desktop", view.everyone) }}
+      <button type="submit" class="btn btn--primary">Save the servers for everybody as a new draft</button>
+    </form>
+    {% else %}
+    <p>This needs settings for Claude Desktop. Start on <a href="/config/fleet{{ v }}">Fleet lane</a>.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="container" id="check">
+  <div class="container__header"><h2>Check one person</h2><span class="text-secondary">in the version that you edit, before you publish it</span></div>
+  <div class="container__body">
+    <form method="get" action="/config/audiences#check">
+      <input type="hidden" name="version" value="{{ base.id }}">
+      <div class="form-field form-field--wide">
+        <label for="groups">Groups of the person (one per line)</label>
+        <textarea id="groups" name="groups" rows="3" class="mono" aria-describedby="groups-hint">{{ picked | join("\n") }}</textarea>
+        <div class="form-field__hint break-anywhere" id="groups-hint">The console doesn't know who is in a group, so look it up at your sign-in provider. Groups that may sign in: {{ view.allowed_groups | join(", ") or "any, because the config sets no sign-in groups" }}</div>
+      </div>
+      <button type="submit" class="btn btn--primary">Check</button>
+    </form>
+    {% if view.found %}
+    {% set found = view.found %}
+    <div class="break-anywhere" id="check-result">
+      {% if not found.can_sign_in %}
+      <h3>This person can't sign in</h3>
+      <p>{% if picked %}None of these groups is in <span class="mono">oidc.allowed_groups</span>.{% else %}Only members of a group in <span class="mono">oidc.allowed_groups</span> can, and the field is blank.{% endif %} A name counts only if it is exactly the same, with upper and lower case.</p>
+      {% else %}
+      {% if found.row %}
+      <h3>Row {{ found.number }} counts: {{ found.row.name }}</h3>
+      {% else %}
+      <h3>No row fits, so the settings for everybody count</h3>
+      <p>A group fits only if its name is exactly the same, with upper and lower case.</p>
+      {% endif %}
+      <ul>
+        <li>Settings: {{ found.row.tier if found.row else view.default | join(" and ") }}</li>
+        <li>MCP servers in Claude Desktop: <span class="mono">{{ found.servers | join(", ") or "none" }}</span></li>
+      </ul>
+      {% for hidden in found.hidden %}
+      <h3>Row {{ hidden.number }} doesn't count: {{ hidden.row.name }}</h3>
+      <ul>
+        <li>Servers that this person misses: <span class="mono">{{ hidden.servers | join(", ") or "none" }}</span></li>
+        <li>Settings with another value in this row: {{ hidden.settings | join(", ") or "none" }}</li>
+      </ul>
+      {% endfor %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="container" id="raw">
+  <div class="container__header"><h2>Rows as JSON</h2><span class="text-secondary">for settings that no tier has, or to sort many rows</span></div>
+  <div class="container__body">
+    <form method="post" action="/config/audiences/raw{{ v }}">
+      <div class="form-field form-field--wide">
+        <label for="grants">All rows, in their order</label>
+        <textarea id="grants" name="grants" rows="14" class="mono" aria-describedby="grants-hint">{{ view.grants | tojson(indent=2) }}</textarea>
+        <div class="form-field__hint" id="grants-hint">
+          <p>A row has <span class="mono">group</span> and <span class="mono">servers</span>, and can have <span class="mono">note</span> and <span class="mono">settings</span>. In <span class="mono">settings</span>, <span class="mono">claude</span> holds the keys of Managed policy. <span class="mono">desktop</span> holds the keys of Fleet lane with the badge <em>Both lanes</em>, and <span class="mono">isLocalDevMcpEnabled</span>.</p>
+          <p><strong>A missing key</strong> has the same value as for everybody. <strong><span class="mono">null</span></strong> means that the setting isn't set for this group, also if everybody has it. Only {{ held_out | join(", ") }} can be <span class="mono">null</span>.</p>
+          <p><strong>These can take a lock away.</strong> <span class="mono">permissions.ask</span> replaces the rules that the switches of <em>Shell commands and secret files</em> write. <span class="mono">allowedMcpServers</span> with entries replaces the list that everybody has. As <span class="mono">null</span> or <span class="mono">[]</span>, it keeps that list if it has entries. A rule with <span class="mono">!</span> under <span class="mono">permissions.deny</span> can undo one that everybody has, and no warning says so.</p>
+          <p><strong>A tool that asks for everybody</strong> in <span class="mono">builtinToolPolicy</span>, such as <span class="mono">Task</span>, keeps asking, also if the row has <span class="mono">allow</span>.</p>
+        </div>
+      </div>
+      <button type="submit" class="btn btn--primary">Save all rows as a new draft</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

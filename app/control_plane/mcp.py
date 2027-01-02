@@ -1,4 +1,5 @@
-"""The Desktop MCP catalog + per-group grants.
+"""The Desktop MCP catalog + per-group grants. A grant may also hold settings for its group:
+tiers.py checks and renders those.
 
 Deliberately a SIBLING of model.py, not a member of policy/: that package is the
 client-policies fragment tree (it renders the export tar), and the MCP catalog is not a
@@ -18,10 +19,11 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from app.control_plane.model import _ENV_REF, _SECRET_KEY, _secret_paths
+from app.control_plane.model import (_ENV_REF, _SECRET_KEY, _at, _secret_paths, document_fleet,
+                                     document_mcp)
 from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.validate_gateway_config import (MCP_REFUSED_KEYS, MCP_REFUSED_TRANSPORTS,
-                                                       shown)
+                                                       secret_advice, shown, sign_in_names)
 
 # `stdio` is in MCP_REFUSED_TRANSPORTS: a stdio entry names a command that RUNS ON THE
 # DEVICE, so a bootstrap response could start local processes (vendor
@@ -202,6 +204,12 @@ def _env_ref_paths(node, path: str = ""):
             yield from _env_ref_paths(value, f"{path}[{i}]")
 
 
+def _check_servers(path: str, names: list, catalog: dict) -> None:
+    for i, name in enumerate(names):
+        if not isinstance(name, str) or name not in catalog:
+            _fail(f"{path}[{i}] is not in mcp.catalog")
+
+
 def validate_mcp(mcp, allowed_groups) -> None:
     """The whole `mcp` document section. `allowed_groups` is the gateway's own
     oidc.allowed_groups: a grant outside it could never match. Without one, everybody the provider
@@ -214,6 +222,8 @@ def validate_mcp(mcp, allowed_groups) -> None:
     if not isinstance(mcp, dict):
         _fail("mcp must be a mapping with `catalog` and `grants`")
     for path in _secret_paths(mcp):
+        if ".settings." in path:
+            _fail(f"literal secret at mcp.{path}; {secret_advice(f'managed.{path}')}")
         _fail(f"literal secret at mcp.{path}; MCP entries may not carry credentials at all "
               "-- use oauth (the gateway would send the value of a ${ENV} reference to devices)")
     # STRICTER than _secret_paths on purpose. That guard permits a whole ${ENV} under a
@@ -226,10 +236,19 @@ def validate_mcp(mcp, allowed_groups) -> None:
               "field")
     catalog = mcp.get("catalog", {})
     validate_catalog(catalog)
+    everyone = mcp.get("everyone", [])
+    if not isinstance(everyone, list):
+        _fail("mcp.everyone must be a list of catalog names")
+    _check_servers("mcp.everyone", everyone, catalog)
+    for i, name in enumerate(everyone):
+        if name in everyone[:i]:
+            _fail(f"mcp.everyone[{i}] is there twice, and the gateway doesn't start with two "
+                  "servers of one name")
     grants = mcp.get("grants", [])
     if not isinstance(grants, list):
         _fail("mcp.grants must be a list -- its ORDER is the precedence (first match wins)")
     allowed = allowed_groups if isinstance(allowed_groups, list) else []
+    allowed = [*allowed, *sign_in_names(allowed)]
     seen: set[str] = set()
     for i, grant in enumerate(grants):
         path = f"mcp.grants[{i}]"
@@ -245,11 +264,10 @@ def validate_mcp(mcp, allowed_groups) -> None:
             _fail(f"{path}.group is granted twice; only the FIRST would ever apply")
         seen.add(group)
         servers = grant.get("servers")
-        if not isinstance(servers, list) or not servers:
-            _fail(f"{path}.servers must be a non-empty list of catalog names")
-        for j, name in enumerate(servers):
-            if not isinstance(name, str) or name not in catalog:
-                _fail(f"{path}.servers[{j}] is not in mcp.catalog")
+        if not isinstance(servers, list) or not (servers or "settings" in grant):
+            _fail(f"{path}.servers must be a non-empty list of catalog names. Only a row with "
+                  "settings may have an empty one")
+        _check_servers(f"{path}.servers", servers, catalog)
 
 
 def effective_grant(mcp, groups):
@@ -262,10 +280,38 @@ def effective_grant(mcp, groups):
     return None
 
 
+def explain(document: dict, groups: list[str]) -> dict:
+    """What a person in `groups` gets: the row that counts, if any, and its servers with the ones
+    for everybody. `hidden` has the other rows that fit, with the servers that the person misses
+    and the names of the settings that differ. Rows have the numbers of the page, from 1."""
+    from app.control_plane.tiers import missed_settings
+    mcp = document_mcp(document) or {}
+
+    def servers(row: dict | None) -> list[str]:
+        if row is None or ("settings" in row and document_fleet(document) is None):
+            return []                            # such a group doesn't get into Claude Desktop
+        return row["servers"]
+
+    row = effective_grant(mcp, groups)
+    fitting = [(i, grant) for i, grant in enumerate(mcp.get("grants", []), 1)
+               if grant.get("group") in groups]
+    own = servers(row)
+    gets = [name for name in mcp.get("everyone", []) if name not in own] + own
+    allowed = sign_in_names(_at(document, "gateway", "oidc", "allowed_groups"))
+    return {"can_sign_in": not allowed or any("${" in name for name in allowed)
+            or not set(groups).isdisjoint(allowed),
+            "number": fitting[0][0] if fitting else None, "row": row, "servers": gets,
+            "hidden": [{"number": i, "row": grant,
+                        "servers": [name for name in servers(grant) if name not in gets],
+                        "settings": missed_settings(document, i - 1, fitting[0][0] - 1)}
+                       for i, grant in fitting[1:]]}
+
+
 def ungranted(mcp) -> list[str]:
-    """Catalog entries no grant references. Staging an entry before granting it is
+    """Catalog entries that nobody gets. Staging an entry before granting it is
     legitimate, so this is a page warning, never a refusal."""
     granted = {n for g in mcp.get("grants", []) for n in g.get("servers", [])}
+    granted.update(mcp.get("everyone", []))
     return [n for n in mcp.get("catalog", {}) if n not in granted]
 
 
@@ -279,16 +325,22 @@ def render_entry(name: str, entry: dict) -> dict:
     return {"name": name, **{k: v for k, v in entry.items() if k not in _NOT_SERVED}}
 
 
+def render_servers(mcp: dict, names: list[str]) -> list[dict]:
+    return [render_entry(name, mcp["catalog"][name]) for name in names]
+
+
 def grant_policies(mcp) -> list[dict]:
-    """One gateway policy per grant, in grant order. A grant policy carries ONLY its own
-    managedMcpServers: every other served key still comes
-    from the base `match: {}` layer, so there is nothing to restate and nothing to drift."""
+    """One gateway policy per grant, in grant order, with the match and the servers. The servers
+    replace those of the policy for everyone, so they include the ones for everybody. Without any,
+    the group gets the same as everybody."""
     if not mcp:
         return []
-    catalog = mcp.get("catalog", {})
-    return [
-        {"match": {"groups": [g["group"]]},
-         "desktop": {"managedMcpServers": [render_entry(n, catalog[n])
-                                           for n in g.get("servers", [])]}}
-        for g in mcp.get("grants", [])
-    ]
+    everyone = mcp.get("everyone", [])
+    policies = []
+    for g in mcp.get("grants", []):
+        policy = {"match": {"groups": [g["group"]]}}
+        if servers := g.get("servers", []):
+            policy["desktop"] = {"managedMcpServers": render_servers(
+                mcp, [n for n in everyone if n not in servers] + servers)}
+        policies.append(policy)
+    return policies

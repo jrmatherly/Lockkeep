@@ -776,6 +776,7 @@ _GROUP6_STRUCTURED = {
 # NOTE these run when a draft is SAVED only -- publish and rollback
 # re-check only the rendered gateway.yaml.
 _POLICY_VALUE_CHECKS = {
+    "isLocalDevMcpEnabled": _BOOL,          # only in a lane's Desktop rows and in a group's row
     "inferenceGatewayOidcAuthFlow": (
         lambda v: v in ("browser", "broker"), 'must be "browser" or "broker"'),
     "updateViaUpdatesHost": _BOOL,

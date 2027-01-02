@@ -40,6 +40,11 @@ PROVIDERS = {
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 CLIENT_AUTH_METHODS = ("client_secret_basic", "client_secret_post", "private_key_jwt")
 SETTINGS_KEYS = ("code", "cli", "settings")      # three names for the Claude Code settings
+# How the gateway puts a policy on the one for everyone: lists that add up, and mappings that merge
+# by key. `hooks` and `builtinToolPolicy` have rules of their own, and any other key is replaced.
+ADDED_LISTS = frozenset({"deny", "ask", "deniedMcpServers", "disabledMcpjsonServers",
+                         "blockedMarketplaces", "deniedModels", "disabledBuiltinTools"})
+MERGED_MAPS = frozenset({"permissions", "env", "modelOverrides", "skillOverrides"})
 DESKTOP_REFUSED = {"inferenceModels", "otlpEndpoint", "otlpProtocol", "otlpResourceAttributes"}
 TOOL_POLICIES = ("allow", "ask", "ask-session")
 # Not bypassPermissions: every device would start without permission checks.
@@ -59,6 +64,7 @@ PROGRAM_SETTINGS = (
 MARKETPLACE_KEYS = ("extraKnownMarketplaces", "additionalMarketplaces")     # two names for one key
 # Prompts, tokens and telemetry go to these, so never in the clear.
 ADDRESSES = ("ANTHROPIC_BASE_URL", "OTEL_EXPORTER_OTLP_ENDPOINT")
+OTLP_PROTOCOL = "OTEL_EXPORTER_OTLP_PROTOCOL"
 # Every matching device gets an MCP entry as it is written. A stdio entry, a helper or a command
 # runs on the device, and the value of a header is a credential.
 MCP_REFUSED_TRANSPORTS = ("stdio",)
@@ -80,6 +86,11 @@ SUFFIX = "[1m]"
 BARE_DEFAULT_FLOOR = (2, 1, 323)
 
 SHA40 = re.compile(r"[0-9a-f]{40}")
+# What the gateway cuts from both ends of a name: the white space of JavaScript, not of Python.
+WHITE_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+               "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+# The gateway trims the value and drops one leading @.
+EMAIL_DOMAIN = re.compile(r"\s*@?[^@\s,]+\s*")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 CIDR = re.compile(r"[0-9A-Fa-f:.]+(/[0-9]{1,3})?")
 _REF = r"\$\{[A-Za-z_][A-Za-z0-9_]*\}"
@@ -197,7 +208,7 @@ KNOWN_KEYS = frozenset(SECTION_TYPES) | frozenset(PROVIDERS) | frozenset(NAMED_M
     ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL
     ANTHROPIC_DEFAULT_FABLE_MODEL CLAUDE_CODE_SUBAGENT_MODEL ANTHROPIC_API_KEY
     ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OTEL_EXPORTER_OTLP_HEADERS
-    Authorization authorization X-Api-Key x-api-key api-key
+    Authorization authorization X-Api-Key x-api-key api-key grants claude
     """.split())
 
 
@@ -638,11 +649,18 @@ def _telemetry(d: dict, refuse, warn) -> None:
                 refuse(f"{here}.{key} must be true or false")
         if not _is_text_map(target.get("headers", {})):
             refuse(f"{here}.headers must map names to strings")
-    env = _base_settings(d)[1].get("env")
-    protocol = env.get("OTEL_EXPORTER_OTLP_PROTOCOL") if isinstance(env, dict) else None
-    if forward_to and protocol != "http/json":
-        warn("telemetry: OTEL_EXPORTER_OTLP_PROTOCOL is not http/json in the last policy's env, "
-             "so check that your collector accepts what Claude Code and Desktop send")
+    if not forward_to:
+        return
+    accepts = "so check that your collector accepts what Claude Code and Desktop send"
+    everyone = _get(_base_settings(d)[1], "env", OTLP_PROTOCOL)
+    if everyone != "http/json":
+        warn(f"telemetry: {OTLP_PROTOCOL} is not http/json in the last policy's env, {accepts}")
+    policies = d.get("managed", {}).get("policies")
+    for i, policy in enumerate(policies[:-1] if isinstance(policies, list) else ()):
+        own = _get(_settings(policy)[1], "env", OTLP_PROTOCOL)
+        if own not in (None, "http/json", everyone):
+            warn(f"telemetry: {OTLP_PROTOCOL} is not http/json in the env of "
+                 f"managed.policies[{i}], {accepts}")
 
 
 def _admin(d: dict, refuse, warn) -> None:
@@ -670,14 +688,17 @@ NO_DESKTOP = ("managed: the policy for everyone has no desktop block, so the gat
               "Claude Desktop at /user/bootstrap, except for groups whose own policy has one")
 
 
-def _base_settings(d: dict) -> tuple[str, dict]:
-    """The Claude Code settings of the policy that matches everyone, and the key they are under."""
-    policies = d.get("managed", {}).get("policies")
-    base = policies[-1] if isinstance(policies, list) and policies else None
-    for key in SETTINGS_KEYS if isinstance(base, dict) else ():
-        if isinstance(base.get(key), dict):
-            return key, base[key]
+def _settings(policy) -> tuple[str, dict]:
+    """The Claude Code settings of a policy, and the key they are under."""
+    for key in SETTINGS_KEYS if isinstance(policy, dict) else ():
+        if isinstance(policy.get(key), dict):
+            return key, policy[key]
     return "cli", {}
+
+
+def _base_settings(d: dict) -> tuple[str, dict]:
+    policies = d.get("managed", {}).get("policies")
+    return _settings(policies[-1] if isinstance(policies, list) and policies else None)
 
 
 def serves_desktop(d: dict) -> bool:
@@ -687,9 +708,76 @@ def serves_desktop(d: dict) -> bool:
 
 
 def reaches_code_tab(d: dict) -> bool:
-    """Whether the gateway offers these Claude Code settings to Claude Desktop's Code tab."""
+    """Whether the gateway offers everyone's Claude Code settings to Claude Desktop's Code tab."""
     name, settings = _base_settings(d)
     return name == "code" and bool(settings) and serves_desktop(d)
+
+
+def _joined(below: list, above: list) -> list:
+    """Both lists, with each entry once. An entry may be a mapping, so a set can't do it."""
+    joined = []
+    for entry in below + above:
+        if entry not in joined:
+            joined.append(entry)
+    return joined
+
+
+def _merged(base: dict, own: dict) -> dict:
+    merged = {**base, **own}
+    for key in base.keys() & own.keys():
+        below, above = base[key], own[key]
+        if isinstance(below, list) and isinstance(above, list) and key in ADDED_LISTS:
+            merged[key] = _joined(below, above)
+        elif isinstance(below, dict) and isinstance(above, dict):
+            if key in MERGED_MAPS:
+                merged[key] = _merged(below, above)
+            elif key == "hooks":
+                merged[key] = {**below, **above, **{
+                    event: _joined(below[event], above[event])
+                    for event in below.keys() & above.keys()
+                    if isinstance(below[event], list) and isinstance(above[event], list)}}
+            elif key == "builtinToolPolicy":
+                # A wrong value stays, so that the check can refuse it.
+                merged[key] = {**below, **above, **{
+                    tool: value for tool, value in below.items()
+                    if value != "allow" and above.get(tool, "allow") in TOOL_POLICIES}}
+    return merged
+
+
+def _effective(base: dict, policy: dict) -> dict:
+    """The policy that a matching person gets: `policy` on top of `base`, the one for everyone."""
+    return {**base, **policy, **{
+        block: _merged(base[block], policy[block]) for block in (*SETTINGS_KEYS, "desktop")
+        if isinstance(base.get(block), dict) and isinstance(policy.get(block), dict)}}
+
+
+def sign_in_names(allowed_groups) -> list[str]:
+    """The groups of oidc.allowed_groups as their members have them. The gateway trims this list at
+    the sign-in, but not match.groups."""
+    return [name.strip(WHITE_SPACE) for name in allowed_groups
+            if isinstance(name, str)] if isinstance(allowed_groups, list) else []
+
+
+def _names_everybody(d: dict, matches: list) -> list[int]:
+    """The places of the policies that together take everybody who can sign in, so that nobody gets
+    the last policy alone. Empty if there are none."""
+    oidc = d.get("oidc", {})
+    groups, domains = oidc.get("allowed_groups"), oidc.get("allowed_email_domains")
+    by_domain = {}
+    for i, match in enumerate(matches):
+        if not isinstance(match, dict) or len(match) != 1:
+            continue
+        if (_is_text_list(groups) and _is_text_list(match.get("groups"))
+                and set(sign_in_names(groups)) <= set(match["groups"])):
+            return [i]
+        if _is_text(match.get("email_domain")):
+            by_domain.setdefault(_domain(match["email_domain"]), i)
+    wanted = {_domain(name) for name in domains} if _is_text_list(domains) else set()
+    return sorted(by_domain[name] for name in wanted) if wanted <= set(by_domain) else []
+
+
+def _domain(name: str) -> str:
+    return name.strip(WHITE_SPACE).removeprefix("@").lower()
 
 
 def _managed(d: dict, refuse, warn) -> None:
@@ -703,29 +791,71 @@ def _managed(d: dict, refuse, warn) -> None:
         return
     if policies[-1].get("match") != {}:
         refuse("managed.policies: the last policy must be the one for everyone, with `match: {}`")
+    if d["managed"].get("policy_mode") == "layered":
+        warn("managed: policy_mode is layered, so a person gets every policy that matches, not "
+             "only the first. The checks here put each policy only on the one for everyone, so "
+             "they can miss what several policies do together")
+    if sum(any(key in policy for policy in policies) for key in SETTINGS_KEYS) > 1:
+        refuse("managed.policies: use only one of code, cli and settings, the same in every "
+               "policy")
     sign_in_groups = d.get("oidc", {}).get("allowed_groups")
     for i, policy in enumerate(policies[:-1]):
         here = f"managed.policies[{i}]:"
-        desktop = policy.get("desktop")
-        if (set(policy) != {"match", "desktop"} or not isinstance(desktop, dict)
-                or set(desktop) != {"managedMcpServers"}):
-            refuse(f"{here} a policy for a group may only set desktop.managedMcpServers")
+        if not set(policy) <= {"match", "desktop", *SETTINGS_KEYS}:
+            refuse(f"{here} a policy for a group or a domain may only hold match, desktop and one "
+                   "of code, cli and settings")
         match = policy.get("match")
-        groups = match.get("groups") if isinstance(match, dict) else None
-        if groups in (None, []):
+        match = match if isinstance(match, dict) else {}
+        groups = match.get("groups")
+        if unknown := [shown(k) for k in match if k not in ("groups", "email_domain")]:
+            tell = warn if "groups" in match else refuse
+            tell(f"{here} match has unknown key(s) {', '.join(unknown)}. Allowed: groups, "
+                 "email_domain. The policy could reach other people than you expect")
+        # Beside groups, a wrong domain only stops the gateway, which the canary shows.
+        if "email_domain" in match and "groups" not in match:
+            domain = match["email_domain"]
+            if not (isinstance(domain, str) and EMAIL_DOMAIN.fullmatch(domain)):
+                refuse(f"{here} match.email_domain must be one domain, such as example.com")
+        elif groups in (None, []):
             # The gateway uses the first policy that matches, and only warns about this.
             refuse(f"{here} only the last policy may match everyone; this one has no "
-                   "match.groups and would hide the policies after it")
+                   "match.groups or match.email_domain and would hide the policies after it")
         elif not _is_text_list(groups):
             refuse(f"{here} match.groups must be a list of non-empty strings")
-        elif _is_text_list(sign_in_groups) and not set(groups) <= set(sign_in_groups):
+        elif (_is_text_list(sign_in_groups)
+              and not set(groups) <= {*sign_in_groups, *sign_in_names(sign_in_groups)}):
             refuse(f"{here} match.groups has a group that is not in oidc.allowed_groups, so its "
                    "members can't sign in")
     for i, policy in enumerate(policies):
         _desktop_mcp(policy.get("desktop"), f"managed.policies[{i}]:", refuse)
-    here = f"managed.policies[{len(policies) - 1}]:"
-    _claude_code(d, policies[-1], here, refuse, warn)
-    _desktop(policies[-1], here, refuse, warn)
+    last = len(policies) - 1
+    base = policies[last]
+    name, settings = _settings(base)
+    sandboxed = _get(settings, "sandbox", "enabled") is True
+    everybody = _names_everybody(d, [policy.get("match") for policy in policies[:last]])
+    said = []
+    for i in dict.fromkeys((last, *everybody, *range(last))):
+        here = f"managed.policies[{i}]:"
+        policy = base if i == last else _effective(base, policies[i])
+        found = []
+        sends = [lambda message, *about, send=send: found.append((send, message, about))
+                 for send in (refuse, warn)]
+        _claude_code(d, policy, here, *sends)
+        _desktop(policy, here, *sends)
+        for send, message, about in found:
+            if i == last and everybody and send is warn:
+                continue                         # nobody gets this policy alone
+            rule = (message.removeprefix(here), about)
+            if rule in said:                     # a group inherits the value
+                continue
+            if i in (last, *everybody) or not about:
+                said.append(rule)
+            send(message)
+        if sandboxed and _get(_settings(policy)[1], "sandbox", "enabled") is not True:
+            warn(f"{here} {name}.sandbox doesn't have `enabled: true`, so the sandbox is off for "
+                 "the people of this policy, and on for everyone else. This block replaces the "
+                 "whole sandbox block of the policy for everyone. To keep the sandbox on, write "
+                 "the block whole, with `enabled: true` and every other setting")
 
 
 def _desktop_mcp(desktop, here: str, refuse) -> None:
@@ -760,9 +890,10 @@ def _get(node, *path):
     return node
 
 
-def _program_settings(settings: dict) -> list[str]:
-    """The names of the settings that run a program on the device, never a name that was typed."""
-    found = [name for name in PROGRAM_SETTINGS if _is_set(_get(settings, *name.split(".")))]
+def _program_settings(settings: dict) -> dict:
+    """The settings that run a program on the device. A key is never a name that was typed."""
+    found = {name: value for name in PROGRAM_SETTINGS
+             if _is_set(value := _get(settings, *name.split(".")))}
     for key in MARKETPLACE_KEYS:
         markets = settings.get(key)
         entries = []
@@ -770,32 +901,34 @@ def _program_settings(settings: dict) -> list[str]:
             source = _get(market, "source")
             plugins = _get(source, "plugins")
             entries += [source, *(plugins if isinstance(plugins, list) else ())]
-        if any(_is_set(_get(entry, "headersHelper")) for entry in entries):
-            found.append(f"headersHelper in {key}")
-        if any(_get(entry, "source", "source") == "command" for entry in entries):
-            found.append(f"command source in {key}")
+        if helpers := [e for e in entries if _is_set(_get(e, "headersHelper"))]:
+            found[f"headersHelper in {key}"] = helpers
+        if commands := [e for e in entries if _get(e, "source", "source") == "command"]:
+            found[f"command source in {key}"] = commands
     return found
 
 
-def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
-    present = [k for k in SETTINGS_KEYS if k in base]
-    if len(present) > 1:
-        refuse(f"{here} use only one of code, cli and settings")
-    for key in present:
-        if not isinstance(base[key], dict):
-            refuse(f"{here} {key} must be a mapping")
+def _claude_code(d: dict, policy: dict, here: str, refuse, warn) -> None:
+    """Here and in _desktop, `refuse` and `warn` also take the value that a message is about, when
+    the text doesn't show it. Without one, the message is said once for all policies."""
+    for key in SETTINGS_KEYS:
+        if key not in policy:
             continue
-        if "apiKeyHelper" in base[key]:
+        if not isinstance(policy[key], dict):
+            refuse(f"{here} {key} must be a mapping", policy[key])
+            continue
+        if "apiKeyHelper" in policy[key]:
             refuse(f"{here} {key} must not set apiKeyHelper. Claude Code can refuse to start with "
                    "it where the gateway sign-in is required, and elsewhere it can use the "
-                   "helper's key when nobody is signed in to the gateway")
-        for forbidden in sorted(FORBIDDEN_KEYS & set(base[key])):
+                   "helper's key when nobody is signed in to the gateway",
+                   policy[key]["apiKeyHelper"])
+        for forbidden in sorted(FORBIDDEN_KEYS & set(policy[key])):
             refuse(f"{here} {key} must not set {forbidden}, which can lock every user out of "
-                   "Claude Code")
-    name, settings = _base_settings(d)
+                   "Claude Code", policy[key][forbidden])
+    name, settings = _settings(policy)
     here = f"{here} {name}"
 
-    if reaches_code_tab(d):
+    if reaches_code_tab({"managed": {"policies": [policy]}}):
         warn(f"{here} reaches Claude Desktop's Code tab only on a device whose own settings name "
              "this gateway. On any other device, Claude Desktop's Code tab doesn't start, or "
              "starts without these settings. WebSearch turns off in Claude Desktop. Give the "
@@ -805,13 +938,15 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
         warn(f"{here} holds settings that can run programs on people's computers: "
              f"{', '.join(programs)}. Claude Code asks each person first in an interactive "
              "session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and "
-             "Claude Desktop's Code tab, usually apply them without asking")
+             "Claude Desktop's Code tab, usually apply them without asking", programs)
 
     plugins = settings.get("enabledPlugins")
-    if isinstance(plugins, dict) and any(plugins.values()):
-        warn(f"{here}.enabledPlugins turns on plugins for everyone. A plugin can bring hooks and "
-             "MCP servers, which run programs on people's computers, also with "
-             "allowManagedHooksOnly. Check that the marketplace pins each plugin to a commit")
+    plugins = {k: on for k, on in plugins.items() if on} if isinstance(plugins, dict) else {}
+    if plugins:
+        warn(f"{here}.enabledPlugins turns on plugins for everyone who gets this policy. A "
+             "plugin can bring hooks and MCP servers, which run programs on people's computers, "
+             "also with allowManagedHooksOnly. Check that the marketplace pins each plugin to a "
+             "commit", plugins)
 
     sandbox = settings.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("enabled") is True:
@@ -834,25 +969,25 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
                 effect = "there is no sandbox, and every command asks first"
             effect = (f"{windows}, {effect}. O{linux[1:]}, commands run without the "
                       "sandbox too")
-        warn(f"{here}.sandbox is on, and {effect}")
+        warn(f"{here}.sandbox is on, and {effect}", True)
         if sandbox.get("autoAllowBashIfSandboxed") is True:
             warn(f"{here}.sandbox.autoAllowBashIfSandboxed is on, so Claude can change files in "
                  "the session's folder without a question, and read any file that no Read rule "
                  "covers, except in plan mode and auto mode. Claude Code 2.1.353 and later asks "
                  "each person in a terminal to approve the setting, and exits if they refuse. On "
                  "Linux and WSL 2, a rule that starts with //**/ covers nothing for these "
-                 "commands")
+                 "commands", True)
 
     floors = [settings.get(k) for k in ("minimumVersion", "requiredMinimumVersion")]
     for key, floor in zip(("minimumVersion", "requiredMinimumVersion"), floors):
         if key in settings and not (isinstance(floor, str) and SEMVER.fullmatch(floor)):
-            refuse(f"{here}.{key} must be a version such as 2.1.323")
+            refuse(f"{here}.{key} must be a version such as 2.1.323", floor)
     if floors[0] != floors[1]:
-        warn(f"{here}.minimumVersion and {name}.requiredMinimumVersion differ")
+        warn(f"{here}.minimumVersion and {name}.requiredMinimumVersion differ", floors)
 
     permissions = settings.get("permissions", {})
     if not isinstance(permissions, dict):
-        refuse(f"{here}.permissions must be a mapping")
+        refuse(f"{here}.permissions must be a mapping", permissions)
         permissions = {}
     for section, prefix, key, starter, others in (
             (permissions, "permissions.", "disableBypassPermissionsMode", "disable", ()),
@@ -861,21 +996,23 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
         value, choices = section.get(key), (starter, *others)
         # The type check keeps 1 from passing as true.
         if key in section and not (type(value) is type(starter) and value in choices):
-            refuse(f"{here}.{prefix}{key} may only be {' or '.join(map(_yaml, choices))}")
+            refuse(f"{here}.{prefix}{key} may only be {' or '.join(map(_yaml, choices))}", value)
         elif value != starter:
-            warn(f"{here}.{prefix}{key} is not {_yaml(starter)}, which is the stricter choice")
+            warn(f"{here}.{prefix}{key} is not {_yaml(starter)}, which is the stricter choice",
+                 value)
     if permissions.get("defaultMode", "default") not in DEFAULT_MODES:
-        refuse(f"{here}.permissions.defaultMode may only be {', '.join(DEFAULT_MODES)}")
+        refuse(f"{here}.permissions.defaultMode may only be {', '.join(DEFAULT_MODES)}",
+               permissions["defaultMode"])
     if not isinstance(settings.get("claudeMd", ""), str):
-        refuse(f"{here}.claudeMd must be a string")
+        refuse(f"{here}.claudeMd must be a string", settings["claudeMd"])
 
     env = settings.get("env", {})
     if not isinstance(env, dict):
-        refuse(f"{here}.env must be a mapping")
+        refuse(f"{here}.env must be a mapping", env)
         return
     for key in ADDRESSES:
         if key in env and not plain_url(env[key]):
-            refuse(f"{here}.env.{key} {URL_RULE}")
+            refuse(f"{here}.env.{key} {URL_RULE}", env[key])
     required = floors[1]
     old_clients = not (isinstance(required, str) and SEMVER.fullmatch(required)
                        and tuple(map(int, required.split("."))) >= BARE_DEFAULT_FLOOR)
@@ -887,19 +1024,20 @@ def _claude_code(d: dict, base: dict, here: str, refuse, warn) -> None:
         value = str(value)
         if key == "ANTHROPIC_DEFAULT_HAIKU_MODEL":
             if value.endswith(SUFFIX):
-                refuse(f"{here}.env.{key} must not end with {SUFFIX}")
+                refuse(f"{here}.env.{key} must not end with {SUFFIX}", value)
         elif old_clients and not value.endswith(SUFFIX):
             warn(f"{here}.env.{shown(key)} has no {SUFFIX}, and Claude Code before "
                  f"{'.'.join(map(str, BARE_DEFAULT_FLOOR))} can then use a 200K window. Add the "
-                 "suffix or raise requiredMinimumVersion")
+                 "suffix or raise requiredMinimumVersion", key, value)
         if value.removesuffix(SUFFIX) in served:
             continue
         if d.get("auto_include_builtin_models") is False:
-            refuse(f"{here}.env.{shown(key)} names a model that is not in models")
+            refuse(f"{here}.env.{shown(key)} names a model that is not in models", key,
+                   value)
         elif not _is_built_in(value.removesuffix(SUFFIX)):
             warn(f"{here}.env.{shown(key)} names a model that isn't in models, and gateway "
                  f"{BUILTIN_MODELS_OF} doesn't have it built in, so requests for it fail. Add it "
-                 "on Model catalog")
+                 "on Model catalog", key, value)
 
 
 def _is_built_in(model: str) -> bool:
@@ -914,39 +1052,46 @@ def _yaml(value) -> str:
     return str(value).lower() if isinstance(value, bool) else value
 
 
-def _desktop(base: dict, here: str, refuse, warn) -> None:
-    if "desktop" not in base:
+def _desktop(policy: dict, here: str, refuse, warn) -> None:
+    if "desktop" not in policy:
         warn(NO_DESKTOP)
         return
-    desktop = base["desktop"]
+    desktop = policy["desktop"]
     if not isinstance(desktop, dict):
-        refuse(f"{here} desktop must be a mapping")
+        refuse(f"{here} desktop must be a mapping", desktop)
         return
     for key in sorted(DESKTOP_REFUSED & set(desktop)):
-        refuse(f"{here} desktop.{key} stops the gateway from starting; the gateway sets it itself")
+        refuse(f"{here} desktop.{key} stops the gateway from starting; the gateway sets it itself",
+               desktop[key])
     mode = desktop.get("codeDefaultPermissionMode", "manual")
     if mode not in DESKTOP_MODES:
-        refuse(f"{here} desktop.codeDefaultPermissionMode may only be {', '.join(DESKTOP_MODES)}")
+        refuse(f"{here} desktop.codeDefaultPermissionMode may only be {', '.join(DESKTOP_MODES)}",
+               mode)
     elif mode in ("acceptEdits", "auto"):
         warn(f"{here} desktop.codeDefaultPermissionMode is {mode}, so new sessions in the Code "
-             "tab change files without asking")
+             "tab change files without asking", mode)
     tools = desktop.get("builtinToolPolicy", {})
-    if not isinstance(tools, dict) or any(p not in TOOL_POLICIES for p in tools.values()):
-        refuse(f"{here} desktop.builtinToolPolicy must map tool names to allow or ask")
+    wrong = tools
+    if isinstance(tools, dict):
+        wrong = {tool: p for tool, p in tools.items() if p not in TOOL_POLICIES}
+    if wrong or not isinstance(tools, dict):
+        refuse(f"{here} desktop.builtinToolPolicy must map tool names to allow or ask", wrong)
     elif tools.get("Task") != "ask":
         warn(f"{here} desktop.builtinToolPolicy.Task is not ask, so Claude can start subagents "
-             "without asking")
+             "without asking", tools.get("Task"))
     marketplaces = desktop.get("allowedPluginMarketplaces", [])
     if not isinstance(marketplaces, list) or not all(isinstance(m, dict) for m in marketplaces):
-        refuse(f"{here} desktop.allowedPluginMarketplaces must be a list of mappings")
+        refuse(f"{here} desktop.allowedPluginMarketplaces must be a list of mappings",
+               marketplaces)
         return
     for i, marketplace in enumerate(marketplaces):
         ref = marketplace.get("ref", "")
         if not isinstance(ref, str):
-            refuse(f"{here} desktop.allowedPluginMarketplaces[{i}].ref must be a string")
+            refuse(f"{here} desktop.allowedPluginMarketplaces[{i}].ref must be a string",
+                   marketplace)
         elif not SHA40.fullmatch(ref):
             warn(f"{here} desktop.allowedPluginMarketplaces[{i}] is not pinned to a commit (a "
-                 "40-character ref), so its plugins can change without a review")
+                 "40-character ref), so its plugins can change without a review", marketplace)
 
 
 def _access_control(d: dict, refuse, warn) -> None:

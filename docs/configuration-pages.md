@@ -8,9 +8,9 @@ of the document they edit, and so in who gets the change.
 
 | Client | Reads | Pages that set it |
 |---|---|---|
-| Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy |
-| Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Model catalog, and the desktop rows of Managed policy |
-| The Code tab of Claude Desktop, on a device with the [device files](devices.md) | Also `/managed/settings`, if you choose it under **Gateway lane** | Managed policy |
+| Claude Code in a terminal or editor | The gateway's `/managed/settings` | Managed policy, and Who gets what for a group |
+| Claude Desktop, signed in through the gateway | The gateway's `/user/bootstrap` | Fleet lane, MCP catalog, Who gets what, Model catalog, and the desktop rows of Managed policy |
+| The Code tab of Claude Desktop, on a device with the [device files](devices.md) | Also `/managed/settings`, if you choose it under **Gateway lane** | Managed policy, and Who gets what for a group |
 | Claude Desktop, pointed at the Office service | The Office service's `/cowork-bootstrap` | Fleet lane |
 | The Claude add-in for Microsoft 365 | The Office service's `/bootstrap` | Fleet lane: MCP servers, grants and the gateway address |
 | Every client that sends requests through the gateway | The gateway's `/v1/models` | Model catalog |
@@ -27,13 +27,14 @@ point at it. It isn't published yet.
 |---|---|---|
 | `gateway` | Everything in `gateway.yaml` except `managed` | Gateway config, Model catalog for `models`, and Keys for a pasted key |
 | `policy` | Claude Code settings, and what the gateway serves differently | Managed policy |
-| `mcp` | MCP servers for Claude Desktop through the gateway, and which groups get them | MCP catalog |
+| `mcp` | MCP servers for Claude Desktop through the gateway in `catalog`, the rows of the groups in `grants`, and the servers for everybody in `everyone` | MCP catalog, Who gets what |
 | `fleet` | Claude Desktop settings, and what the Office service needs | Fleet lane |
 | `site` | The organization's own details | Site |
 
 The console builds the `managed` block of `gateway.yaml` from `policy`, `mcp` and `fleet.policy`. It holds
-one policy for each MCP grant, then one for everyone. A document without a `policy` section keeps the
-`managed` block that you imported.
+one policy for each row of Who gets what, then one for everyone. Between them can be policies that name everybody who
+can sign in, see [A row that is less strict](#a-row-that-is-less-strict). A document without a `policy` section keeps
+the `managed` block that you imported.
 
 ## Site
 
@@ -371,11 +372,11 @@ A version's page has a link that downloads the settings as files.
 
 ### Tiers
 
-A tier is a set of settings for everybody. It is a starting point: after you choose one, you can change every setting
-on this page and on [Fleet lane](#fleet-lane). Choosing a tier saves a draft, and nothing reaches a device before you
-publish it. The page lists what each tier would change, without the values. It calls a version **Custom** if its
-settings fit no tier. The recommended settings fit none: they allow auto mode, as Personal and Team do, but block the
-MCP servers that people add, as Company and Regulated do.
+A tier is a set of settings, here for everybody. [Who gets what](#who-gets-what) gives one to a group. It is a starting
+point: after you choose one, you can change every setting on this page and on [Fleet lane](#fleet-lane). Choosing a tier
+saves a draft, and nothing reaches a device before you publish it. The page lists what each tier would change, without
+the values. It calls a version **Custom** if its settings fit no tier. The recommended settings fit none: they allow
+auto mode, as Personal and Team do, but block the MCP servers that people add, as Company and Regulated do.
 
 | Setting | Personal | Team | Company | Regulated |
 |---|---|---|---|---|
@@ -404,6 +405,8 @@ Every tier also has these settings, and a version without one of them is **Custo
 - **Claude Desktop's own tools run without asking**
 
 The page doesn't notice an exception of your own, such as `Read(!**/.env)`, that undoes one of these `Read` rules.
+
+**Groups with settings of their own** on [Who gets what](#who-gets-what) keep those when you choose another tier here.
 
 **What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
 list of MCP servers stays too. In Personal and Team, people can then
@@ -570,29 +573,123 @@ wasn't tried. The question [comes back](https://code.claude.com/docs/en/server-m
 settings that need an approval change, or the gateway or its certificate does. The other templates don't cause it, but
 other settings can, such as hooks or an address for telemetry.
 
+## Who gets what
+
+This page gives a group its own settings and MCP servers. It is a list of rows. **The first row that fits a person
+counts,** from the top, and nothing adds up: somebody in two groups gets only the upper row, its tier and its servers.
+Everybody without a row gets the last line, the settings on Managed policy and Fleet lane. The version needs a `policy`
+section. If it has none, select **Start with recommended settings** on Managed policy and publish that draft.
+
+- **Group** is the name or the ID that your sign-in provider sends, exact, with upper and lower case. The page cuts only
+  the spaces around it. Use the ID if your provider has one, because a renamed group stops matching, and no message says
+  so. Write the readable name into **Name or note**. If the gateway limits sign-in to certain groups, it must be one of
+  them.
+- **Some providers leave the groups out** when the gateway refreshes a sign-in. With `oidc.allowed_groups`, the session
+  then ends. Without it, no row fits any more, and the person gets the settings for everybody. If the provider's
+  userinfo endpoint has the groups, set [`userinfo_fallback`](console.md#where-the-groups-come-from).
+- **One person** can't have a row. Make a group with one member at your provider, and give that group a row.
+- **Tier** gives the group [a set of settings](#tiers). **Same as everybody** gives it only MCP servers. The page
+  compares the values, so a row whose settings fit no tier is **Custom**. To change such a row's servers, note or place
+  doesn't change its settings.
+- **MCP servers** are names from [MCP catalog](#mcp-catalog), for Claude Desktop. The **Servers for everybody** are in
+  each row too. They need settings on Fleet lane.
+- A new row goes to the end. **Move up** and **Move down** change the order, and each makes a draft. So for many rows,
+  sort them under **Rows as JSON**.
+
+Each change is a draft, and nothing reaches a device before you publish it. Moving or removing a row can loosen
+somebody's settings or make them stricter. So before you publish, enter the groups of a person under **Check one
+person**. It names the row that counts, and what the other rows that fit would give this person instead. If the
+sign-in is limited to groups and none of them fits, it says that the person can't sign in.
+
+**The page and the version's page warn when a row is less strict than one below it.** Somebody in both groups then gets
+the less strict one. The warning compares only these locks, as the groups get them from the gateway:
+
+- the settings of the table in [Tiers](#tiers) in which the tiers differ. For `allowedMcpServers`, only whether there is
+  a list
+- the settings that turn off bypass permissions mode, in Claude Code and in Claude Desktop, and `Task` set to `ask`
+- `enabled`, `allowManagedExcludedCommandsOnly` and `allowUnsandboxedCommands: false` in `sandbox`
+- the rules under `ask` that the switches of [Shell commands and secret files](#shell-commands-and-secret-files) write,
+  but not **Sandboxed commands run without asking**
+- the rules under `deny`, without the exceptions that start with `!`
+
+**Check one person** names every setting that differs between two rows.
+
+**The version's page also warns when a Custom row lacks one of these locks that the settings for everybody have,** and
+names the settings. A row with a tier gets no such warning, because the tier's name says what it does.
+
+**What a tier in a row doesn't set:** the settings that every tier has. The `Read` rules for files with credentials, the
+lock on bypass permissions mode and the question before a subagent come from Managed policy and Fleet lane, also for a
+row with Regulated. So choose a tier for everybody on Managed policy first. Your own **MCP allowlist** stays too if it
+has entries. In a row with Personal or Team, people can add other servers to it in their own settings.
+
+**Company and Regulated need two more things.** Their locks reach the Code tab of Claude Desktop only if you
+[let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. That is one choice for
+all groups. And unless the group's devices may [use only this gateway](devices.md#allow-only-this-gateway), people can
+sign in to claude.ai in Claude Desktop and leave these settings.
+
+### A row that is less strict
+
+Some settings can't be undone for a group once the policy for everyone has them: `disableAutoMode`, `allowedMcpServers`,
+`autoModeEnabled`, `isDesktopExtensionEnabled`, `autoUpdaterEnforcementHours`, and the rules under `ask` that the
+switches of [Shell commands and secret files](#shell-commands-and-secret-files) write. If a row is less strict in one of
+them, the console moves them out of that policy, into a policy that names everybody who can sign in. So
+`oidc.allowed_groups` or `oidc.allowed_email_domains` must be set then, with every name written out. Otherwise the
+console refuses the save and names the settings. For `allowedMcpServers`, this is so only if everybody has an empty list,
+because a list with entries stays in every row that doesn't name servers of its own.
+
+**After you take a group out of `oidc.allowed_groups`,** its members keep their sign-in until the gateway next refreshes
+it, at most `session.ttl_hours`. Until then, they get the settings for everybody, but without the ones that such a row
+moved out. The same is true for a domain that you take out of `oidc.allowed_email_domains`.
+
+### Rows as JSON
+
+Here you can write settings that no tier has. `claude` takes the keys of Managed policy, except the organization's
+`CLAUDE.md` and `apiKeyHelper`. `desktop` takes the keys of Fleet lane with the badge **Both lanes**, and
+`isLocalDevMcpEnabled`. A row with `settings` may have no servers:
+
+```json
+[{"group": "lab", "servers": [], "settings": {
+  "claude": {"disableAutoMode": null, "sandbox": {"autoAllowBashIfSandboxed": false}},
+  "desktop": {"autoModeEnabled": null}}}]
+```
+
+- **A key that you leave out** has the same value as for everybody, also inside `sandbox`.
+- **`null`** means that the setting isn't set for this group. Only `disableAutoMode`, `allowedMcpServers`,
+  `autoModeEnabled`, `isDesktopExtensionEnabled` and `autoUpdaterEnforcementHours` can have it.
+- **`permissions.ask`** replaces only the rules that the switches of
+  [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay,
+  because the gateway adds such rules up.
+- **`permissions.allow`** replaces the list that everybody has.
+- **`permissions.deny`, `deniedMcpServers` and `blockedMarketplaces`** add to what everybody has. But a rule with `!`
+  under `permissions.deny` can undo one that everybody has, and no warning says so.
+- **`builtinToolPolicy`:** a tool that asks for everybody keeps asking, also if the row has `Task` set to `allow`.
+- **`allowedMcpServers`** as `null` or `[]` keeps the list that everybody has, if it has entries. Otherwise, `null` means
+  no list, and `[]` an empty one.
+- **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers and its
+  `desktop` settings then reach nobody, and the version gets a warning.
+- **A key that a row doesn't have,** such as a mistyped `settings`, does nothing. The version gets a warning, which
+  doesn't repeat the key.
+
+If this field is refused, the message counts the rows from 0: `mcp.grants[0]` is row 1.
+
 ## MCP catalog
 
-The version needs a `policy` section. If it has none, select **Start with recommended settings** on Managed policy and
-publish that draft, because this page opens on the active version. First save the catalog, then save the grants on the
-draft that this made. The page keeps you on it.
+This page holds the MCP servers that Claude Desktop can offer through the gateway. [Who gets what](#who-gets-what) says
+who gets them. The version needs a `policy` section. First save the catalog. Then open **Who gets what** from the draft
+that this made, so that it knows the new servers.
 
-- **The first matching grant wins.** The gateway never combines two grants, so order them from the most
-  specific group to the most general.
-- If the gateway limits sign-in to certain groups, a grant must name one of them.
-- An entry may not hold a credential, a header or a command, because every device in the group would get it.
+- An entry may not hold a credential, a header or a command, because every device that gets it would receive them.
   Use `oauth`.
-- A server that no grant names reaches nobody.
-
-**Effective for a user** shows which grant wins for a list of groups.
+- A server that no row names, and that isn't for everybody, reaches nobody. The page lists such servers.
 
 ## Fleet lane
 
 If a version with a `policy` section has no `fleet` section, the gateway refuses Claude Desktop, except for groups that
-have servers on MCP catalog. Select **Start with recommended settings**, and publish the draft. The gateway gets the
-settings of this page only from a version with a `policy` section. Without one, the page leads to Managed policy, where
-the button of the same name adds it, and a `fleet` section if there is none. If you wrote the `managed` block yourself,
-add `desktop: {}` to its policy with `match: {}` instead, because that button replaces the block. The import form is for
-the two files of the Office service.
+have servers and no settings of their own on [Who gets what](#who-gets-what). Select **Start with recommended
+settings**, and publish the draft. The gateway gets the settings of this page only from a version with a `policy`
+section. Without one, the page leads to Managed policy, where the button of the same name adds it, and a `fleet` section
+if there is none. If you wrote the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead,
+because that button replaces the block. The import form is for the two files of the Office service.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:
@@ -696,6 +793,18 @@ A warning is different. The version is saved and you can publish it, but a setti
 recommended one, or worth a second look. The version's page lists its warnings, and **Publish** and **Roll
 back to this** show how many there are.
 
+A `managed` block that you wrote yourself can hold policies for groups (`match.groups`) or an email domain
+(`match.email_domain`) before the one with `match: {}`. The check reads each of them together with the policy for
+everyone, [as the gateway combines them](https://code.claude.com/docs/en/claude-apps-gateway-config#managed), and a
+message names the policy by its place in the list, from 0. A value that a group only inherits, or repeats, is named
+once, for the policy for everyone. If policies before that one name everybody who can sign in, nobody gets it alone. The
+warnings then name the first of those policies, and the refusals still cover the last one. A value of its own is named
+for the group too. All policies must use the same one of `code`, `cli` and `settings`. With `policy_mode: layered`, a
+person gets every policy that matches. That gets a warning, because the check doesn't combine more than two.
+
+A group's `sandbox` block replaces the whole block of the policy for everyone. So write it whole. A block without
+`enabled: true` turns the sandbox off for that group, and gets a warning when it is on for everyone.
+
 One warning names the Claude Code settings that can run programs on people's computers, such as `hooks`,
 `statusLine`, `otelHeadersHelper` and the variable `CLAUDE_CODE_SHELL_PREFIX`. Claude Code asks each person first in
 an interactive session. Sessions that can't ask, such as `claude -p`, the VS Code chat panel and Claude Desktop's Code
@@ -703,8 +812,8 @@ tab,
 [usually apply them without asking](https://code.claude.com/docs/en/server-managed-settings#security-approval-dialogs).
 Publish such a version only if you trust each of those programs.
 
-Another warning says that `enabledPlugins` turns on a plugin for everyone. A plugin can bring hooks and MCP servers, and
-`allowManagedHooksOnly` [doesn't stop the hooks of such a plugin](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+Another warning says that `enabledPlugins` turns on a plugin for everyone who gets the policy. A plugin can bring
+hooks and MCP servers, and `allowManagedHooksOnly` [doesn't stop the hooks of such a plugin](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
 The console can't see what a plugin holds. Have the marketplace
 [pin each plugin to a commit](https://code.claude.com/docs/en/plugin-marketplaces) with `sha`, because the address of a
 marketplace takes only a branch or a tag.

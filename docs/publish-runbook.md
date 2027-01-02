@@ -113,6 +113,9 @@ Being ready means that the gateway started. Check these yourself after a publish
 ## When people get the change
 
 - **Claude Code** gets it when it starts, or within an hour in an open session. Some settings wait for the next start.
+- **Somebody whose groups changed** at your sign-in provider gets another row of
+  [Who gets what](configuration-pages.md#who-gets-what) only when the gateway next refreshes their sign-in, at most
+  `session.ttl_hours` later. Claude Code then needs up to an hour more.
 - **Claude Desktop** keeps most of its settings until it restarts. `configRecheckIntervalMinutes` and
   `relaunchEnforcementHours` on Fleet lane decide how soon that is.
 - **The Office service** picks up a new version on its next poll.

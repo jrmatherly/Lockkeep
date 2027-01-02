@@ -215,6 +215,13 @@ def test_the_warning_names_the_catch_all_policy_of_an_import():
     assert len(found) == 1 and "managed.policies[1].desktop.chatTabEnabled" in found[0]
 
 
+def test_the_warning_names_a_group_s_policy_that_has_the_key_itself():
+    row = {"match": {"groups": ["g"]}, "desktop": {"chatTabEnabled": False}}
+    [found] = _imported_warnings(row, {"match": {}, "desktop": {}})
+    assert "managed.policies[0].desktop.chatTabEnabled" in found
+    assert _imported_warnings(row, {"match": {}, "desktop": {"desktopHome": "off"}}) == []
+
+
 def test_an_import_with_desktop_home_gets_no_tab_warning():
     assert _imported_warnings({"match": {}, "desktop": {
         "chatTabEnabled": False, "desktopHome": "off"}}) == []
@@ -273,3 +280,65 @@ def test_an_empty_desktop_home_doesnt_hide_the_warning():
 def test_a_malformed_imported_block_gives_no_error_in_the_warnings():
     for junk in (None, 3, "x", [], {"desktop": 3}, {"desktop": {"chatTabEnabled": {}}}):
         assert isinstance(_imported_warnings(junk), list)
+
+
+def test_a_key_of_the_admin_s_own_row_names_the_row():
+    from app.control_plane.model import served_key_sources
+    from tests.test_served import served_doc
+    doc = served_doc(security={"permissions": {"deny": []}, "disableAutoMode": "disable"})
+    doc["fleet"]["policy"] = {"banner": {}, "autoModeEnabled": False}
+    doc["mcp"] = {"catalog": {}, "grants": [
+        {"group": "lab", "servers": [], "settings": {
+            "claude": {"allowManagedHooksOnly": False, "disableAutoMode": None,
+                       "permissions": {"deny": ["WebFetch"]},
+                       "sandbox": {"network": {"allowedDomains": ["example.com"]}}},
+            "desktop": {"banner": {}, "autoModeEnabled": None}}},
+        {"group": "staff", "servers": []}]}
+    row = "Who gets what (your row)"
+    both = f"Managed policy - 20-security (raw) + {row}"
+    mine = served_key_sources(doc, ["staff", "lab"])
+    assert mine["cli"]["allowManagedHooksOnly"] == row == mine["desktop"]["banner"]
+    assert mine["cli"]["permissions"] == both                  # the gateway adds these up
+    assert mine["desktop"]["disabledBuiltinTools"] == row
+    assert mine["desktop"]["coworkEgressAllowedHosts"] == row
+    assert "disableAutoMode" not in mine["cli"] and "autoModeEnabled" not in mine["desktop"]
+    assert served_key_sources(doc, ["staff"]) == served_key_sources(doc)
+    assert row not in str(served_key_sources(doc))
+    assert mine["cli"]["sandbox"] == row                       # everybody has none
+    without = served_key_sources({**doc, "fleet": None}, ["lab"])
+    assert without["cli"]["allowManagedHooksOnly"] == row and row not in str(without["desktop"])
+
+
+@pytest.mark.parametrize("value", [None, [], [{"serverName": "own"}]])
+def test_a_value_from_the_row_and_from_everybody_names_both(value):
+    from app.control_plane.model import served_key_sources
+    from tests.test_tiers import claude, rows
+    settings = claude(allowedMcpServers=value, deniedMcpServers=[{"serverName": "b"}],
+                      sandbox={"autoAllowBashIfSandboxed": False})
+    doc = rows("Company", {"group": "lab", "servers": [], "settings": settings})
+    doc["policy"]["mcp"] |= {"allowedMcpServers": [{"serverName": "a"}],
+                             "deniedMcpServers": [{"serverName": "c"}]}
+    row = "Who gets what (your row)"
+    mine = served_key_sources(doc, ["lab"])["cli"]
+    assert mine["sandbox"] == f"Managed policy - 20-security (raw) + {row}"
+    both = f"Managed policy - 30-mcp (raw) + {row}"
+    assert mine["deniedMcpServers"] == both
+    assert mine["allowedMcpServers"] == (row if value else both)
+    doc["policy"]["mcp"]["allowedMcpServers"] = []
+    mine = served_key_sources(doc, ["lab"])["cli"]
+    assert mine.get("allowedMcpServers") == (None if value is None else row)
+
+
+def test_servers_for_everybody_have_a_source():
+    from app.control_plane.model import served_key_sources
+    from tests.test_served import served_doc
+
+    def source(everyone=(), **row) -> str | None:
+        doc = {**served_doc(), "mcp": {"catalog": {}, "everyone": list(everyone),
+                                       "grants": [{"group": "lab", "servers": [], **row}]}}
+        return served_key_sources(doc, ["lab"])["desktop"].get("managedMcpServers")
+    everybody = "MCP catalog + Who gets what (servers for everybody)"
+    mine = "MCP catalog + Who gets what (your row)"
+    assert source(["a"]) == everybody == source(["a"], settings={"claude": {}})
+    assert source(servers=["a"]) == mine == source(["a"], servers=["b"])
+    assert source() is None and source(group="staff", servers=["a"]) is None

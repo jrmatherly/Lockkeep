@@ -14,6 +14,7 @@ from app.control_plane.mcp import (
     TOOL_POLICY_VALUES,
     tool_policy_problem,
     effective_grant,
+    explain,
     grant_policies,
     render_entry,
     ungranted,
@@ -32,7 +33,7 @@ from app.control_plane.model import (
 from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.policy.merge import render_managed_block
 from app.control_plane.validate_gateway_config import validate_text
-from tests.test_policy_merge import policy_with_lane
+from tests.test_policy_merge import fleet_section, policy_with_lane
 from tests.test_policy_model import FIXTURE
 
 
@@ -246,6 +247,11 @@ def test_refuses_grant_on_a_group_the_gateway_cannot_match():
     assert "allowed_groups" in str(e.value)
 
 
+def test_a_grant_may_name_a_sign_in_group_that_is_written_with_spaces():
+    """The gateway cuts them at the sign-in, and a grant matches the name without them."""
+    validate_mcp({**MCP, "grants": [{"group": "lab", "servers": ["learn"]}]}, [" lab\n"])
+
+
 @pytest.mark.parametrize("none_set", [None, []])
 def test_any_group_may_be_granted_when_the_config_sets_no_sign_in_groups(none_set):
     plain = {**MCP, "grants": [{"group": "authors", "servers": ["learn"]}]}
@@ -308,10 +314,72 @@ def test_effective_grant_none_when_no_group_matches():
     assert effective_grant(MCP, []) is None
 
 
+def test_explain_names_the_row_that_counts_and_what_the_others_had():
+    strict = {"claude": {"disableAutoMode": "disable", "allowManagedHooksOnly": False,
+                         "permissions": {"ask": ["Bash"], "defaultMode": "plan"}},
+              "desktop": {"autoModeEnabled": False}}
+    first = {"group": G_FIRST, "servers": ["learn"], "settings": {
+        "claude": {"permissions": {"defaultMode": "plan"}}}}
+    second = {"group": G_SECOND, "servers": ["learn", "m365"], "settings": strict}
+    doc = _doc({**MCP, "grants": [{"group": G_OTHER, "servers": ["m365"]}, first, second]})
+    doc["fleet"] = fleet_section()
+    found = explain(doc, [G_SECOND, G_FIRST])
+    assert (found["number"], found["row"], found["servers"]) == (2, first, ["learn"])
+    [hidden] = found["hidden"]
+    assert (hidden["number"], hidden["row"], hidden["servers"]) == (3, second, ["m365"])
+    # Not the start mode, which is the same, and not the hooks, where off means not set.
+    assert hidden["settings"] == ["disableAutoMode", "permissions.ask", "autoModeEnabled"]
+
+
+def test_explain_names_what_a_hidden_row_would_have_left_as_it_is_for_everybody():
+    """A row without settings can be the stricter one, because everybody is."""
+    own = {"group": G_FIRST, "servers": [], "settings": {"claude": {"disableAutoMode": None}}}
+    doc = _doc({**MCP, "grants": [own, {"group": G_SECOND, "servers": ["learn"]}]})
+    doc["policy"]["security"]["disableAutoMode"] = "disable"
+    assert explain(doc, [G_FIRST, G_SECOND])["hidden"][0]["settings"] == ["disableAutoMode"]
+
+
+@pytest.mark.parametrize("key", ["allowUnsandboxedCommands", "autoAllowBashIfSandboxed"])
+def test_explain_knows_where_off_is_not_the_same_as_not_set(key):
+    own = {"group": G_SECOND, "servers": [], "settings": {"claude": {"sandbox": {key: False}}}}
+    doc = _doc({**MCP, "grants": [{"group": G_FIRST, "servers": ["learn"]}, own]})
+    doc["policy"]["security"]["sandbox"] = {"enabled": True}
+    [name] = explain(doc, [G_FIRST, G_SECOND])["hidden"][0]["settings"]
+    assert name in (f"sandbox.{key}", "Sandboxed commands run without asking")
+
+
+def test_explain_says_who_cannot_sign_in():
+    doc = {**_doc({**MCP, "everyone": ["m365"]}), "fleet": fleet_section()}
+    oidc = doc["gateway"]["oidc"]
+    for groups, signs_in in (([G_OTHER], True), (["Lab"], False), ([], False)):
+        assert explain(doc, groups)["can_sign_in"] is signs_in, groups
+    oidc["allowed_groups"] = [" lab", "staff"]                  # the gateway cuts the spaces
+    assert explain(doc, ["lab"])["can_sign_in"] and not explain(doc, ["LAB"])["can_sign_in"]
+    oidc["allowed_groups"] = ["${STAFF}"]                       # only the gateway knows the name
+    assert explain(doc, ["lab"])["can_sign_in"]
+    del oidc["allowed_groups"]
+    assert explain(doc, [])["can_sign_in"]
+
+
+def test_explain_counts_the_servers_for_everybody():
+    doc = {**_doc({**MCP, "everyone": ["m365"]}), "fleet": fleet_section()}
+    assert explain(doc, [G_SECOND])["servers"] == ["m365", "learn"]
+    assert explain(doc, [G_OTHER]) == {"can_sign_in": True, "number": None, "row": None,
+                                       "servers": ["m365"], "hidden": []}
+
+
+def test_explain_knows_that_settings_without_claude_desktop_bring_no_servers():
+    row = {"group": G_FIRST, "servers": ["learn"]}
+    assert explain(_doc({**MCP, "grants": [row]}), [G_FIRST])["servers"] == ["learn"]
+    own = {**row, "settings": {"claude": {"allowManagedHooksOnly": True}}}
+    assert explain(_doc({**MCP, "grants": [own]}), [G_FIRST])["servers"] == []
+
+
 def test_ungranted_lists_staged_catalog_entries():
     mcp = {"catalog": {"learn": GOOD_REMOTE, "staged": GOOD_CONNECTOR},
            "grants": [{"group": G_SECOND, "servers": ["learn"]}]}
     assert ungranted(mcp) == ["staged"]
+    assert ungranted({**mcp, "everyone": ["staged"]}) == []
 
 
 def test_render_entry_remote_shape():
@@ -510,3 +578,76 @@ def test_refuses_a_non_mapping_mcp_on_the_document():
     with pytest.raises(ConfigError) as e:
         validate_document(doc)
     assert "must be a mapping" in str(e.value)
+
+
+def test_without_settings_in_a_row_nothing_changes():
+    """Each policy for a group has its servers and nothing else, before the one for everybody."""
+    doc = _doc(MCP)
+    learn, m365 = ({"name": name, **entry} for name, entry in MCP["catalog"].items())
+    expected = {**doc["gateway"], "managed": {"policies": [
+        {"match": {"groups": [G_FIRST]}, "desktop": {"managedMcpServers": [learn, m365]}},
+        {"match": {"groups": [G_SECOND]}, "desktop": {"managedMcpServers": [dict(learn)]}},
+        *render_managed_block(doc["policy"], None)["policies"]]}}
+    assert render_gateway_yaml(doc) == yaml.safe_dump(expected, sort_keys=False,
+                                                      allow_unicode=True, width=1000)
+
+
+def _row(settings=None, servers=("learn",), fleet=True, **mcp) -> dict:
+    row = {"group": G_FIRST, "servers": list(servers)}
+    if settings is not None:
+        row["settings"] = settings
+    doc = _doc({**MCP, "grants": [{"group": G_SECOND, "servers": ["learn"]}, row], **mcp})
+    return {**doc, "fleet": fleet_section()} if fleet else doc
+
+
+def test_a_row_may_have_settings_and_no_servers():
+    validate_document(_row({}, servers=()))
+    validate_document(_row({"claude": {"disableAutoMode": "disable", "sandbox": {}},
+                            "desktop": {"autoModeEnabled": None}}))
+    validate_document(_row(everyone=["m365"]))
+
+
+TYPED = "sk-abcdefgh12345"
+
+
+@pytest.mark.parametrize("doc, message", [
+    (_row(3), r"mcp\.grants\[1\]\.settings must be a mapping with `claude` and `desktop`"),
+    (_row(None, servers=()), r"mcp\.grants\[1\]\.servers must be a non-empty list"),
+    (_row({"claude": []}), r"settings\.claude must be a mapping"),
+    (_row({"cli": {}}), "settings must be a mapping with `claude` and `desktop`"),
+    (_row({"claude": {TYPED: 1}}), r"settings\.claude has an unknown key"),
+    (_row({"claude": {"claudeMd": "x"}}), r"settings\.claude has an unknown key"),
+    (_row({"claude": {"sandbox": None}}), r"settings\.claude\.sandbox can't be null"),
+    (_row({"claude": {"permissions": {"ask": None}}}),
+     r"settings\.claude\.permissions can't hold a null"),
+    (_row({"claude": {"sandbox": {"network": {"allowedDomains": None}}}}),
+     r"settings\.claude\.sandbox can't hold a null"),
+    (_row({"claude": {"allowedMcpServers": [{"serverName": None}]}}),
+     r"settings\.claude\.allowedMcpServers can't hold a null"),
+    (_row({"claude": {"allowManagedHooksOnly": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: security\.allowManagedHooksOnly may only be true or false"),
+    (_row({"claude": {"env": {"DISABLE_TELEMETRY": TYPED}}}),
+     r"literal secret at mcp\.grants\[1\]\.settings\..*users or devices receive this text"),
+    (_row({"desktop": {"nonsense": 1}}), r"settings\.desktop has an unknown key"),
+    (_row({"desktop": {"managedMcpServers": []}}),
+     r"settings\.desktop can't hold managedMcpServers"),
+    (_row({"desktop": {"banner": None}}), r"settings\.desktop\.banner can't be null"),
+    (_row({"desktop": {"autoModeEnabled": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.autoModeEnabled: must be true or false"),
+    (_row({"desktop": {"autoUpdaterEnforcementHours": 9999}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.autoUpdaterEnforcementHours: "),
+    (_row({"desktop": {"isLocalDevMcpEnabled": "yes"}}),
+     r"mcp\.grants\[1\]\.settings: .*isLocalDevMcpEnabled"),
+    (_row({"desktop": {"builtinToolPolicy": {"Task": "ask-session"}}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.builtinToolPolicy: every value must be"),
+    (_row({"desktop": {"builtinToolPolicy": {}}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.builtinToolPolicy: every value must be"),
+    (_row(everyone=["learn", "typed"]), r"mcp\.everyone\[1\] is not in mcp\.catalog"),
+    (_row(everyone="learn"), r"mcp\.everyone must be a list of catalog names"),
+    (_row(everyone=["learn", "m365", "learn"]), r"mcp\.everyone\[2\] is there twice"),
+    (_row(everyone=["learn"], fleet=False), r"mcp\.everyone needs a fleet section"),
+])
+def test_a_row_that_cannot_work_is_refused(doc, message):
+    with pytest.raises(ConfigError, match=message) as e:
+        validate_document(doc)
+    assert TYPED not in str(e.value) and "typed" not in str(e.value)

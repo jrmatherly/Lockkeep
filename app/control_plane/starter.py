@@ -47,7 +47,7 @@ def written_id(gateway: dict) -> dict[str, str] | None:
                 if isinstance(desktop := _at(policy, "desktop"), dict)]
     if not desktops:
         return None
-    value = desktops[-1].get(DEPLOYMENT_ID)        # only the last policy may hold it
+    value = desktops[-1].get(DEPLOYMENT_ID)        # of the last policy with a desktop block
     return {DEPLOYMENT_ID: value} if isinstance(value, str) and value.strip() else {}
 
 

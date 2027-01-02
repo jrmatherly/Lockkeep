@@ -397,10 +397,15 @@ address, everybody has to sign in once more.
   server, only `allowed_email_domains` stays.
 - The pages take no `${NAME}` reference. If the client ID or a group is one, type its value.
 - **An old group can stop the move to another provider.** While **Who may use Claude** has a list, each group in a
-  policy or in a grant on **MCP catalog** must be in it, or the console refuses the version. Add the old group to that
+  policy or in a row on **Who gets what** must be in it, or the console refuses the version. Add the old group to that
   list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
-  your provider can then use Claude. After the repair, replace the old group in the policy or the grant, and then
+  your provider can then use Claude. After the repair, replace the old group in the policy or the row, and then
   correct the list.
+- **A row on Who gets what can need the list.** If a row
+  [is less strict than the settings for everybody](configuration-pages.md#a-row-that-is-less-strict) in a setting that a
+  group can't undo, the console refuses a blank **Who may use Claude**. It takes one only if the active version has
+  `allowed_email_domains` and you don't leave that out. These pages can't add it. If you can't fill in the list,
+  [go back to an earlier version](#go-back-to-an-earlier-version) on **Finish**.
 - **Pocket ID appears as Another provider,** because its address doesn't show which service it is. The settings are still
   the same. Keep the scopes, because they have `groups`. If you choose **Pocket ID** instead, the
   address and the client ID stay, and the setup sets the scopes. A groups claim of your own is then gone.
@@ -426,11 +431,11 @@ such a mistake, open **Finish** at the top of the setup pages. It lists the vers
    refuses the copy, it returns to the active version. If that one is right after all, because you corrected the
    mistake at your provider, you can sign in with it when **Sign in to finish** appears.
 
-Everything in the config goes back to that version: also model providers, policies and grants. The question before it
-names the keys that go back to an older value. If the provider doesn't accept such a key any more, it fails again:
-with an old client secret nobody can sign in, and with an old model key no model of that provider answers. Paste a new
-client secret on **Sign-in** when the gateway has tried the copy. A change that you made on **Sign-in** or **People**
-in this repair is dropped. You can make one again when the gateway has tried the copy.
+Everything in the config goes back to that version: also model providers, policies and the rows of **Who gets what**.
+The question before it names the keys that go back to an older value. If the provider doesn't accept such a key any
+more, it fails again: with an old client secret nobody can sign in, and with an old model key no model of that provider
+answers. Paste a new client secret on **Sign-in** when the gateway has tried the copy. A change that you made on
+**Sign-in** or **People** in this repair is dropped. You can make one again when the gateway has tried the copy.
 
 The page says why it can't use a version: the file of a key is gone (see [Bring back a lost key
 file](#bring-back-a-lost-key-file)), or the console refuses a setting that it allowed before. While a version of
