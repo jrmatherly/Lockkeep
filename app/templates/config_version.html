@@ -31,7 +31,7 @@
 {% endif %}
 
 {% if v.state != 'active' and v.document.policy is mapping %}
-<div class="alert alert--info"><strong>A stricter setting doesn't count at once.</strong> After you publish, Claude Code takes it within an hour, or when it starts again. Somebody whose groups changed at your sign-in provider gets another row of <a href="/config/audiences?version={{ v.id }}">Who gets what</a> up to <span class="mono">session.ttl_hours</span> later than that. Claude Desktop takes most settings only when it starts again.</div>
+<div class="alert alert--info"><strong>A stricter setting doesn't count at once.</strong> After you publish, Claude Code takes it within an hour, or when it starts again. Some settings wait for that start. Somebody whose groups changed at your sign-in provider gets another row of <a href="/config/audiences?version={{ v.id }}">Who gets what</a> up to <span class="mono">session.ttl_hours</span> later than that. Claude Desktop takes most settings only when it starts again.</div>
 {% endif %}
 
 <div class="container">

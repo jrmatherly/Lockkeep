@@ -47,8 +47,8 @@ Returns a tar file. The same version always gives the same file names and order.
 | `fleet.json` | The `fleet` section. Only if the version has one |
 | `site.yaml` | The organization's details, the gateway's address and the deployment ID. Only if the version has a `site` section |
 
-The bundle doesn't have the overrides from **Gateway lane** on Managed policy. They are already applied in
-`gateway.yaml`, which is right if two files differ.
+`client-policies/` has neither the overrides from **Gateway lane** on Managed policy nor the settings of groups from
+**Who gets what**. Both are in `gateway.yaml`, which is right if two files differ.
 
 `site.yaml` has `format: 1` and an `organization` mapping. `gateway_url` and `deployment_id` are there only if the
 version has them.

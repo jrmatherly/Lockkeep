@@ -406,6 +406,8 @@ Every tier also has these settings, and a version without one of them is **Custo
 
 The page doesn't notice an exception of your own, such as `Read(!**/.env)`, that undoes one of these `Read` rules.
 
+**Groups with settings of their own** on [Who gets what](#who-gets-what) keep those when you choose another tier here.
+
 **What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
 list of MCP servers stays too. In Personal and Team, people can then
 [add other servers to it in their own settings](https://code.claude.com/docs/en/managed-mcp). Only an empty list goes
@@ -582,6 +584,9 @@ section. If it has none, select **Start with recommended settings** on Managed p
   the spaces around it. Use the ID if your provider has one, because a renamed group stops matching, and no message says
   so. Write the readable name into **Name or note**. If the gateway limits sign-in to certain groups, it must be one of
   them.
+- **Some providers leave the groups out** when the gateway refreshes a sign-in. With `oidc.allowed_groups`, the session
+  then ends. Without it, no row fits any more, and the person gets the settings for everybody. If the provider's
+  userinfo endpoint has the groups, set [`userinfo_fallback`](console.md#where-the-groups-come-from).
 - **One person** can't have a row. Make a group with one member at your provider, and give that group a row.
 - **Tier** gives the group [a set of settings](#tiers). **Same as everybody** gives it only MCP servers. The page
   compares the values, so a row whose settings fit no tier is **Custom**. To change such a row's servers, note or place
@@ -612,9 +617,10 @@ the less strict one. The warning compares only these locks, as the groups get th
 **The version's page also warns when a Custom row lacks one of these locks that the settings for everybody have,** and
 names the settings. A row with a tier gets no such warning, because the tier's name says what it does.
 
-**What a tier in a row doesn't set:** the settings that every tier has, such as the `Read` rules, come from Managed
-policy. Your own **MCP allowlist** stays too if it has entries. In a row with Personal or Team, people can add other
-servers to it in their own settings.
+**What a tier in a row doesn't set:** the settings that every tier has. The `Read` rules for files with credentials, the
+lock on bypass permissions mode and the question before a subagent come from Managed policy and Fleet lane, also for a
+row with Regulated. So choose a tier for everybody on Managed policy first. Your own **MCP allowlist** stays too if it
+has entries. In a row with Personal or Team, people can add other servers to it in their own settings.
 
 **Company and Regulated need two more things.** Their locks reach the Code tab of Claude Desktop only if you
 [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. That is one choice for
@@ -633,12 +639,13 @@ because a list with entries stays in every row that doesn't name servers of its 
 
 **After you take a group out of `oidc.allowed_groups`,** its members keep their sign-in until the gateway next refreshes
 it, at most `session.ttl_hours`. Until then, they get the settings for everybody, but without the ones that such a row
-moved out.
+moved out. The same is true for a domain that you take out of `oidc.allowed_email_domains`.
 
 ### Rows as JSON
 
-Here you can write settings that no tier has. `claude` takes the keys of Managed policy. `desktop` takes the keys of
-Fleet lane with the badge **Both lanes**, and `isLocalDevMcpEnabled`. A row with `settings` may have no servers:
+Here you can write settings that no tier has. `claude` takes the keys of Managed policy, except the organization's
+`CLAUDE.md` and `apiKeyHelper`. `desktop` takes the keys of Fleet lane with the badge **Both lanes**, and
+`isLocalDevMcpEnabled`. A row with `settings` may have no servers:
 
 ```json
 [{"group": "lab", "servers": [], "settings": {
@@ -651,7 +658,10 @@ Fleet lane with the badge **Both lanes**, and `isLocalDevMcpEnabled`. A row with
   `autoModeEnabled`, `isDesktopExtensionEnabled` and `autoUpdaterEnforcementHours` can have it.
 - **`permissions.ask`** replaces only the rules that the switches of
   [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay,
-  because the gateway adds such rules up. `permissions.deny` adds rules too.
+  because the gateway adds such rules up.
+- **`permissions.allow`** replaces the list that everybody has.
+- **`permissions.deny`, `deniedMcpServers` and `blockedMarketplaces`** add to what everybody has. But a rule with `!`
+  under `permissions.deny` can undo one that everybody has, and no warning says so.
 - **`builtinToolPolicy`:** a tool that asks for everybody keeps asking, also if the row has `Task` set to `allow`.
 - **`allowedMcpServers`** as `null` or `[]` keeps the list that everybody has, if it has entries. Otherwise, `null` means
   no list, and `[]` an empty one.

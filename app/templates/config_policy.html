@@ -55,7 +55,7 @@
   <div class="container__header"><h2>Tier</h2><span class="text-secondary">a set of settings for everybody, to start from</span></div>
   <div class="container__body">
     <p>The saved settings fit {% if not fits %}no tier (<strong>Custom</strong>){% else %}the tier{{ 's' if fits|length > 1 }} {% for name in fits %}{% if not loop.first %} and {% endif %}<strong>{{ name }}</strong>{% endfor %}{% endif %}.</p>
-    <p>A tier changes settings on this page and on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>. You can change each one afterwards. The texts, models and rules that your organization added stay, and so does a list of MCP servers that isn't empty. In Personal and Team, people can add other servers to it in their own settings.</p>
+    <p>A tier changes settings on this page and on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>. You can change each one afterwards. The texts, models and rules that your organization added stay, and so does a list of MCP servers that isn't empty. In Personal and Team, people can add other servers to it in their own settings. Groups with settings of their own on <a href="/config/audiences?version={{ base.id }}">Who gets what</a> keep those.</p>
     {% if 'fleet' not in base.document %}
     <div class="alert alert--info">This version has no settings for Claude Desktop, so a tier changes only Claude Code. Without them, Personal and Team are the same.</div>
     {% endif %}

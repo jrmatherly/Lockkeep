@@ -131,7 +131,8 @@ def validate_document(document: dict) -> None:
                               "alongside a policy section")
         if mcp.get("everyone") and document_fleet(document) is None:
             raise ConfigError("mcp.everyone needs a fleet section: without one, the gateway lets "
-                              "only groups with a grant into Claude Desktop")
+                              "into Claude Desktop only groups whose row has servers and no "
+                              "settings")
 
     if "fleet" in document and not isinstance(document.get("fleet"), dict):
         raise ConfigError("document.fleet must be a mapping with policy, mcp and inference")
@@ -410,8 +411,8 @@ WARNING_COUNTS_MAX = 10_000
 async def count_warnings(counts: dict[tuple, int], versions: list[dict]) -> None:
     """Set `warnings` on each version. A stored version never changes, so `counts` keeps the
     number, and the oldest entries go first. The key has the time because a restored database can
-    use an ID again. A thread computes the new ones: it takes about 10 ms each, and the event loop
-    also answers the gateway's polls."""
+    use an ID again. A thread computes the new ones: it takes about 10 ms each, or about 0.1 s
+    with 100 rows, and the event loop also answers the gateway's polls."""
     new = []
     for v in versions:
         v["warnings"] = counts.get((v["id"], v["created_at"], v["rendered_sha"]))
