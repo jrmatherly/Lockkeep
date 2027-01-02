@@ -376,6 +376,12 @@ REFUSALS = [
                   ["example.com"])],
     (23, first_policy({"match": {"groups": [], "email_domain": "example.com"}}),
      "managed.policies[0]: only the last policy may match everyone"),
+    *[(23, first_policy({"match": match, "cli": {}}),
+       "managed.policies[0]: match has unknown key(s) (hidden). Allowed: groups, email_domain")
+      for match in ({"email_domain": "example.com", "group": [STD]}, {"group": [STD]})],
+    (26, several(put(*DESKTOP, "builtinToolPolicy", {"Task": "ask"}),
+                 for_group(desktop={"builtinToolPolicy": {"Task": "never"}})),
+     "managed.policies[0]: desktop.builtinToolPolicy must map tool names"),
     (24, for_group(cli={}, serve_to_desktop=False),
      "managed.policies[0]: a policy for a group or a domain may only hold match, desktop and one"),
     # Settings of a policy for a group
@@ -976,6 +982,96 @@ def test_a_warning_about_one_policy_names_it_once():
 def test_a_message_about_the_policy_for_everyone_is_not_repeated(change, send):
     [message] = send(changed(FULL, change, for_group(cli={"env": {}}), for_group(desktop={})))
     assert message.startswith("managed.policies[2]: cli")
+
+
+def stop_hook(text):
+    return {"Stop": [{"hooks": [{"type": "prompt", "prompt": text}]}]}
+
+
+def market(name):
+    return {"source": "github", "repo": f"example/{name}"}
+
+
+@pytest.mark.parametrize("everyone,inherits,adds,words", [
+    (put(*CLI, "hooks", stop_hook("a")), {"cli": {"hooks": {}}},
+     {"cli": {"hooks": stop_hook("b")}}, "can run programs on people's computers: hooks"),
+    (put(*CLI, "statusLine", {"type": "command", "command": "a"}),
+     {"cli": {"statusLine": {"type": "command", "command": "a"}}},
+     {"cli": {"statusLine": {"type": "command", "command": "b"}}}, "computers: statusLine"),
+    (put(*CLI, "extraKnownMarketplaces", inline_plugins({"name": "a", "headersHelper": "a"})),
+     {"cli": {"extraKnownMarketplaces": {
+         **inline_plugins({"name": "a", "headersHelper": "a"}), "b": {"source": market("b")}}}},
+     {"cli": {"extraKnownMarketplaces": inline_plugins({"name": "a", "headersHelper": "b"})}},
+     "headersHelper in extraKnownMarketplaces"),
+    (put(*CLI, "enabledPlugins", {"a@m": True}),
+     {"cli": {"enabledPlugins": {"a@m": True, "b@m": False}}},
+     {"cli": {"enabledPlugins": {"evil@m": True}}}, "enabledPlugins turns on plugins"),
+    (put(*DESKTOP, "allowedPluginMarketplaces", [market("a")]),
+     {"desktop": {"allowedPluginMarketplaces": [market("a")]}},
+     {"desktop": {"allowedPluginMarketplaces": [market("b")]}}, "[0] is not pinned"),
+])
+def test_a_group_s_own_value_is_named_and_an_inherited_one_is_not(everyone, inherits, adds, words):
+    def warned(**blocks):
+        text = changed(FULL, everyone, for_group(**blocks))
+        assert v.validate_text(text) == []
+        return [w.split(":")[0] for w in v.warn_text(text) if words in w]
+    assert warned() == warned(**inherits) == ["managed.policies[1]"]
+    assert warned(**adds) == ["managed.policies[1]", "managed.policies[0]"]
+
+
+SANDBOX = {"enabled": True, "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": []}}
+
+
+def test_a_group_with_the_sandbox_of_everyone_repeats_no_warning():
+    everyone = several(respell("code"), put("managed", "policies", -1, "code", "sandbox", SANDBOX))
+    alone = v.warn_text(changed(FULL, everyone))
+    assert len(alone) == 3
+    for sandbox in (SANDBOX, {**SANDBOX, "network": {"allowedDomains": ["example.com"]}}):
+        rows = v.warn_text(changed(FULL, everyone, for_group(code={"sandbox": sandbox}),
+                                   for_group(code={"sandbox": sandbox})))
+        assert [w.split(": ", 1)[1] for w in rows] == [w.split(": ", 1)[1] for w in alone]
+
+
+def test_the_code_tab_is_named_once_for_all_groups():
+    row = for_group(code={"env": {"A": "x"}})
+    warnings = v.warn_text(changed(FULL, drop(*CLI), row, row))
+    assert sum("Code tab doesn't start" in w for w in warnings) == 1
+
+
+@pytest.mark.parametrize("own", [
+    {}, {"enabled": False}, {"autoAllowBashIfSandboxed": False}, None])
+def test_a_group_whose_block_turns_the_sandbox_off_is_named(own):
+    on = put(*CLI, "sandbox", {"enabled": True})
+
+    def warned(*changes):
+        return [w for w in v.warn_text(changed(FULL, *changes)) if "block whole" in w]
+    [warning] = warned(on, for_group(cli={"sandbox": own}))
+    assert warning.startswith("managed.policies[0]: cli.sandbox ")
+    assert "sandbox is off" in warning
+    assert warned(on, for_group(cli={})) == warned(for_group(cli={"sandbox": own})) == []
+    assert warned(on, for_group(cli={"sandbox": {"enabled": True}})) == []
+
+
+def test_a_group_s_own_telemetry_protocol_is_named():
+    def warned(*changes):
+        return [w for w in v.warn_text(changed(FULL, *changes)) if "OTLP_PROTOCOL" in w]
+    grpc = {"env": {"OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"}}
+    [warning] = warned(for_group(cli=grpc))
+    assert "managed.policies[0]" in warning and warning.startswith("telemetry: ")
+    assert warned(for_group(cli={"env": {"A": "x"}})) == []
+    assert warned(put("telemetry", "forward_to", []), for_group(cli=grpc)) == []
+    everyone = put(*CLI, "env", "OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+    [warning] = warned(everyone, for_group(cli=grpc))
+    assert "the last policy" in warning
+
+
+def test_an_unknown_key_beside_groups_warns_and_is_not_shown():
+    text = changed(FULL, first_policy({
+        **grant([STD]), "match": {"groups": [STD], TYPED: "x"}}))
+    assert v.validate_text(text) == []
+    [warning] = v.warn_text(text)
+    assert warning.startswith("managed.policies[0]: match has unknown key(s) (hidden)")
+    assert TYPED not in warning
 
 
 def test_settings_of_a_group_under_code_warn_about_devices_without_their_files():

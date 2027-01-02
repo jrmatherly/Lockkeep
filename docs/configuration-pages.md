@@ -699,9 +699,13 @@ back to this** show how many there are.
 A `managed` block that you wrote yourself can hold policies for groups (`match.groups`) or an email domain
 (`match.email_domain`) before the one with `match: {}`. The check reads each of them together with the policy for
 everyone, [as the gateway combines them](https://code.claude.com/docs/en/claude-apps-gateway-config#managed), and a
-message names the policy by its place in the list, from 0. What is already wrong in the policy for everyone is said
-only there. All policies must use the same one of `code`, `cli` and `settings`. With `policy_mode: layered`, a person
-gets every policy that matches. That gets a warning, because the check doesn't combine more than two.
+message names the policy by its place in the list, from 0. A value that a group only inherits, or repeats, is named
+once, for the policy for everyone. A value of its own is named for the group too. All policies must use the same one of
+`code`, `cli` and `settings`. With `policy_mode: layered`, a person gets every policy that matches. That gets a
+warning, because the check doesn't combine more than two.
+
+A group's `sandbox` block replaces the whole block of the policy for everyone. So write it whole. A block without
+`enabled: true` turns the sandbox off for that group, and gets a warning when it is on for everyone.
 
 One warning names the Claude Code settings that can run programs on people's computers, such as `hooks`,
 `statusLine`, `otelHeadersHelper` and the variable `CLAUDE_CODE_SHELL_PREFIX`. Claude Code asks each person first in
