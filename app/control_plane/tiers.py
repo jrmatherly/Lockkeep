@@ -13,7 +13,7 @@ import copy
 from typing import NamedTuple
 
 from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, PERMITTED_POLICY_KEYS,
-                                     fleet_warnings, project_desktop)
+                                     fleet_warnings)
 from app.control_plane.mcp import grant_policies, render_servers
 from app.control_plane.model import ConfigError, _at, document_mcp, validate_document
 from app.control_plane.policy.keys import KNOWN_KEYS
@@ -22,7 +22,7 @@ from app.control_plane.policy.sections import (PROTECTION, SECTIONS, TEMPLATE_SW
                                                apply_section, section_form)
 from app.control_plane.policy.validate import policy_warnings
 from app.control_plane.starter import starter_sections
-from app.control_plane.validate_gateway_config import _settings
+from app.control_plane.validate_gateway_config import _effective, _settings, sign_in_names
 
 
 class Tier(NamedTuple):
@@ -265,7 +265,7 @@ def _everybody(document: dict, looser: list[str]) -> list[dict]:
         if any("${" in str(name) for name in names):
             raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, so "
                               f"oidc.{key} can't hold a ${{NAME}} reference. Write the names out")
-        return ([{"groups": list(names)}] if key == "allowed_groups"
+        return ([{"groups": sign_in_names(names)}] if key == "allowed_groups"
                 else [{"email_domain": name} for name in names])
     raise ConfigError(f"a row is looser than the default in {', '.join(looser)}, and the gateway "
                       "can't name everybody else. Set oidc.allowed_groups or "
@@ -314,33 +314,30 @@ def render_rows(document: dict, default: dict) -> list[dict]:
     return [*rows, *between, rest]
 
 
-def _with_row(document: dict, settings: dict) -> dict:
-    """The document with the settings of a row for everybody, and no rows, so that the checks of
-    the sections can read them."""
-    policy = copy.deepcopy(document["policy"])
-    lane = policy["lanes"]["gateway"]
-    lane_cli = lane.get("cli", {})
-    claude = settings.get("claude", {})
-    # A row doesn't go through the lane.
-    if "drop_keys" in lane_cli:
-        lane_cli["drop_keys"] = [key for key in lane_cli["drop_keys"] if key not in claude]
-    for key, value in claude.items():
-        lane_cli.get("set", {}).pop(key, None)
-        node = policy[_section_of(key)]
-        node[key] = _over(node.get(key), value)
-        if value is None:
-            del node[key]
+def _with_row(document: dict, default: dict, grant: dict) -> dict:
+    """The document with what the group of a row gets as the settings for everybody, and no rows,
+    so that the checks of the sections can read it. The organization's text stays out."""
+    rest, held = held_out(default)
+    served = _effective(rest, _row_policy(grant, {"match": {}}, default, held))
+    name, claude = _settings(served)
+    lane = {"settings_under": name}
+    policy = {part: {key: value for key, value in claude.items() if key in keys}
+              for part, keys in KNOWN_KEYS.items()}
+    policy |= {"gateway_env": {}, "claude_md": "", "lanes": {"gateway": lane}}
     new = {key: part for key, part in document.items() if key != "mcp"} | {"policy": policy}
-    if "fleet" in document:
-        fleet_policy = project_desktop(document["fleet"]["policy"])
-        rows = lane.setdefault("desktop", {}).setdefault("set", {})
-        for key, value in settings.get("desktop", {}).items():
-            rows.pop(key, None)
-            fleet_policy.pop(key, None)
-            if value is not None:
-                (fleet_policy if key in PERMITTED_POLICY_KEYS else rows)[key] = value
+    if "desktop" in served:
+        fleet_policy, rows = {}, {}
+        for key, value in served["desktop"].items():
+            (fleet_policy if key in PERMITTED_POLICY_KEYS else rows)[key] = value
+        lane["desktop"] = {"set": rows}
         new["fleet"] = {**document["fleet"], "policy": fleet_policy}
     return new
+
+
+def _holds_null(value) -> bool:
+    if isinstance(value, (dict, list)):
+        return any(map(_holds_null, value.values() if isinstance(value, dict) else value))
+    return value is None
 
 
 def _check_shape(path: str, settings) -> None:
@@ -360,7 +357,7 @@ def _check_shape(path: str, settings) -> None:
             if value is None and key not in (*HELD_OUT_CLAUDE, *HELD_OUT_DESKTOP):
                 raise ConfigError(f"{here}.{key} can't be null. Leave it out for the same value "
                                   "as everybody, or write another value")
-            if isinstance(value, dict) and None in value.values():
+            if value is not None and _holds_null(value):
                 raise ConfigError(f"{here}.{key} can't hold a null")
 
 
@@ -373,7 +370,7 @@ def validate_rows(document: dict) -> None:
         path = f"mcp.grants[{i}].settings"
         _check_shape(path, grant["settings"])
         try:
-            validate_document(_with_row(document, grant["settings"]))
+            validate_document(_with_row(document, default, grant))
             if looser := _looser(default, grant):
                 _everybody(document, looser)
         except ConfigError as e:
@@ -390,7 +387,8 @@ def row_warnings(document: dict) -> list[str]:
     raises."""
     warnings = []
     try:
-        known = _section_warnings(document)
+        default = _default(document)
+        known = _section_warnings(_with_row(document, default, {}))
         for i, grant in enumerate((document_mcp(document) or {}).get("grants", [])):
             if "settings" not in grant:
                 continue
@@ -399,7 +397,7 @@ def row_warnings(document: dict) -> list[str]:
                                 "section. A row with settings then doesn't let its group into "
                                 "Claude Desktop, so nobody gets these servers")
             warnings += [f"mcp.grants[{i}].settings: {warning}" for warning in
-                         _section_warnings(_with_row(document, grant["settings"]))
+                         _section_warnings(_with_row(document, default, grant))
                          if warning not in known]
     except Exception:                            # noqa: BLE001 -- validate_rows refuses it
         pass

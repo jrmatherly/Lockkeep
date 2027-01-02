@@ -12,7 +12,7 @@ from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TE
 from app.control_plane.starter import starter_sections
 from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, TIERS,
                                      apply_tier, differences, held_out, looser_settings,
-                                     row_settings, tier_of)
+                                     row_settings, tier_of, validate_rows)
 from app.control_plane.validate_gateway_config import _effective
 
 MINIMAL = (Path(__file__).parent / "fixtures/gateway.minimal.yaml").read_text()
@@ -553,6 +553,15 @@ def test_email_domains_name_everybody_without_groups():
     assert [p["match"] for p in policies(doc)[1:]] == [{"groups": ["lab"]}, {}]
 
 
+def test_sign_in_groups_are_named_as_their_members_have_them():
+    """The gateway cuts the spaces from `allowed_groups` at the sign-in, and not from a match."""
+    doc = rows("Company", grant("lab", "Personal"),
+               allowed_groups=[" lab", "staff ", "\ufeffops", "\x85legal"])
+    lab, everybody, _ = policies(doc)
+    assert lab["match"] == {"groups": ["lab"]}
+    assert everybody["match"] == {"groups": ["lab", "staff", "ops", "\x85legal"]}
+
+
 def test_a_looser_row_without_a_way_to_name_everybody_is_refused():
     doc = rows("Company", OPS, grant("lab", "Personal"))
     with pytest.raises(ConfigError, match="disableAutoMode") as e:
@@ -579,6 +588,35 @@ def test_a_row_without_claude_desktop_has_only_its_claude_code_half():
     assert len(served) == 3 and not any("desktop" in policy for policy in served)
     assert [w for w in document_warnings(doc, render_checked(doc))
             if w.startswith("mcp.grants[0] has servers, but this version has no fleet section")]
+
+
+@pytest.mark.parametrize("lane", [{}, {"drop_keys": ["sandbox", "permissions"]},
+                                  {"set_env": {"DISABLE_TELEMETRY": "0"}}])
+def test_the_checks_of_a_row_read_what_its_group_gets(monkeypatch, lane):
+    """The gateway adds some values up, merges others and replaces the rest whole."""
+    settings = {"claude": {"permissions": {"deny": ["WebFetch"]},
+                           "sandbox": {"network": {"allowedDomains": ["example.org"]}},
+                           "extraKnownMarketplaces": {"b": {"source": {"source": "github"}}},
+                           "env": {"DISABLE_TELEMETRY": "1"}, "disableAutoMode": None},
+                "desktop": {"builtinToolPolicy": {"WebSearch": "ask"}, "banner": {"text": "b"},
+                            "isLocalDevMcpEnabled": True}}
+    doc = rows("Company", {"group": "lab", "servers": [], "settings": settings},
+               allowed_groups=["lab"])
+    doc["policy"]["mcp"]["extraKnownMarketplaces"] = {"a": {"source": {"source": "github"}}}
+    doc["policy"]["gateway_env"]["DO_NOT_TRACK"] = "1"
+    doc["fleet"]["policy"]["banner"] = {"enabled": True, "text": "a"}
+    doc["policy"]["security"].pop("permissions") if lane.get("drop_keys") else None
+    doc["policy"]["lanes"]["gateway"]["cli"] |= lane
+    checked = []
+    monkeypatch.setattr("app.control_plane.tiers.validate_document", checked.append)
+    lab, *_, base = render_served_block(doc)["policies"]
+    validate_rows(doc)
+    served = render_served_block(checked[0])["policies"][0]
+    served["code"].pop("claudeMd")
+    expected = _effective(base, lab)
+    expected["code"].pop("claudeMd")
+    assert served == {**expected, "match": {}}
+    assert list(served["code"]["extraKnownMarketplaces"]) == ["b"]
 
 
 def test_the_lane_does_not_hide_a_row():

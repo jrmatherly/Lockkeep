@@ -246,6 +246,11 @@ def test_refuses_grant_on_a_group_the_gateway_cannot_match():
     assert "allowed_groups" in str(e.value)
 
 
+def test_a_grant_may_name_a_sign_in_group_that_is_written_with_spaces():
+    """The gateway cuts them at the sign-in, and a grant matches the name without them."""
+    validate_mcp({**MCP, "grants": [{"group": "lab", "servers": ["learn"]}]}, [" lab\n"])
+
+
 @pytest.mark.parametrize("none_set", [None, []])
 def test_any_group_may_be_granted_when_the_config_sets_no_sign_in_groups(none_set):
     plain = {**MCP, "grants": [{"group": "authors", "servers": ["learn"]}]}
@@ -553,6 +558,10 @@ TYPED = "sk-abcdefgh12345"
     (_row({"claude": {"sandbox": None}}), r"settings\.claude\.sandbox can't be null"),
     (_row({"claude": {"permissions": {"ask": None}}}),
      r"settings\.claude\.permissions can't hold a null"),
+    (_row({"claude": {"sandbox": {"network": {"allowedDomains": None}}}}),
+     r"settings\.claude\.sandbox can't hold a null"),
+    (_row({"claude": {"allowedMcpServers": [{"serverName": None}]}}),
+     r"settings\.claude\.allowedMcpServers can't hold a null"),
     (_row({"claude": {"allowManagedHooksOnly": "yes"}}),
      r"mcp\.grants\[1\]\.settings: security\.allowManagedHooksOnly may only be true or false"),
     (_row({"claude": {"env": {"DISABLE_TELEMETRY": TYPED}}}),
@@ -569,6 +578,7 @@ TYPED = "sk-abcdefgh12345"
      r"mcp\.grants\[1\]\.settings: .*isLocalDevMcpEnabled"),
     (_row(everyone=["learn", "typed"]), r"mcp\.everyone\[1\] is not in mcp\.catalog"),
     (_row(everyone="learn"), r"mcp\.everyone must be a list of catalog names"),
+    (_row(everyone=["learn", "m365", "learn"]), r"mcp\.everyone\[2\] is there twice"),
     (_row(everyone=["learn"], fleet=False), r"mcp\.everyone needs a fleet section"),
 ])
 def test_a_row_that_cannot_work_is_refused(doc, message):

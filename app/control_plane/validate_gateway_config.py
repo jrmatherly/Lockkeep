@@ -86,6 +86,9 @@ SUFFIX = "[1m]"
 BARE_DEFAULT_FLOOR = (2, 1, 323)
 
 SHA40 = re.compile(r"[0-9a-f]{40}")
+# What the gateway cuts from both ends of a name: the white space of JavaScript, not of Python.
+WHITE_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+               "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 # The gateway trims the value and drops one leading @.
 EMAIL_DOMAIN = re.compile(r"\s*@?[^@\s,]+\s*")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -748,6 +751,13 @@ def _effective(base: dict, policy: dict) -> dict:
         if isinstance(base.get(block), dict) and isinstance(policy.get(block), dict)}}
 
 
+def sign_in_names(allowed_groups) -> list[str]:
+    """The groups of oidc.allowed_groups as their members have them. The gateway trims this list at
+    the sign-in, but not match.groups."""
+    return [name.strip(WHITE_SPACE) for name in allowed_groups
+            if isinstance(name, str)] if isinstance(allowed_groups, list) else []
+
+
 def _names_everybody(d: dict, matches: list) -> list[int]:
     """The places of the policies that together take everybody who can sign in, so that nobody gets
     the last policy alone. Empty if there are none."""
@@ -758,7 +768,7 @@ def _names_everybody(d: dict, matches: list) -> list[int]:
         if not isinstance(match, dict) or len(match) != 1:
             continue
         if (_is_text_list(groups) and _is_text_list(match.get("groups"))
-                and set(groups) <= set(match["groups"])):
+                and set(sign_in_names(groups)) <= set(match["groups"])):
             return [i]
         if _is_text(match.get("email_domain")):
             by_domain.setdefault(_domain(match["email_domain"]), i)
@@ -767,7 +777,7 @@ def _names_everybody(d: dict, matches: list) -> list[int]:
 
 
 def _domain(name: str) -> str:
-    return name.strip().removeprefix("@").lower()
+    return name.strip(WHITE_SPACE).removeprefix("@").lower()
 
 
 def _managed(d: dict, refuse, warn) -> None:
@@ -812,7 +822,8 @@ def _managed(d: dict, refuse, warn) -> None:
                    "match.groups or match.email_domain and would hide the policies after it")
         elif not _is_text_list(groups):
             refuse(f"{here} match.groups must be a list of non-empty strings")
-        elif _is_text_list(sign_in_groups) and not set(groups) <= set(sign_in_groups):
+        elif (_is_text_list(sign_in_groups)
+              and not set(groups) <= {*sign_in_groups, *sign_in_names(sign_in_groups)}):
             refuse(f"{here} match.groups has a group that is not in oidc.allowed_groups, so its "
                    "members can't sign in")
     for i, policy in enumerate(policies):

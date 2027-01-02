@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from app.control_plane.model import _ENV_REF, _SECRET_KEY, _secret_paths
 from app.control_plane.policy.fragments import PolicyError
 from app.control_plane.validate_gateway_config import (MCP_REFUSED_KEYS, MCP_REFUSED_TRANSPORTS,
-                                                       secret_advice, shown)
+                                                       secret_advice, shown, sign_in_names)
 
 # `stdio` is in MCP_REFUSED_TRANSPORTS: a stdio entry names a command that RUNS ON THE
 # DEVICE, so a bootstrap response could start local processes (vendor
@@ -239,10 +239,15 @@ def validate_mcp(mcp, allowed_groups) -> None:
     if not isinstance(everyone, list):
         _fail("mcp.everyone must be a list of catalog names")
     _check_servers("mcp.everyone", everyone, catalog)
+    for i, name in enumerate(everyone):
+        if name in everyone[:i]:
+            _fail(f"mcp.everyone[{i}] is there twice, and the gateway doesn't start with two "
+                  "servers of one name")
     grants = mcp.get("grants", [])
     if not isinstance(grants, list):
         _fail("mcp.grants must be a list -- its ORDER is the precedence (first match wins)")
     allowed = allowed_groups if isinstance(allowed_groups, list) else []
+    allowed = [*allowed, *sign_in_names(allowed)]
     seen: set[str] = set()
     for i, grant in enumerate(grants):
         path = f"mcp.grants[{i}]"

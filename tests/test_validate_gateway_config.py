@@ -1035,6 +1035,19 @@ def test_a_group_with_the_sandbox_of_everyone_repeats_no_warning():
 ALL_GROUPS = yaml.safe_load(FULL)["oidc"]["allowed_groups"]
 
 
+def test_a_policy_names_a_sign_in_group_without_the_spaces_around_it():
+    """The gateway cuts them from oidc.allowed_groups, and not from match.groups."""
+    def warned(group):
+        text = changed(FULL, put("oidc", "allowed_groups", [" lab"]),
+                       drop(*CLI, "allowManagedMcpServersOnly"), first_policy({
+                           "match": {"groups": [group]},
+                           "cli": {"allowManagedMcpServersOnly": True}}))
+        assert v.validate_text(text) == []
+        return [w for w in v.warn_text(text) if "allowManagedMcpServersOnly" in w]
+    assert warned("lab") == []
+    assert len(warned(" lab")) == 1                  # nobody has this name, so it takes nobody
+
+
 @pytest.mark.parametrize("matches, last", [
     ([{"groups": ALL_GROUPS}], False),
     ([{"groups": ALL_GROUPS[1:]}], True),
