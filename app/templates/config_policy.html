@@ -78,7 +78,7 @@
           ('Personal', "For one person, as at home. People can use auto mode, and add their own permission rules, hooks, MCP servers and plugins."),
           ('Team', "For small teams that trust each other. The same as Personal, but people can't add their own plugins to Claude Desktop."),
           ('Company', "For most companies. No auto mode. Claude Code ignores people's own permission rules and hooks, and runs only the MCP servers that you allow. In Claude Desktop, people can't add their own plugins or local MCP servers."),
-          ('Regulated', "For regulated work. The same as Company, but Claude Code also can't read files outside of the session's folder, and Claude Desktop's nonessential services are off."),
+          ('Regulated', "For regulated work. The same as Company, with more limits. Claude's file tools can't read outside of the session's folder, and commands in the sandbox can't read the rest of the home folder. People can still add a folder. Claude Desktop's nonessential services are off."),
         ] %}
         <div class="form-field">
           <label><input type="radio" name="tier" value="{{ name }}" aria-describedby="tier-{{ name }}-hint" required{% if name == fits|first %} checked{% endif %}> {{ name }}{% if name in fits %} <span class="badge badge--success">Fits now</span>{% endif %}</label>

@@ -374,9 +374,10 @@ A version's page has a link that downloads the settings as files.
 
 A tier is a set of settings, here for everybody. [Who gets what](#who-gets-what) gives one to a group. It is a starting
 point: after you choose one, you can change every setting on this page and on [Fleet lane](#fleet-lane). Choosing a tier
-saves a draft, and nothing reaches a device before you publish it. The page lists what each tier would change, without
-the values. It calls a version **Custom** if its settings fit no tier. The recommended settings fit none: they allow
-auto mode, as Personal and Team do, but block the MCP servers that people add, as Company and Regulated do.
+saves a draft, and nothing reaches a device before you publish it. A new install gets its first tier in the
+[setup](setup.md#7-extras-and-keys). The page lists what each tier would change, without the values. It calls a version
+**Custom** if its settings fit no tier. The recommended settings fit none. They allow auto mode, as Personal and Team do,
+but block the MCP servers that people add, as Company and Regulated do.
 
 | Setting | Personal | Team | Company | Regulated |
 |---|---|---|---|---|
@@ -407,6 +408,11 @@ Every tier also has these settings, and a version without one of them is **Custo
 The page doesn't notice an exception of your own, such as `Read(!**/.env)`, that undoes one of these `Read` rules.
 
 **Groups with settings of their own** on [Who gets what](#who-gets-what) keep those when you choose another tier here.
+
+**In the setup, a tier also decides two other settings.** Personal leaves **Org CLAUDE.md** empty, and the other three
+fill it with rules for Claude. Company and Regulated set **Where these settings apply** under **Gateway lane** to **Terminal,
+editors and Claude Desktop's Code tab**. Choosing a tier on this page changes
+neither.
 
 **What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
 list of MCP servers stays too. In Personal and Team, people can then
@@ -453,10 +459,10 @@ What to know before you choose:
   but not while Claude works on a task.
 - **The locks of Company and Regulated for Claude Code** count in the terminal and in editors. They reach the Code tab of
   Claude Desktop only if you
-  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. Without that, the page
-  and the version's page say so. They never reach Cowork or Chat, where only the settings on Fleet lane count. People can
-  also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device may
-  [use only this gateway](devices.md#allow-only-this-gateway).
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**, as the setup does for
+  these two tiers. Without that, the page and the version's page say so. They never reach
+  Cowork or Chat, where only the settings on Fleet lane count. People can also sign in to claude.ai in Claude Desktop and
+  leave all of these settings, unless their device may [use only this gateway](devices.md#allow-only-this-gateway).
 - **Regulated** can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.
   In Claude Desktop, [connector icons, hosted previews and MCP Apps widgets](https://claude.com/docs/third-party/claude-desktop/configuration#disablenonessentialservices)
   don't work.
@@ -705,6 +711,11 @@ settings**, and publish the draft. The gateway gets the settings of this page on
 section. Without one, the page leads to Managed policy, where the button of the same name adds it, and a `fleet` section
 if there is none. If you wrote the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead,
 because that button replaces the block. The import form is for the two files of the Office service.
+
+**The recommended settings aren't those of a [tier](#tiers).** If you use a tier, choose it again for the
+new draft before you publish it. The page that opens after the button links to Managed policy for that draft. The link in
+the menu opens the active version. Otherwise, people get Claude Desktop without the
+tier's settings for it.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:

@@ -28,6 +28,7 @@ from app.control_plane.secret_files import SecretFiles
 from app.control_plane.setup_document import (PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS,
                                               build_document, missing_secrets)
 from app.control_plane.store import Store, StoreError
+from app.control_plane.tiers import TIERS
 from app.gateway_client import DeviceAuthorization, GatewayClient, GatewayError
 from tests.conftest import TEST_DB, gateway_token, requires_db, session_cookie
 from tests.test_setup_document import (EXTRAS, GOOGLE_PEOPLE, ORGANIZATION, PEOPLE, PROVIDERS,
@@ -438,6 +439,50 @@ def test_a_form_without_a_field_is_refused(first_run, step, field):
         files = {field: ("a.txt", b"x")}
         assert c.post(f"/setup/{step}", data=form, files=files).status_code == 422
     assert answers() == {}
+
+
+def _chosen(page: str) -> list[str]:
+    """The tiers of the radio buttons that are selected."""
+    buttons = re.findall(r'<input type="radio" name="tier" value="(\w+)"([^>]*)>', page)
+    assert [name for name, _ in buttons] == list(TIERS)
+    assert all("required" in more for _, more in buttons)
+    return [name for name, more in buttons if "checked" in more]
+
+
+@requires_db
+def test_extras_asks_for_a_tier_and_selects_none(first_run):
+    url = "https://otel.example.com"
+    with client() as c:
+        unlock(c)
+        assert _chosen(c.get("/setup/extras").text) == []
+        r = c.post("/setup/extras", data={"telemetry_url": url})
+        assert refused(r) == '"Tier" is required.'
+        assert url in r.text and 'name="desktop"' in r.text and _chosen(r.text) == []
+        assert not re.search('name="desktop"[^>]*checked', r.text) and answers() == {}
+        r = save(c, "extras", tier="Company", telemetry_url="http://x.example.com")
+        assert r.status_code == 422 and _chosen(r.text) == ["Company"]
+        save(c, "extras", tier="Regulated")
+        assert answers()["extras"]["tier"] == "Regulated"
+        assert _chosen(c.get("/setup/extras").text) == ["Regulated"]
+
+
+@requires_db
+def test_finish_shows_the_tier(first_run):
+    def shown() -> str:
+        return re.search(r"<dt>Tier</dt><dd>(.*?)</dd>", c.get("/setup/finish").text)[1]
+
+    with client() as c:
+        unlock(c)
+        assert "Not set" in shown()
+        for step in ("organization", "sign_in", "people", "providers"):
+            save(c, step)
+        save(c, "extras", tier="Team")
+        assert shown() == "Team"
+        # An answer from before the setup asked for a tier.
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("UPDATE control_plane.setup SET answers = answers #- '{extras,tier}'")
+        assert shown() == "Recommended settings"
+        assert _chosen(c.get("/setup/extras").text) == []
 
 
 @requires_db

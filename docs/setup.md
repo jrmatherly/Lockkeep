@@ -176,7 +176,22 @@ are untested here. After the setup, you can send a test message to see whether y
 
 ## 7. Extras and keys
 
-**Extras** has two optional settings. Keep them as they are if you aren't sure.
+**Extras** first asks for a **tier**, which is a set of settings that everybody starts with. You have to choose one:
+**Personal**, **Team**, **Company** or **Regulated**. The page says who each one is for and what people notice.
+[Tiers](configuration-pages.md#tiers) lists the settings and the costs. After the setup, you can change each setting on
+[Managed policy](configuration-pages.md#managed-policy) and [Fleet lane](configuration-pages.md#fleet-lane), or choose
+another tier on Managed policy. Another tier there doesn't change
+[two settings that only the setup decides](configuration-pages.md#tiers).
+
+**If you choose Company or Regulated and set up Claude Desktop,** web search turns off in all of Claude Desktop. The
+settings for Claude Code then also count in the Code tab, under three conditions:
+
+- The device reaches the gateway at an `https://` address on a private network. With `http://localhost:8091`, the Code
+  tab starts without your settings and says nothing.
+- The device has [its files](devices.md).
+- Claude Desktop is 2.9939.2 or later.
+
+The other two settings are optional. Keep them as they are if you aren't sure.
 
 **Keys** lists each key that is still missing, with a link to the step where you paste it. When nothing is
 missing, select **Continue**.
@@ -229,15 +244,22 @@ doesn't have, a failed test is normal. You can then
 
 **Use Claude Code with it.** A sign-in through the gateway changes your Claude Code:
 
-- The recommended settings from the setup block every MCP server that a person added. They also turn off the mode that
-  skips all permission questions, and new sessions in a terminal start in Manual mode. On
+- Every [tier](configuration-pages.md#tiers) turns off the mode that skips all permission questions, and new sessions in a
+  terminal start in Manual mode. Company and Regulated also block every MCP server that a person added. On
   [Managed policy](configuration-pages.md#managed-policy), you can change all three.
-- They run shell commands in a sandbox on a Mac, on Linux and in WSL 2. There, Claude can change files in the session's
-  folder and read files that no rule covers without asking, and some commands, such as `git init`, can fail. Claude Code
-  may ask you first to approve your organization's settings, and exits if you refuse. In a terminal or an editor on
-  Windows outside of WSL 2, every shell command asks. The Code tab of Claude Desktop doesn't get these settings until you
-  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab).
-  [Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) says what you can change.
+- Every tier runs shell commands in a sandbox on a Mac, on Linux and in WSL 2. Linux and WSL 2 need the packages
+  `bubblewrap` and `socat` for it. Some commands, such as `git init`, can fail
+  there. With Company and Regulated, commands in the sandbox run without asking, so Claude can change files in the
+  session's folder. With Company, it can also read files that no rule covers. Claude Code then asks you first to
+  approve your organization's settings, and exits if you refuse. With `http://localhost:8091`, it asks after each
+  sign-in. If you entered an address for usage numbers, it asks in every tier.
+- Windows outside of WSL 2 has no sandbox. There, every PowerShell command asks. With Company and Regulated, every Bash
+  command asks too. With Personal and Team, Bash from Git for Windows searches a folder without asking, and can show a
+  secret file.
+- The Code tab of Claude Desktop doesn't get the settings of Personal and Team for Claude Code until you
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab). With Company and Regulated, it gets them
+  under the [three conditions above](#7-extras-and-keys).
+- [Shell commands and secret files](configuration-pages.md#shell-commands-and-secret-files) says what you can change there.
 - Web search and Remote Control don't work through a gateway.
 - Claude Code exits at its start while the gateway can't be reached.
 

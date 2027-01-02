@@ -89,7 +89,10 @@ def test_the_start_lets_claude_desktop_in(truncate_db):
         before = _store_run(lambda s: s.get_active())["document"]
         assert "desktop" not in render_served_block(before)["policies"][-1]
         vid = _new_version(c.post("/config/fleet/start", follow_redirects=False))
-        assert START not in c.get(f"/config/fleet?version={vid}").text
+        page = c.get(f"/config/fleet?version={vid}").text
+        assert START not in page
+        # A tier is chosen again on this draft. The menu opens the active version.
+        assert f'href="/config/policy?version={vid}"' in page
     v = _store_run(lambda s: s.get_version(vid))
     recommended = starter_sections(before["gateway"])["fleet"]
     assert v["state"] == "draft" and v["document"] == {**before, "fleet": recommended}

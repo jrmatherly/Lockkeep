@@ -37,7 +37,7 @@ Open `http://localhost:8090`. The database is new, so every page leads to the se
 | Sign-in | **Another provider**, with the issuer `http://localhost:5556/dex`, the client ID `example-client-id`, the scopes `openid profile email offline_access groups`, and the client secret `dev-client-secret` |
 | People | The admin group is `authors`. Leave the second list blank |
 | Model providers | **Anthropic**, with the address `https://models.example.com` and any key of 8 characters or more |
-| Extras | Keep them as they are |
+| Extras | Any tier, such as **Personal**. Keep the rest as it is |
 | Keys | Nothing is missing. Select **Continue** |
 
 After **Sign-in**, the page says that the console couldn't connect to the provider. That is right for this
@@ -59,8 +59,8 @@ in the database and in the logs:
 .venv/bin/python dev/check_setup.py
 ```
 
-It prints a line for each step, and exits with 0 only if every step passes. It makes three versions, so the
-numbers below are higher.
+It chooses the tier **Personal**. To try another one, add its name to the command, such as `Regulated`. It prints a line
+for each step, and exits with 0 only if every step passes. It makes three versions, so the numbers below are higher.
 
 To see the mistakes yourself, enter the issuer `http://localhost:5556/dex/wrong` or the admin group
 `Authors` first. **Finish** then says what to correct. Each new start makes another version.

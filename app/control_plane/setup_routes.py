@@ -73,6 +73,7 @@ LABELS = {
     "name": "Name", "base_url": "Address", "region": "Region", "resource": "Resource name",
     "project_id": "Google Cloud project ID", "id": "Model ID", "label": "Label",
     "telemetry_url": "Usage numbers", "desktop": "Also set up Claude Desktop",
+    "tier": "Tier",
 }
 # The setting of a secret, and its name on the page. A key field is KEY_FIELD and the setting.
 KEY_NAMES = {"client_secret": "Client secret", "api_key": "API key",

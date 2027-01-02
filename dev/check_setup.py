@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Go through the whole first setup of the local stack, with two mistakes on the way.
 
-Usage (the stack must be running with an empty database): .venv/bin/python dev/check_setup.py
-Prints one line for each step, and exits 0 only if every step passes. The mistakes are a wrong
-address of the sign-in provider and a wrong admin group. At the end, it looks for the pasted keys
-in the database and in the logs. It never prints a key.
+Usage (the stack must be running with an empty database):
+    .venv/bin/python dev/check_setup.py [TIER]
+TIER is the tier of settings to choose in the setup, Personal without it. Prints one line for each
+step, and exits 0 only if every step passes. The mistakes are a wrong address of the sign-in
+provider and a wrong admin group. At the end, it looks for the pasted keys in the database and in
+the logs. It never prints a key.
 """
+import argparse
 import html
 import re
 import secrets
@@ -23,6 +26,7 @@ SETUP_CODE = "dev-setup-code-0000"                       # these two are in dock
 CLIENT_SECRET = "dev-client-secret"
 PROVIDER_KEY = f"example-key-{secrets.token_hex(16)}"    # nobody calls the provider
 WAIT_SECONDS = 90
+TIERS = ("Personal", "Team", "Company", "Regulated")
 
 
 def shown(pattern: str, page: str) -> str:
@@ -69,7 +73,7 @@ def output(*command: str) -> str:
     return done.stdout + done.stderr
 
 
-def run() -> None:
+def run(tier: str) -> None:
     wait_ready(f"{CONSOLE}/readyz")
     with httpx.Client(base_url=CONSOLE, timeout=20) as console:
         begin("open the console")
@@ -88,7 +92,7 @@ def run() -> None:
              action="add", provider="anthropic", name="anthropic", auth="api_key",
              base_url="https://models.example.com", paste_api_key=PROVIDER_KEY)
         send(console, "answer Extras", "/setup/extras", "/setup/secrets", desktop="on",
-             telemetry_url="")
+             telemetry_url="", tier=tier)
         send(console, "answer Keys", "/setup/secrets", "/setup/finish")
 
         said = publish(console)
@@ -135,4 +139,6 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    guarded(run)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("tier", nargs="?", choices=TIERS, default="Personal")
+    guarded(run, ap.parse_args().tier)
