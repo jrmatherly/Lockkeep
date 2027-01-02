@@ -75,7 +75,9 @@ HELD_OUT_ASK = tuple(rule for field in ("rerun_asks", "powershell_asks", "bash_a
 _FLOOR_CLAUDE = {"permissions.disableBypassPermissionsMode": "disable",
                  "parentSettingsBehavior": "merge"}
 _FLOOR_DESKTOP = {"disableBypassPermissionsMode": True, "builtinToolPolicy.Task": "ask"}
-_FLOOR_DENY = starter_sections({})["policy"]["security"]["permissions"]["deny"]
+# A `!` rule is an exception. No tier needs one, and adding one could undo the organization's rule.
+_FLOOR_DENY = [rule for rule in starter_sections({})["policy"]["security"]["permissions"]["deny"]
+               if not rule.startswith("Read(!")]
 
 # The pages' names for the settings that have a field. The others go by their own name.
 _LABELS = {f"{s.part}.{s.key}": s.label for s in PROTECTION.values() if not s.rules}
@@ -99,22 +101,6 @@ def _is_own_list(key: str, stored) -> bool:
     """A list of MCP servers that an admin wrote fits every tier. An empty one doesn't: it blocks
     each server that a person adds."""
     return key == "allowedMcpServers" and bool(stored)
-
-
-def _with_floor(deny: list[str]) -> list[str]:
-    """The `deny` rules with each missing one of the floor at its place. A `!` rule undoes only the
-    rules before it. So the order stays, and a missing rule goes before the organization's own."""
-    stored = [rule for rule in deny if rule in _FLOOR_DENY]
-    if stored != [rule for rule in _FLOOR_DENY if rule in stored]:      # not in the floor's order
-        return _FLOOR_DENY + [rule for rule in deny if rule not in _FLOOR_DENY]
-    after, last = {None: []}, None       # the missing rules by the stored one that they follow
-    for rule in _FLOOR_DENY:
-        if rule in stored:
-            last = rule
-            after[last] = []
-        else:
-            after[last].append(rule)
-    return after[None] + [new for rule in deny for new in (rule, *after.get(rule, ()))]
 
 
 def row_settings(name: str) -> dict:
@@ -151,7 +137,9 @@ def apply_tier(document: dict, name: str) -> dict:
         else:
             _set(node, key, value)
     permissions = policy["security"]["permissions"]
-    permissions["deny"] = _with_floor(permissions.get("deny", []))
+    deny = permissions.get("deny", [])
+    # Before the stored ones, because an exception counts only for the rules before it.
+    permissions["deny"] = [rule for rule in _FLOOR_DENY if rule not in deny] + deny
     if "fleet" not in document:
         return {**document, "policy": policy}
 
@@ -181,8 +169,7 @@ def differences(document: dict, name: str) -> list[str]:
         form["sandbox_auto"] = "not stored"
     names = [PROTECTION[field].label for field, value in _switches(tier).items()
              if form[field] != value]
-    deny = _at(cli, "permissions", "deny") or []
-    if [rule for rule in deny if rule in _FLOOR_DENY] != _FLOOR_DENY:      # in their order too
+    if not set(_FLOOR_DENY) <= set(_at(cli, "permissions", "deny") or []):
         names.append("Permissions: Never allow")
     for key, value in (_FLOOR_CLAUDE | tier.claude).items():
         stored = _at(cli, *key.split("."))

@@ -94,39 +94,30 @@ def deny_rules(doc: dict) -> list[str]:
     return doc["policy"]["security"]["permissions"]["deny"]
 
 
-def test_a_tier_does_not_undo_a_rule_of_the_organization():
+@pytest.mark.parametrize("at", [0, 5, 99])
+def test_a_tier_does_not_undo_a_rule_of_the_organization(at):
     doc = document()
     deny = deny_rules(doc)
-    deny[deny.index("Read(!**/.env.example)")] = "Read(**/.env.example)"
+    deny.remove("Read(!**/.env.example)")
+    deny.insert(at, "Read(**/.env.example)")
+    deny.remove("Read(~/.netrc)")                       # so that the tier has something to add
+    new = apply_tier(doc, "Company")
+    assert deny_rules(new) == ["Read(~/.netrc)", *deny] and tier_of(new) == "Company"
+
+
+def test_an_exception_still_counts_for_a_rule_that_a_tier_adds():
+    doc = document()
+    deny_rules(doc).remove("Read(**/.env.*)")
     after = deny_rules(apply_tier(doc, "Company"))
-    # The last rule that fits a file decides, so their own one has to come after the exception.
-    assert after.index("Read(**/.env.example)") > after.index("Read(!**/.env.example)")
+    assert after.index("Read(!**/.env.example)") > after.index("Read(**/.env.*)")
 
 
 def test_a_tier_does_not_bring_an_exception_into_effect():
     doc = document()
     deny = deny_rules(doc)
     deny.insert(0, "Read(!**/example.pem)")             # without effect before its rule
-    deny.remove("Read(~/.netrc)")                       # so that the tier has something to add
     after = deny_rules(apply_tier(doc, "Company"))
     assert after.index("Read(!**/example.pem)") < after.index("Read(**/*.pem)")
-    assert sorted(after) == sorted([*deny, "Read(~/.netrc)"])
-
-
-def test_a_tier_puts_its_rules_before_those_of_a_list_without_them():
-    doc = document()
-    starter = list(deny_rules(doc))
-    own = ["Read(**/conf/**)", "Read(!**/conf/example.txt)"]
-    doc["policy"]["security"]["permissions"]["deny"] = own
-    assert deny_rules(apply_tier(doc, "Company")) == starter + own
-
-
-def test_an_exception_before_the_rule_that_it_is_for_is_a_difference():
-    doc = apply_tier(document(), "Company")
-    deny = deny_rules(doc)
-    deny.insert(0, deny.pop(deny.index("Read(!**/.env.example)")))
-    assert differences(doc, "Company") == ["Permissions: Never allow"]
-    assert tier_of(apply_tier(doc, "Company")) == "Company"
 
 
 def test_a_repository_could_turn_on_what_is_not_stored_as_off():

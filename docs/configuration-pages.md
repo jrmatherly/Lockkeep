@@ -395,7 +395,8 @@ MCP servers that people add, as Company and Regulated do.
 
 Every tier also has these settings, and a version without one of them is **Custom**:
 
-- the `Read` rules of the recommended settings for files with credentials
+- the `Read` rules of the recommended settings for files with credentials. A tier adds the missing ones, but not the
+  exception for `.env.example`: add `Read(!**/.env.example)` at the end of **Never allow** yourself if you need it
 - no mode that skips all permission questions, in Claude Code and in Claude Desktop
 - `parentSettingsBehavior` set to `merge`
 - a question before Claude Desktop starts a subagent: `Task` set to `ask` in `builtinToolPolicy`
