@@ -10,10 +10,10 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 
 - The Windows scripts, on Windows Server with Windows PowerShell 5.1.
 - Intune with one computer with Windows 11 Pro: `Set.ps1` as a platform script, a Remediation that puts a deleted value
-  back and refuses a changed one, and the [requirement rule](#on-windows-with-intune) that keeps an app back until the
-  settings are there.
-- Intune with one Mac, a virtual machine with macOS 27.2.1: the profile, and a changed profile that replaces it without
-  a new sign-in.
+  back and refuses a changed one, `Remove.ps1`, and the [requirement rule](#on-windows-with-intune) that keeps an app
+  back until the settings are there.
+- Intune with one Mac, a virtual machine with macOS 27.2.1: the profile, a changed profile that replaces it without a
+  new sign-in, and taking the profile away.
 - Claude Code 2.1.358 and Claude Desktop on both, with the sign-in of the gateway and answers in the terminal, the chat
   and the Code tab. On Windows, also a task that runs a command (Cowork).
 - [Your rules in the Code tab](#let-your-rules-reach-the-code-tab) and the files for
@@ -21,11 +21,10 @@ on those devices then requires the sign-in of your gateway, and Claude Desktop o
 - Claude Code 2.1.358 with the file for Linux, in a container.
 
 **Not tried yet:** apps that Intune installs as **Required** (on Windows, ours were **Available** in Company Portal), apps
-that Intune installs on a Mac (we installed them by hand), App Control, `Remove.ps1` from Intune, taking the profile away
-from a Mac, a Mac that isn't a virtual machine, tasks (Cowork) in Claude Desktop on a Mac, and Claude Code in WSL.
-With the files for only this gateway, we haven't tried the sign-in screen of Claude Desktop on Windows, a person who is
-signed in to claude.ai there when the files arrive, or the way back to the first files with Intune. Start with one device
-of each kind.
+that Intune installs on a Mac (we installed them by hand), App Control, a Mac that isn't a virtual machine, tasks
+(Cowork) in Claude Desktop on a Mac, and Claude Code in WSL. With the files for only this gateway, we haven't tried a
+person who is signed in to claude.ai in Claude Desktop when the files arrive, or the way back to the first files with
+Intune. Start with one device of each kind.
 
 ## What the files do
 
@@ -163,6 +162,14 @@ Until then, you can't create a script package. Then:
 Microsoft's pages have the details: [platform scripts](https://learn.microsoft.com/intune/device-management/tools/run-powershell-scripts-windows)
 and [Remediations](https://learn.microsoft.com/intune/device-management/tools/deploy-remediations).
 
+### After you change a Remediation
+
+For new files, replace both `Detect.ps1` and `Set.ps1`.
+
+**Restart the device after you change or unassign a Remediation.** Until a restart, a sign-in to Windows or the next
+fetch within 8 hours, the schedule can still run the copy that the device already has. **Run remediation** uses the new
+scripts at once, but the next scheduled run of the old copy puts the old settings back.
+
 ## Mac with Intune
 
 1. Select **Devices** > **Manage devices** > **Configuration** > **Create** > **New policy**.
@@ -275,6 +282,7 @@ Company Portal shows a grey placeholder without one.
 | `Set.ps1`: `Claude Desktop already has a policy` | The text names the settings that are there. Remove them at their source, or see [A device with its own policy](#a-device-with-its-own-policy) |
 | `Set.ps1`: `Claude Code already has a policy in …` | A file has the rules for Claude Code. See [A device with its own policy](#a-device-with-its-own-policy) |
 | Intune doesn't install an app that has the [requirement rule](#on-windows-with-intune) | Look for `bootstrapUrl` under `HKLM\SOFTWARE\Policies\Claude`. If it isn't there, `Set.ps1` hasn't run, or it stopped. Look at its result in Intune, and at the rows above |
+| You changed a Remediation, and the old settings come back | The device ran its old copy. Restart it. See [After you change a Remediation](#after-you-change-a-remediation) |
 | `Set.ps1` passes, but Claude Desktop doesn't offer the gateway | Look for `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. With `1p`, Claude Desktop ignores the gateway. `Set.ps1` says so and leaves the value alone |
 | Claude Desktop: `Sign-in worked, but your organization's configuration server returned no Claude Desktop settings (HTTP 404)` | The gateway doesn't let this person use Claude Desktop. The warning on **Site** says where to change that, and [Fleet lane](configuration-pages.md#fleet-lane) has the details. Publish the draft, and sign in again. The device needs no new files |
 | A Mac is in Intune, but the profile doesn't arrive | Look at **Last check-in** on the device's page. If it's empty or old, the Mac hasn't asked. **Sync** reaches it only through [Apple's push service](https://learn.microsoft.com/intune/fundamentals/endpoints#apple-dependencies), which your network has to allow. In a virtual machine, push may not work at all. Ours got a profile only at a restart, some minutes after we saved it |
@@ -373,8 +381,9 @@ What you need to know:
 - **Leave out the computer that runs the gateway,** if it isn't in a container: `claude gateway` refuses to start with this
   list.
 - **Everything else stays the same.** To change devices that have the first files, replace the script, the profile or the
-  file with the new one. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. To go back, use the first files again. They take the two settings away. In a file
-  or a policy of your own, remove the two yourself.
+  file with the new one. For a Remediation, see [After you change a Remediation](#after-you-change-a-remediation). To go
+  back, use the first files again. They take the two settings away. In a file or a policy of your own, remove the two
+  yourself.
 - **Before you set the rules back to Terminal and editors,** or roll back to a version that has them there, give the
   devices the first files. Otherwise, the Cowork and Code sessions of Claude Desktop stop. The version also has to
   let Claude Desktop in: a warning on the version's page says when it doesn't.
@@ -383,8 +392,8 @@ What you need to know:
 
 We tried this on a Mac and on Windows 11, both with Intune, with Claude Code 2.1.358 and Claude Desktop 20.12914. For
 Claude Code, the other provider was Amazon Bedrock, and on the Mac, with the sign-in to the gateway, also an API key in
-`ANTHROPIC_API_KEY`. We used `claude -p` on both, and a normal start on the Mac. We saw the sign-in screen of Claude Desktop on the Mac only. The chat and the Code tab answered on
-both, and a task (Cowork) ran on Windows.
+`ANTHROPIC_API_KEY`. We used `claude -p` on both, and a normal start on the Mac. On both, the sign-in screen of Claude
+Desktop had no claude.ai, and the chat and the Code tab answered. A task (Cowork) ran on Windows.
 
 ## Change the address
 
@@ -394,8 +403,8 @@ Download the files again after you publish a change of the gateway's address, or
 Devices use the old address until they have the new files, so keep it working until then. Afterwards, everybody signs in
 again.
 
-- **Windows:** replace the script in Intune. In a Remediation, replace both `Detect.ps1` and `Set.ps1`. The new `Set.ps1`
-  replaces its own earlier values.
+- **Windows:** replace the script in Intune. For a Remediation, see
+  [After you change a Remediation](#after-you-change-a-remediation). The new `Set.ps1` replaces its own earlier values.
 - **Mac:** edit the same Intune policy, choose the new file and keep the **Custom configuration profile name**, because
   Intune makes the profile's identifier from it. The Mac then replaces the profile. When we added one setting for
   Claude Code, people stayed signed in. After a change of the DNS prefix, the identifiers inside our file are others, and
@@ -412,13 +421,23 @@ files.
 
 1. Unassign `Set.ps1` or the Remediation. This alone changes nothing on the device, but a script that stays
    assigned can write the settings again.
-2. Wait until the devices have checked in with Intune.
-3. Assign `Remove.ps1` as a platform script, with the same three options as `Set.ps1`.
+2. If it was a Remediation, restart the devices, or wait until they have been on for 8 hours. Until then, a device can
+   still run [its own copy](#after-you-change-a-remediation) on schedule, and write the settings again after
+   `Remove.ps1`.
+3. Assign `Remove.ps1` as a platform script, with the same three options as `Set.ps1`. Ours ran within a minute. If it
+   doesn't, restart the device. The result is under the script's **Monitor** > **Device status**.
+
+If a device has the settings again afterwards, its old copy ran after `Remove.ps1`. Restart the device, and add
+`Remove.ps1` as a new script, because Intune doesn't repeat a platform script that succeeded.
 
 `Remove.ps1` keeps a value that somebody changed after us, and its output names it. You can also look at `Settings` under
 `HKLM\SOFTWARE\Policies\ClaudeCode` and at `bootstrapUrl` and `deploymentMode` under `HKLM\SOFTWARE\Policies\Claude`. To connect the devices again
 later, unassign `Remove.ps1` and add `Set.ps1` as a new script.
 
-**Mac:** unassign the profile. The Mac then loses it.
+**Mac:** unassign the profile. The Mac then loses it. Ours, a virtual machine, lost it at a restart some minutes later. We
+don't know whether it needs the restart.
 
 **Linux:** delete the file, or every setting in it that came from ours, also `allowedProviders`.
+
+Afterwards, restart Claude Desktop if it was running. On Windows and on the Mac, both apps then offered their usual
+sign-in with a Claude account again.
