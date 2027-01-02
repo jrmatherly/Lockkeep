@@ -593,8 +593,21 @@ section. If it has none, select **Start with recommended settings** on Managed p
 
 Each change is a draft, and nothing reaches a device before you publish it. Moving or removing a row can loosen
 somebody's settings or make them stricter. So before you publish, enter the groups of a person under **Check one
-person**. It names the row that counts, and what the other rows that fit would give this person instead. The page also
-warns when a row is less strict than one below it. Somebody in both groups then gets the less strict one.
+person**. It names the row that counts, and what the other rows that fit would give this person instead. If the
+sign-in is limited to groups and none of them fits, it says that the person can't sign in.
+
+**The page and the version's page warn when a row is less strict than one below it.** Somebody in both groups then gets
+the less strict one. The warning compares only these locks, as the groups get them from the gateway:
+
+- the settings of the table in [Tiers](#tiers) in which the tiers differ. For `allowedMcpServers`, only whether there is
+  a list
+- the settings that turn off bypass permissions mode, in Claude Code and in Claude Desktop, and `Task` set to `ask`
+- `enabled`, `allowManagedExcludedCommandsOnly` and `allowUnsandboxedCommands: false` in `sandbox`
+- the rules under `ask` that the switches of [Shell commands and secret files](#shell-commands-and-secret-files) write,
+  but not **Sandboxed commands run without asking**
+- the rules under `deny`, without the exceptions that start with `!`
+
+**Check one person** names every setting that differs between two rows.
 
 **What a tier in a row doesn't set:** the settings that every tier has, such as the `Read` rules, come from Managed
 policy. Your own **MCP allowlist** also counts for a row with Company or Regulated.
@@ -619,8 +632,8 @@ moved out.
 
 ### Rows as JSON
 
-Here you can write settings that no tier has. `claude` takes the keys of Managed policy, and `desktop` the ones of Fleet
-lane. A row with `settings` may have no servers:
+Here you can write settings that no tier has. `claude` takes the keys of Managed policy. `desktop` takes the keys of
+Fleet lane with the badge **Both lanes**, and `isLocalDevMcpEnabled`. A row with `settings` may have no servers:
 
 ```json
 [{"group": "lab", "servers": [], "settings": {
@@ -634,6 +647,7 @@ lane. A row with `settings` may have no servers:
 - **`permissions.ask`** replaces only the rules that the switches of
   [Shell commands and secret files](#shell-commands-and-secret-files) write. Other rules that everybody has stay,
   because the gateway adds such rules up. `permissions.deny` adds rules too.
+- **`builtinToolPolicy`:** a tool that asks for everybody keeps asking, also if the row has `Task` set to `allow`.
 - **An empty `allowedMcpServers`** means the list that everybody has, if there is one.
 - **A version without a `fleet` section** gives a row with `settings` only the ones for Claude Code. Its servers then
   reach nobody, and the version gets a warning.
@@ -653,11 +667,11 @@ that this made, so that it knows the new servers.
 ## Fleet lane
 
 If a version with a `policy` section has no `fleet` section, the gateway refuses Claude Desktop, except for groups that
-have servers and no tier on [Who gets what](#who-gets-what). Select **Start with recommended settings**, and publish the
-draft. The gateway gets the settings of this page only from a version with a `policy` section. Without one, the page
-leads to Managed policy, where the button of the same name adds it, and a `fleet` section if there is none. If you wrote
-the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead, because that button replaces the
-block. The import form is for the two files of the Office service.
+have servers and no settings of their own on [Who gets what](#who-gets-what). Select **Start with recommended
+settings**, and publish the draft. The gateway gets the settings of this page only from a version with a `policy`
+section. Without one, the page leads to Managed policy, where the button of the same name adds it, and a `fleet` section
+if there is none. If you wrote the `managed` block yourself, add `desktop: {}` to its policy with `match: {}` instead,
+because that button replaces the block. The import form is for the two files of the Office service.
 
 A policy key with the badge **Both lanes** reaches Claude Desktop through the gateway and through the Office service.
 The rest of the page is for the Office service only:

@@ -724,8 +724,9 @@ async def mcp_catalog_save(request: Request, version: int | None = None):
 
 @router.get("/config/audiences", response_class=HTMLResponse)
 async def audiences_page(request: Request, version: int | None = None, row: int | None = None,
-                         error: str = "", success: str = "", groups: str = ""):
-    """`row` is the number of the row that the form shows. `groups` are those of one person."""
+                         error: str = "", success: str = "", groups: str | None = None):
+    """`row` is the number of the row that the form shows. `groups` are those of one person, and
+    None if nobody asked."""
     admin = require_admin(request)
     if not admin:
         return RedirectResponse("/signin", status_code=303)
@@ -739,7 +740,8 @@ async def audiences_page(request: Request, version: int | None = None, row: int 
         error = _db_banner(e)
     if version is not None and base is None and not error:
         error = f"Version {version} does not exist"
-    picked = [g.strip() for g in groups.splitlines() if g.strip()]
+    picked = (None if groups is None else
+              [g.strip() for g in groups.splitlines() if g.strip()])
     view = None
     if base and document_has_policy(base["document"]):
         try:
@@ -750,14 +752,14 @@ async def audiences_page(request: Request, version: int | None = None, row: int 
     rows = view["rows"] if view else []
     return _page(
         request, "config_audiences.html", admin, nav="audiences", base=base, active=active,
-        view=view, picked=picked, tiers=[SAME, *TIERS],
+        view=view, picked=picked or [], tiers=[SAME, *TIERS],
         held_out=[*HELD_OUT_CLAUDE, *HELD_OUT_DESKTOP],
         edited=rows[row - 1] if row and 0 < row <= len(rows) else None,
         error=error or None, success=success or None,
     )
 
 
-def _audiences(document: dict, picked: list[str]) -> dict:
+def _audiences(document: dict, picked: list[str] | None) -> dict:
     """What the page shows of a version. It raises on a damaged one."""
     mcp = {"catalog": {}, "grants": [], "everyone": [], **(document_mcp(document) or {})}
     if not (isinstance(mcp["catalog"], dict) and isinstance(mcp["grants"], list)
@@ -769,7 +771,7 @@ def _audiences(document: dict, picked: list[str]) -> dict:
              "name": g.get("note") or names.get(g["group"], g["group"]),
              "servers": list(g["servers"]), "tier": row_tier(g)}
             for i, g in enumerate(mcp["grants"], 1)]
-    found = explain(document, picked) if picked else None
+    found = None if picked is None else explain(document, picked)
     if found:
         for part in (found, *found["hidden"]):
             part["row"] = rows[part["number"] - 1] if part["number"] else None

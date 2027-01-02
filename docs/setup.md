@@ -401,6 +401,11 @@ address, everybody has to sign in once more.
   list for now. Google takes only email addresses there, so leave the list blank instead. Everybody who can sign in at
   your provider can then use Claude. After the repair, replace the old group in the policy or the row, and then
   correct the list.
+- **A row on Who gets what can need the list.** If a row
+  [is less strict than the settings for everybody](configuration-pages.md#a-row-that-is-less-strict) in a setting that a
+  group can't undo, the console refuses a blank **Who may use Claude**. It takes one only if the active version has
+  `allowed_email_domains` and you don't leave that out. These pages can't add it. If you can't fill in the list,
+  [go back to an earlier version](#go-back-to-an-earlier-version) on **Finish**.
 - **Pocket ID appears as Another provider,** because its address doesn't show which service it is. The settings are still
   the same. Keep the scopes, because they have `groups`. If you choose **Pocket ID** instead, the
   address and the client ID stay, and the setup sets the scopes. A groups claim of your own is then gone.

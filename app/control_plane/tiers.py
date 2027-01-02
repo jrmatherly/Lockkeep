@@ -13,7 +13,7 @@ import copy
 from typing import NamedTuple
 
 from app.control_plane.fleet import (GATEWAY_DESKTOP_ACCEPTED, PERMITTED_POLICY_KEYS,
-                                     fleet_warnings)
+                                     _validate_policy, fleet_warnings)
 from app.control_plane.mcp import grant_policies, render_servers
 from app.control_plane.model import ConfigError, _at, document_mcp, validate_document
 from app.control_plane.policy.keys import KNOWN_KEYS
@@ -90,6 +90,22 @@ _FLOOR_DESKTOP = {"disableBypassPermissionsMode": True, "builtinToolPolicy.Task"
 # A `!` rule is an exception. No tier needs one, and adding one could undo the organization's rule.
 _FLOOR_DENY = [rule for rule in starter_sections({})["policy"]["security"]["permissions"]["deny"]
                if not rule.startswith("Read(!")]
+
+# What the order of the rows is compared by, each with its strict value. _locks adds the ones that
+# have more than one.
+_LOCKS = {
+    "claude": {"disableAutoMode": "disable", "allowManagedPermissionRulesOnly": True,
+               "allowManagedHooksOnly": True, "allowManagedMcpServersOnly": True,
+               "permissions.blockReadsOutsideWorkingDirectories": True,
+               "permissions.disableBypassPermissionsMode": "disable",
+               "sandbox.enabled": True, "sandbox.allowManagedExcludedCommandsOnly": True,
+               "sandbox.allowUnsandboxedCommands": False},
+    "desktop": {"autoModeEnabled": False, "isLocalDevMcpEnabled": False,
+                "userPluginMarketplacesEnabled": False, "userPluginUploadsEnabled": False,
+                "disableNonessentialServices": True, "disableBypassPermissionsMode": True,
+                "builtinToolPolicy.Task": "ask"}}
+# For Claude Code, false means the same as not set here. For other keys it can mean something.
+_OFF_IS_UNSET = {key for key, strict in _LOCKS["claude"].items() if strict is True}
 
 # The pages' names for the settings that have a field. The others go by their own name.
 _LABELS = {f"{s.part}.{s.key}": s.label for s in PROTECTION.values() if not s.rules}
@@ -261,12 +277,6 @@ def _looser(default: dict, grant: dict) -> list[str]:
                     if key in default.get("desktop", {}) and desktop.get(key, "") is None]
 
 
-def looser_settings(document: dict, grant: dict) -> list[str]:
-    """The names of the settings in which a row is looser than everybody else, where the gateway
-    lets no group undo them: they then have to leave the policy for everyone."""
-    return _looser(_default(document), grant)
-
-
 def _everybody(document: dict, looser: list[str]) -> list[dict]:
     """The matches that together name everybody who can sign in, for the settings in `looser`."""
     oidc = _at(document, "gateway", "oidc")
@@ -325,52 +335,60 @@ def render_rows(document: dict, default: dict) -> list[dict]:
     return [*rows, *between, rest]
 
 
-def _served_row(default: dict, grant: dict) -> dict:
-    """What the group of a row gets, without its servers."""
-    rest, held = held_out(default)
-    return _effective(rest, _row_policy(grant, {"match": {}}, default, held))
+def _served_rows(document: dict) -> list[dict]:
+    """What the group of each row gets from the gateway."""
+    *policies, base = render_rows(document, _default(document))
+    grants = (document_mcp(document) or {}).get("grants", [])
+    return [_effective(base, policy) for policy in policies[:len(grants)]]
 
 
-def missed_settings(document: dict, hidden: dict, winner: dict) -> list[str]:
-    """The names of the settings that the row `hidden` would give somebody with another value than
-    `winner`, the row that counts for them."""
-    default = _default(document)
-    policies = [_served_row(default, grant) for grant in (hidden, winner)]
-    served = {"claude": [_settings(policy)[1] for policy in policies],
-              "desktop": [policy.get("desktop", {}) for policy in policies]}
-    paths = dict.fromkeys(
-        (half, key, *inner) for grant in (hidden, winner)
+def _value(policy: dict, half: str, key: str):
+    return _at(_settings(policy)[1] if half == "claude" else policy.get("desktop"),
+               *key.split("."))
+
+
+def missed_settings(document: dict, hidden: int, winner: int) -> list[str]:
+    """The names of the settings that the row at `hidden` would give somebody with another value
+    than the one at `winner`, which counts for them."""
+    grants, served = document_mcp(document)["grants"], _served_rows(document)
+    keys = dict.fromkeys(
+        (half, f"{key}.{inner}" if inner else key) for grant in (grants[hidden], grants[winner])
         for half, settings in grant.get("settings", {}).items() for key, value in settings.items()
-        for inner in ([(k,) for k in value] if key in ("permissions", "sandbox") else [()]))
+        for inner in (value if key in ("permissions", "sandbox") else [""]))
     names = []
-    for half, *path in paths:
-        theirs, mine = (_at(policy, *path) for policy in served[half])
-        if half == "claude":                    # there, off means the same as not set
-            theirs, mine = (None if value is False else value for value in (theirs, mine))
+    for half, key in keys:
+        theirs, mine = (_value(served[i], half, key) for i in (hidden, winner))
+        if half == "claude" and key in _OFF_IS_UNSET:
+            theirs, mine = theirs or None, mine or None
         if theirs != mine:
-            names.append(_LABELS.get(".".join(path), ".".join(path)))
+            names.append(_LABELS.get(key, key))
     return names
 
 
 def _locks(policy: dict) -> set[str]:
-    """What a policy locks, of the settings in which the strictest tier differs from the loosest,
-    and the shell tools that always ask."""
-    _, claude = _settings(policy)
-    halves = ((claude, _PERSONAL.claude, _REGULATED.claude),
-              (policy.get("desktop", {}), _PERSONAL.desktop, _REGULATED.desktop))
-    locks = {key for served, loose, strict in halves for key in loose if loose[key] != strict[key]
-             and _at(served, *key.split(".")) not in (None, loose[key])}
-    if _at(claude, "sandbox", "enabled"):
-        locks.add("sandbox")
-    return locks | {rule.split("(")[0] for rule in _shell_rules(claude)}
+    """What a policy locks. A rule is named with its tool first, as `deny Bash(git push *)`."""
+    locks = {key for half, strict in _LOCKS.items() for key, value in strict.items()
+             if _value(policy, half, key) == value}
+    if _value(policy, "claude", "allowedMcpServers") is not None:
+        locks.add("allowedMcpServers")
+    # A lock for each number of hours from there on, so that fewer hours have more of them.
+    if hours := _value(policy, "desktop", "autoUpdaterEnforcementHours"):
+        locks |= {f"update within {n} hours" for n in range(hours, 73)}
+    claude = _settings(policy)[1]
+    # A `!` rule is an exception and locks nothing. What is denied doesn't have to ask.
+    deny = [rule for rule in _at(claude, "permissions", "deny") or [] if "(!" not in rule]
+    return locks | {f"{kind} {rule.removesuffix('(*)')}" for kind, rules in (
+        ("deny", deny), ("ask", _shell_rules(claude) + deny)) for rule in rules}
 
 
 def looser_above(document: dict) -> list[tuple[int, list[int]]]:
     """The places of the rows that lack a lock of a row below them, with the places of those.
     Somebody in both groups gets only the upper row."""
-    default = _default(document)
-    locks = [_locks(_served_row(default, grant)) for grant in document_mcp(document)["grants"]]
-    found = [(i, [j for j in range(i + 1, len(locks)) if locks[j] - locks[i]])
+    locks = [_locks(policy) for policy in _served_rows(document)]
+
+    def is_looser(above: set[str], below: set[str]) -> bool:
+        return any(above.isdisjoint((lock, lock.split("(")[0])) for lock in below)
+    found = [(i, [j for j in range(i + 1, len(locks)) if is_looser(locks[i], locks[j])])
              for i in range(len(locks))]
     return [(i, below) for i, below in found if below]
 
@@ -378,7 +396,8 @@ def looser_above(document: dict) -> list[tuple[int, list[int]]]:
 def _with_row(document: dict, default: dict, grant: dict) -> dict:
     """The document with what the group of a row gets as the settings for everybody, and no rows,
     so that the checks of the sections can read it. The organization's text stays out."""
-    served = _served_row(default, grant)
+    rest, held = held_out(default)
+    served = _effective(rest, _row_policy(grant, {"match": {}}, default, held))
     name, claude = _settings(served)
     lane = {"settings_under": name}
     policy = {part: {key: value for key, value in claude.items() if key in keys}
@@ -430,6 +449,10 @@ def validate_rows(document: dict) -> None:
         path = f"mcp.grants[{i}].settings"
         _check_shape(path, grant["settings"])
         try:
+            # Its own values too: the gateway adds some to those for everybody, which hides them.
+            _validate_policy({key: value for key, value in
+                              grant["settings"].get("desktop", {}).items()
+                              if value is not None and key in PERMITTED_POLICY_KEYS})
             validate_document(_with_row(document, default, grant))
             if looser := _looser(default, grant):
                 _everybody(document, looser)
@@ -443,8 +466,7 @@ def _section_warnings(document: dict) -> list[str]:
 
 
 def row_warnings(document: dict) -> list[str]:
-    """What the settings of a row add to the warnings that the rendered text doesn't show. It never
-    raises."""
+    """What the rows add to the warnings that the rendered text doesn't show. It never raises."""
     warnings = []
     try:
         default = _default(document)
@@ -459,6 +481,11 @@ def row_warnings(document: dict) -> list[str]:
             warnings += [f"mcp.grants[{i}].settings: {warning}" for warning in
                          _section_warnings(_with_row(document, default, grant))
                          if warning not in known]
+        for i, below in looser_above(document):
+            rows = " and ".join(f"mcp.grants[{j}]" for j in below)
+            warnings.append(f"mcp.grants[{i}] is less strict than {rows}. Somebody who fits more "
+                            "than one of them gets only the first. To change that, move the "
+                            "stricter row up on Who gets what")
     except Exception:                            # noqa: BLE001 -- validate_rows refuses it
         pass
     return warnings

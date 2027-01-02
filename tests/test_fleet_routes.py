@@ -120,7 +120,8 @@ def test_the_warning_on_site_leads_to_the_start_and_ends_with_its_publish(trunca
     seed_active_with_policy()
     with signed_in() as c:
         page = c.get("/config/site").text
-        assert NO_DESKTOP in page and 'no tier on <a href="/config/audiences">' in page
+        assert NO_DESKTOP in page
+        assert 'no settings of their own on <a href="/config/audiences">' in page
         assert 'start on <a href="/config/fleet">' in page and "desktop: {}" not in page
         assert "has no policy section" not in c.get("/config/fleet").text
         _publish(c, _new_version(c.post("/config/fleet/start", follow_redirects=False)))

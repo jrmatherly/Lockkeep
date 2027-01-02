@@ -10,10 +10,9 @@ from app.control_plane.model import (ConfigError, attach_policy, document_warnin
 from app.control_plane.policy.sections import (PROTECTION, TEMPLATE_SWITCHES, TEMPLATES,
                                                apply_section, section_form)
 from app.control_plane.starter import starter_sections
-from app.control_plane.tiers import (HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, SAME, TIERS,
-                                     apply_tier, differences, held_out, looser_above,
-                                     looser_settings, row_settings, row_tier, tier_of,
-                                     validate_rows)
+from app.control_plane.tiers import (_LOCKS, HELD_OUT_ASK, HELD_OUT_CLAUDE, HELD_OUT_DESKTOP, SAME,
+                                     TIERS, apply_tier, differences, held_out, looser_above,
+                                     row_settings, row_tier, tier_of, validate_rows)
 from app.control_plane.validate_gateway_config import _effective
 
 MINIMAL = (Path(__file__).parent / "fixtures/gateway.minimal.yaml").read_text()
@@ -371,6 +370,16 @@ def rows(default: str, *grants: dict, everyone=(), **oidc) -> dict:
     return doc
 
 
+def looser(default: str, row: dict, change=lambda doc: doc) -> list[str]:
+    """The settings that the refusal names when nothing can name everybody else."""
+    try:
+        validate_document(change(rows(default, row)))
+    except ConfigError as e:
+        return re.search(r"looser than the default in (.*), and the gateway can't",
+                         str(e))[1].split(", ")
+    return []
+
+
 def policies(doc: dict) -> list[dict]:
     """What the gateway gets, after every check."""
     validate_document(doc)
@@ -421,7 +430,7 @@ def test_a_group_gets_its_own_tier_and_everybody_else_the_whole_default(default)
         permissions, asks = got["code"]["permissions"], own["claude"]["permissions"].pop("ask")
         assert permissions["deny"] == alone["code"]["permissions"]["deny"]
         assert set(asks) <= set(permissions["ask"])
-        if looser_settings(rows(default), grant(name, name)):
+        if looser(default, grant(name, name)):
             assert set(permissions["ask"]) == set(asks)
         for key, value in own["claude"].pop("permissions").items():
             assert permissions[key] == value
@@ -462,7 +471,7 @@ def test_holding_out_changes_nothing_else():
 
 def test_a_row_with_one_key_keeps_every_lock_of_the_default():
     doc = rows("Company", OPS, allowed_groups=["ops", "lab"])
-    assert looser_settings(doc, OPS) == []
+    assert looser("Company", OPS) == []
     assert policies(doc)[0] == {"match": {"groups": ["ops"]},
                                 "desktop": {"userPluginUploadsEnabled": True}}
     doc = rows("Company", OPS, grant("lab", "Personal"), allowed_groups=["ops", "lab"])
@@ -474,14 +483,14 @@ def test_a_row_with_one_key_keeps_every_lock_of_the_default():
 def test_a_row_with_only_servers_is_not_looser_than_the_default():
     plain = {"group": "ops", "servers": ["a"]}
     doc = rows("Company", plain, grant("lab", "Team"), allowed_groups=["ops", "lab"])
-    assert looser_settings(doc, plain) == []
+    assert looser("Company", plain) == []
     ops, _, staff, _ = policies(doc)
     assert ops["code"] == staff["code"]
     assert ops["desktop"] == {**staff["desktop"],
                               "managedMcpServers": [{"name": "a", **CATALOG["a"]}]}
 
 
-@pytest.mark.parametrize("default, ask, looser", [
+@pytest.mark.parametrize("default, ask, is_looser", [
     (["PowerShell", "Bash"], ["Bash"], True),
     (["PowerShell", "Bash"], [], True),
     (["PowerShell", "Bash"], ["PowerShell(*)", "Bash(*)"], False),
@@ -490,20 +499,22 @@ def test_a_row_with_only_servers_is_not_looser_than_the_default():
     (["Bash"], ["Bash(dangerouslyDisableSandbox:true)"], True),
     (["Bash(git push *)", "WebFetch"], [], False),           # these stay for everybody
 ])
-def test_a_bare_name_covers_every_rule_of_its_tool(default, ask, looser):
+def test_a_bare_name_covers_every_rule_of_its_tool(default, ask, is_looser):
     row = {"group": "lab", "servers": [], "settings": {"claude": {"permissions": {"ask": ask}}}}
-    doc = rows("Company", row)
-    doc["policy"]["security"]["permissions"]["ask"] = default
-    assert looser_settings(doc, row) == (["permissions.ask"] if looser else [])
+
+    def change(doc: dict) -> dict:
+        doc["policy"]["security"]["permissions"]["ask"] = default
+        return doc
+    assert looser("Company", row, change) == (["permissions.ask"] if is_looser else [])
 
 
 def test_a_setting_is_looser_only_if_the_default_has_it():
     row = grant("lab", "Personal")
-    assert looser_settings(rows("Team", row), row) == []
-    assert looser_settings(rows("Company", row), row) == [
+    assert looser("Team", row) == []
+    assert looser("Company", row) == [
         "disableAutoMode", "allowedMcpServers", "permissions.ask", "autoModeEnabled",
         "autoUpdaterEnforcementHours"]
-    assert looser_settings(without_desktop(rows("Company", row)), row) == [
+    assert looser("Company", row, without_desktop) == [
         "disableAutoMode", "allowedMcpServers", "permissions.ask"]
 
 
@@ -682,19 +693,85 @@ def test_a_row_shows_the_tier_whose_values_it_has():
     assert row_tier(OPS) == "Custom"
 
 
-@pytest.mark.parametrize("above, below, looser", [
-    (upper, lower, list(TIERS).index(upper) < list(TIERS).index(lower))
-    for upper in TIERS for lower in TIERS])
-def test_a_looser_tier_above_a_stricter_one_is_found(above, below, looser):
-    doc = rows("Company", grant("lab", above), grant("staff", below), allowed_groups=["lab"])
-    assert looser_above(doc) == ([(0, [1])] if looser else [])
+def order(default: str, *settings) -> list:
+    """`looser_above` for rows with these settings. None: the same as everybody."""
+    return looser_above(rows(default, *(
+        {"group": group, "servers": ["a"]} | ({"settings": own} if own is not None else {})
+        for group, own in zip(("lab", "staff", "ops"), settings)),
+        allowed_groups=["lab", "staff", "ops"]))
 
 
-def test_a_row_without_settings_is_as_strict_as_the_default():
+@pytest.mark.parametrize("default", TIERS)
+@pytest.mark.parametrize("above", TIERS)
+@pytest.mark.parametrize("below", TIERS)
+def test_a_looser_tier_above_a_stricter_one_is_found(default, above, below):
+    found = order(default, row_settings(above), row_settings(below))
+    assert found == ([(0, [1])] if list(TIERS).index(above) < list(TIERS).index(below) else [])
+
+
+def claude(**values) -> dict:
+    return {"claude": values}
+
+
+def desktop(**values) -> dict:
+    return {"desktop": values}
+
+
+@pytest.mark.parametrize("default, above, below", [
+    ("Team", None, row_settings("Regulated")),
+    ("Company", claude(sandbox={"allowManagedExcludedCommandsOnly": False}), None),
+    ("Company", claude(sandbox={"enabled": False}), None),
+    ("Company", desktop(disableBypassPermissionsMode=False), None),
+    ("Company", None, claude(permissions={"deny": ["WebFetch"]})),
+    ("Company", None, claude(sandbox={"allowUnsandboxedCommands": False})),
+    ("Personal", desktop(autoModeEnabled=True), desktop(autoModeEnabled=False)),
+    ("Personal", None, claude(permissions={"ask": ["PowerShell", "Bash"]})),
+    ("Personal", None, claude(allowedMcpServers=[])),
+    ("Company", desktop(autoUpdaterEnforcementHours=72), None),
+    ("Company", claude(permissions={"deny": ["WebFetch(domain:example.com)"]}),
+     claude(permissions={"deny": ["WebFetch"]})),
+])
+def test_a_row_that_lacks_a_lock_of_a_row_below_is_found(default, above, below):
+    assert order(default, above, below) == [(0, [1])]
+    assert order(default, below, above) == []
+
+
+@pytest.mark.parametrize("default, above, below", [
+    ("Regulated", None, row_settings("Regulated")),
+    ("Personal", None, desktop(autoModeEnabled=True)),
+    ("Personal", claude(permissions={"deny": ["WebFetch(*)"]}),
+     claude(permissions={"deny": ["WebFetch", "WebFetch(domain:example.com)"]})),
+    ("Personal", claude(permissions={"deny": ["Bash"]}), claude(permissions={"ask": ["Bash"]})),
+    ("Personal", None, claude(permissions={"deny": ["Read(!**/.env.example)"]})),
+])
+def test_a_row_that_has_every_lock_of_a_row_below_gives_no_warning(default, above, below):
+    assert order(default, above, below) == []
+
+
+def test_the_floor_locks_count_where_the_default_does_not_have_them():
+    doc = rows("Personal", {"group": "lab", "servers": ["a"]}, {
+        "group": "staff", "servers": [], "settings": {
+            "claude": {"permissions": {"disableBypassPermissionsMode": "disable"}}}}, {
+        "group": "ops", "servers": [], "settings": {
+            "desktop": {"builtinToolPolicy": {"Task": "ask"}}}})
+    del doc["policy"]["security"]["permissions"]["disableBypassPermissionsMode"]
+    del doc["fleet"]["policy"]["builtinToolPolicy"]
+    assert looser_above(doc) == [(0, [1, 2]), (1, [2])]
+
+
+def test_the_order_of_the_rows_is_a_warning_of_the_version():
     plain = {"group": "lab", "servers": ["a"]}
-    strict = grant("staff", "Regulated")
-    assert looser_above(rows("Team", plain, strict)) == [(0, [1])]
-    assert looser_above(rows("Regulated", plain, strict)) == []
-    own = {"group": "lab", "servers": [], "settings": {
-        "claude": {"sandbox": {"enabled": False}, "permissions": {"ask": []}}}}
-    assert looser_above(rows("Regulated", own, strict, allowed_groups=["lab"])) == [(0, [1])]
+    doc = rows("Company", plain, grant("staff", "Regulated"), grant("ops", "Regulated"))
+    found = [w for w in document_warnings(doc, render_checked(doc)) if "less strict" in w]
+    assert found == ["mcp.grants[0] is less strict than mcp.grants[1] and mcp.grants[2]. Somebody "
+                     "who fits more than one of them gets only the first. To change that, move "
+                     "the stricter row up on Who gets what"]
+    doc["mcp"]["grants"] = [plain, {"group": "staff", "servers": ["b"]}]
+    assert not [w for w in document_warnings(doc, render_checked(doc)) if "less strict" in w]
+
+
+def test_every_setting_in_which_the_tiers_differ_is_a_lock():
+    for half, locks in _LOCKS.items():
+        values = [getattr(tier, half) for tier in TIERS.values()]
+        differ = {key for key in values[0] if any(v[key] != values[0][key] for v in values)}
+        assert differ - set(locks) <= {"allowedMcpServers", "autoUpdaterEnforcementHours"}

@@ -219,8 +219,21 @@ def test_the_check_names_the_row_that_counts_and_what_the_others_had(truncate_db
     assert "MCP servers in Claude Desktop: a" in found
     assert "Row 2 doesn't count: staff" in found and "Servers that this person misses: b" in found
     assert "disableAutoMode" in found and "allowManagedHooksOnly" in found
-    nobody = text_of(page("?groups=Lab").split('id="check-result"')[1])
-    assert "No row fits" in nobody and "Settings: Company" in nobody
+
+
+@pytest.mark.parametrize("groups", ["Lab", "", "%0A "])
+def test_the_check_says_who_cannot_sign_in(truncate_db, groups):
+    seed(company(STAFF))
+    found = text_of(page(f"?groups={groups}").split('id="check-result"')[1])
+    assert "This person can't sign in" in found and "upper and lower case" in found
+    assert "Settings:" not in found and 'id="check-result"' not in page()
+
+
+@pytest.mark.parametrize("groups", ["Lab", ""])
+def test_the_check_shows_what_everybody_gets(truncate_db, groups):
+    seed(rows("Company", STAFF))
+    found = text_of(page(f"?groups={groups}").split('id="check-result"')[1])
+    assert "No row fits" in found and "Settings: Company" in found
 
 
 def test_a_looser_row_above_a_stricter_one_gets_a_warning(truncate_db):
@@ -228,9 +241,10 @@ def test_a_looser_row_above_a_stricter_one_gets_a_warning(truncate_db):
     seed(company(grant("lab", "Team"), STAFF, strict))
     warning = "Row 1 (lab) is less strict than row 2 (All staff) and row 3 (finance)"
     body = text_of(page())
-    assert warning in body and "Row 2 (All staff) is less strict than row 3 (finance)" in body
+    assert f"{warning}. Somebody in the group of row 1 and in one of the others gets" in body
+    assert "Row 2 (All staff) is less strict than row 3 (finance). Somebody in both gr" in body
     post("raw", {"grants": json.dumps([strict, STAFF, grant("lab", "Team")])}, 1)
-    assert "Somebody in both groups" not in page("?version=2")
+    assert "To change that, move the stricter row up" not in page("?version=2")
 
 
 def test_every_button_says_which_row_it_belongs_to(truncate_db):

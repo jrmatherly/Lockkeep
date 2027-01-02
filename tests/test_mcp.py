@@ -339,11 +339,33 @@ def test_explain_names_what_a_hidden_row_would_have_left_as_it_is_for_everybody(
     assert explain(doc, [G_FIRST, G_SECOND])["hidden"][0]["settings"] == ["disableAutoMode"]
 
 
+@pytest.mark.parametrize("key", ["allowUnsandboxedCommands", "autoAllowBashIfSandboxed"])
+def test_explain_knows_where_off_is_not_the_same_as_not_set(key):
+    own = {"group": G_SECOND, "servers": [], "settings": {"claude": {"sandbox": {key: False}}}}
+    doc = _doc({**MCP, "grants": [{"group": G_FIRST, "servers": ["learn"]}, own]})
+    doc["policy"]["security"]["sandbox"] = {"enabled": True}
+    [name] = explain(doc, [G_FIRST, G_SECOND])["hidden"][0]["settings"]
+    assert name in (f"sandbox.{key}", "Sandboxed commands run without asking")
+
+
+def test_explain_says_who_cannot_sign_in():
+    doc = {**_doc({**MCP, "everyone": ["m365"]}), "fleet": fleet_section()}
+    oidc = doc["gateway"]["oidc"]
+    for groups, signs_in in (([G_OTHER], True), (["Lab"], False), ([], False)):
+        assert explain(doc, groups)["can_sign_in"] is signs_in, groups
+    oidc["allowed_groups"] = [" lab", "staff"]                  # the gateway cuts the spaces
+    assert explain(doc, ["lab"])["can_sign_in"] and not explain(doc, ["LAB"])["can_sign_in"]
+    oidc["allowed_groups"] = ["${STAFF}"]                       # only the gateway knows the name
+    assert explain(doc, ["lab"])["can_sign_in"]
+    del oidc["allowed_groups"]
+    assert explain(doc, [])["can_sign_in"]
+
+
 def test_explain_counts_the_servers_for_everybody():
     doc = {**_doc({**MCP, "everyone": ["m365"]}), "fleet": fleet_section()}
     assert explain(doc, [G_SECOND])["servers"] == ["m365", "learn"]
-    assert explain(doc, [G_OTHER]) == {"number": None, "row": None, "servers": ["m365"],
-                                       "hidden": []}
+    assert explain(doc, [G_OTHER]) == {"can_sign_in": True, "number": None, "row": None,
+                                       "servers": ["m365"], "hidden": []}
 
 
 def test_explain_knows_that_settings_without_claude_desktop_bring_no_servers():
@@ -616,6 +638,10 @@ TYPED = "sk-abcdefgh12345"
      r"mcp\.grants\[1\]\.settings: fleet\.policy\.autoUpdaterEnforcementHours: "),
     (_row({"desktop": {"isLocalDevMcpEnabled": "yes"}}),
      r"mcp\.grants\[1\]\.settings: .*isLocalDevMcpEnabled"),
+    (_row({"desktop": {"builtinToolPolicy": {"Task": "ask-session"}}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.builtinToolPolicy: every value must be"),
+    (_row({"desktop": {"builtinToolPolicy": {}}}),
+     r"mcp\.grants\[1\]\.settings: fleet\.policy\.builtinToolPolicy: every value must be"),
     (_row(everyone=["learn", "typed"]), r"mcp\.everyone\[1\] is not in mcp\.catalog"),
     (_row(everyone="learn"), r"mcp\.everyone must be a list of catalog names"),
     (_row(everyone=["learn", "m365", "learn"]), r"mcp\.everyone\[2\] is there twice"),
