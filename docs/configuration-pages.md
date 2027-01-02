@@ -330,9 +330,9 @@ sections cover the common edits. The sections marked **raw** take JSON, for the 
   isn't a lock: people can pick another mode. An existing version doesn't get it by itself: add it in
   **20-security (raw)**.
 - An empty **MCP allowlist** [blocks every MCP server](https://code.claude.com/docs/en/managed-mcp) that a user adds to
-  Claude Code, also while `allowManagedMcpServersOnly` is off. To let people add servers, remove `allowedMcpServers` in
-  **30-mcp (raw)**, or choose the [tier](#tiers) Personal or Team. The typed box refuses to clear a list that has
-  entries. The raw section allows it.
+  Claude Code. While `allowManagedMcpServersOnly` is off, people can still allow a server in their own settings. To let
+  them add servers without that step, remove `allowedMcpServers` in **30-mcp (raw)**, or choose the [tier](#tiers)
+  Personal or Team. The typed box refuses to clear a list that has entries. The raw section allows it.
 - **Gateway lane** sets values that the gateway serves instead of the ones above. **Where these settings apply** is for
   the whole page, but Claude Desktop never takes the model or the provider from here. With **Terminal, editors and Claude Desktop's Code tab**, the gateway gets the settings under `code`
   instead of `cli`. First [give the devices their files](devices.md#let-your-rules-reach-the-code-tab), because on a
