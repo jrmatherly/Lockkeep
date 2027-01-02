@@ -7,8 +7,9 @@ import yaml
 from app.control_plane.model import ConfigError, render_checked
 from app.control_plane.setup_document import (
     PROVIDER_FIELDS, SIGN_IN_PRESETS, STEPS, StepError, answers_of, build_document, check_step,
-    first_unfinished, missing_secrets, secret_ref, unasked)
+    first_unfinished, missing_secrets, secret_ref, step_problem, unasked)
 from app.control_plane.starter import starter_sections
+from app.control_plane.tiers import TIERS, tier_of
 
 GROUP_SCOPES = ["openid", "profile", "email", "offline_access", "groups"]
 GOOGLE_ISSUER = "https://accounts.google.com"
@@ -17,7 +18,7 @@ ORGANIZATION = {"display_name": "Example Org", "short_name": "Example",
                 "gateway_url": "https://gateway.example.com", "trusted_proxies": ""}
 PEOPLE = {"admin_groups": "admins", "allowed_groups": ""}
 GOOGLE_PEOPLE = {"admin_groups": "admins@example.com", "allowed_groups": ""}
-EXTRAS = {"telemetry_url": "", "desktop": "on"}
+EXTRAS = {"telemetry_url": "", "desktop": "on", "tier": "Personal"}
 
 
 def sign_in(preset: str, **more) -> dict:
@@ -135,8 +136,18 @@ def test_the_setup_builds_the_same_document_twice():
     assert document == build_document(answered())
 
 
-def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
-    document = build_document(answered())
+def _without_tier(**extras) -> dict:
+    """Answers that were stored before the setup asked for a tier."""
+    answers = answered(extras={**EXTRAS, **extras})
+    del answers["extras"]["tier"]
+    return answers
+
+
+def test_an_old_answer_gives_the_fixed_settings_and_the_recommended_sections():
+    answers = _without_tier()
+    assert step_problem("extras", answers) is None
+    assert first_unfinished(answers, can_paste_keys=False) is None
+    document = build_document(answers)
     gateway = document["gateway"]
     assert gateway["listen"] == {"host": "0.0.0.0", "port": 8080,
                                  "public_url": "https://gateway.example.com"}
@@ -147,8 +158,49 @@ def test_the_document_has_the_fixed_settings_and_the_recommended_sections():
     assert not {"models", "telemetry"} & set(gateway)
     assert document["site"] == {"organization": {
         "display_name": "Example Org", "short_name": "Example", "dns_prefix": "com.example"}}
-    assert {k: document[k] for k in ("policy", "mcp", "fleet")} == starter_sections(
-        document["gateway"])
+    sections = starter_sections(document["gateway"])
+    assert json.dumps({k: document[k] for k in sections}) == json.dumps(sections)
+    del sections["fleet"]
+    document = build_document(_without_tier(desktop=""))
+    assert json.dumps({k: v for k, v in document.items() if k not in ("gateway", "site")}) == (
+        json.dumps(sections))
+
+
+@pytest.mark.parametrize("desktop", ["on", ""])
+@pytest.mark.parametrize("name", TIERS)
+def test_the_first_version_has_the_chosen_tier(name, desktop):
+    answers = answered(extras={**EXTRAS, "tier": name, "desktop": desktop})
+    document = build_document(answers)
+    # Without Claude Desktop, only the text tells Personal and Team apart.
+    assert tier_of(document) == ("Personal" if name == "Team" and not desktop else name)
+    assert ("fleet" in document) == bool(desktop)
+    starter = starter_sections(document["gateway"])["policy"]
+    assert document["policy"]["claude_md"] == ("" if name == "Personal" else starter["claude_md"])
+    assert document["policy"]["gateway_env"] == starter["gateway_env"]
+    assert document == build_document(answers)
+    served = yaml.safe_load(render_checked(document))["managed"]["policies"][-1]
+    assert ("code" if name in ("Company", "Regulated") else "cli") in served
+    assert len({"cli", "code"} & set(served)) == 1
+
+
+@pytest.mark.parametrize("tier", ["", None, "Custom", "personal", 1])
+def test_a_stored_tier_that_is_no_tier_is_a_problem_of_the_step(tier):
+    answers = answered()
+    answers["extras"]["tier"] = tier
+    assert step_problem("extras", answers)
+    assert first_unfinished(answers, can_paste_keys=False) == "extras"
+    with pytest.raises(StepError):
+        build_document(answers)
+
+
+def test_a_form_without_a_chosen_tier_is_refused():
+    """A browser leaves out radio buttons when none is selected."""
+    with pytest.raises(StepError, match="^tier is required$"):
+        check_step("extras", {"telemetry_url": "", "desktop": "on"}, {})
+
+
+def test_the_haiku_model_is_pinned():
+    document = build_document(answered())
     assert document["policy"]["gateway_env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == (
         "claude-haiku-5-5")
 
@@ -162,14 +214,14 @@ def test_a_haiku_model_that_the_admin_adds_is_the_one_that_is_pinned():
 
 
 def test_without_desktop_the_document_has_no_fleet():
-    document = build_document(answered(extras={"telemetry_url": ""}))
+    document = build_document(answered(extras={"telemetry_url": "", "tier": "Personal"}))
     assert set(document) == {"gateway", "site", "policy", "mcp"}
     assert "desktop" not in yaml.safe_load(render_checked(document))["managed"]["policies"][-1]
 
 
 def test_telemetry_and_trusted_proxies():
     gateway = build_document(answered(
-        extras={"telemetry_url": "https://otel.example.com"},
+        extras={**EXTRAS, "telemetry_url": "https://otel.example.com"},
         organization={**ORGANIZATION, "trusted_proxies": "192.0.2.0/24\r\n\r\n 198.51.100.7 "},
     ))["gateway"]
     assert gateway["telemetry"] == {"forward_to": [{"url": "https://otel.example.com"}]}
@@ -431,7 +483,7 @@ def test_first_unfinished_goes_through_the_steps_in_order():
     answers = {}
     forms = {"organization": ORGANIZATION, "sign_in": SIGN_INS["entra"][0], "people": PEOPLE,
              "providers": {"action": "add", "name": "", **PROVIDERS["bedrock"][0]},
-             "extras": {"telemetry_url": ""}}
+             "extras": {"telemetry_url": "", "tier": "Team"}}
     for step in STEPS[:-1]:
         assert first_unfinished(answers, can_paste_keys=True) == step
         with pytest.raises(StepError):
@@ -476,6 +528,9 @@ def test_check_step_leaves_the_answers_alone():
     ("people", {"admin_groups": "a\n${GROUP}"}, "^admin_groups must not hold"),
     ("people", {"allowed_groups": "a\tb"}, "^allowed_groups must"),
     ("extras", {"telemetry_url": "http://localhost:4318"}, "^telemetry_url must be"),
+    ("extras", {"tier": " "}, "^tier is required$"),
+    ("extras", {"tier": "Strict"},
+     "^tier must be one of Personal, Team, Company, Regulated$"),
     ("providers", {"action": "drop"}, "^action must be one of add, "),
     ("providers", {"provider": "mantle"}, "^provider must be one of anthropic, "),
     ("providers", {"name": "Main"}, "^name must be 1 to 20"),
@@ -562,12 +617,13 @@ EXTRA = {"groups_jsonpath": "$.x", "allowed_email_domains": ["example.com"],
          "email_claim": "mail"}
 
 
-def active(preset: str = "entra", people: dict | None = None, **oidc) -> dict:
+def active(preset: str = "entra", people: dict | None = None, tier: str = "Personal",
+           **oidc) -> dict:
     """A version of the first setup, with more settings in `oidc`."""
     form = {**SIGN_INS[preset][0]}
     form["issuer"] = ISSUERS.get(form["preset"], form["issuer"])
-    document = build_document(answered(preset, sign_in=form, **({"people": people}
-                                                                if people else {})))
+    document = build_document(answered(preset, sign_in=form, extras={**EXTRAS, "tier": tier},
+                                       **({"people": people} if people else {})))
     document["gateway"]["oidc"].update(oidc)
     document["gateway"]["admin"]["blocked_message"] = "ask us"
     return json.loads(json.dumps(document))
@@ -638,6 +694,13 @@ def test_a_repair_changes_only_the_sign_in_and_the_admin_groups():
         assert json.dumps(new[section]) == json.dumps(before[section])
     for section in set(before["gateway"]) - {"oidc", "admin"}:
         assert json.dumps(new["gateway"][section]) == json.dumps(before["gateway"][section])
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_a_repair_keeps_the_tier(tier):
+    document = active(tier=tier)
+    new = build_document(change(document, client_id="right-client"), document)
+    assert json.dumps(new["policy"]) == json.dumps(document["policy"]) and tier_of(new) == tier
 
 
 def test_an_admin_group_that_may_not_sign_in_is_added():

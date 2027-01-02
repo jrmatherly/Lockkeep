@@ -18,6 +18,7 @@ from app.control_plane.model import ConfigError, document_site, validate_documen
 from app.control_plane.secret_files import SecretFile
 from app.control_plane.site import ORGANIZATION_KEYS, set_organization, validate_site
 from app.control_plane.starter import starter_sections
+from app.control_plane.tiers import TIERS, apply_tier
 from app.control_plane.validate_gateway_config import (
     SECRET_FILE, URL, URL_RULE, _SECRET_VALUE, _networks, plain_url)
 
@@ -164,12 +165,13 @@ _READERS = {
     "resource": _matches("[A-Za-z0-9-]{2,64}", "must be 2 to 64 letters, digits or hyphens"),
     "telemetry_url": _collector,
     "desktop": _checkbox,
+    "tier": _matches("|".join(TIERS), f"must be one of {', '.join(TIERS)}"),
 }
 
 
 def _fields(form: dict[str, str], asks: dict[str, bool]) -> dict:
     """The answers to the questions in `asks`, without the blank ones. A page sends every field,
-    blank ones too, and a browser leaves out only a checkbox."""
+    blank ones too. A browser leaves out only a checkbox, and radio buttons without a choice."""
     for field, text in form.items():
         if field not in asks and field not in _READERS:
             raise StepError("the form has a field that this step doesn't take")
@@ -247,12 +249,17 @@ def _model(form: dict[str, str], names: list[str]) -> dict:
         raise StepError(str(e)) from None
 
 
+def _extras(form: dict[str, str], tier_required: bool = True) -> dict:
+    return _fields({"tier": "", **form},
+                   {"tier": tier_required, "telemetry_url": False, "desktop": False})
+
+
 # The steps that take one whole form.
 _FORMS = {
     "organization": _organization,
     "sign_in": _sign_in,
     "people": lambda form: _fields(form, {"admin_groups": True, "allowed_groups": False}),
-    "extras": lambda form: _fields(form, {"telemetry_url": False, "desktop": False}),
+    "extras": _extras,
 }
 
 
@@ -272,7 +279,10 @@ def _check_groups(people: dict, answers: dict) -> None:
 def _stored(step: str, answers: dict) -> dict:
     """The checked answer of a step that takes one whole form."""
     stored = _get(answers, step)
-    values = _FORMS[step](_as_form(stored))
+    form = _as_form(stored)
+    if step == "extras" and "tier" not in stored:    # from before the setup asked for one
+        return _extras(form, tier_required=False)
+    values = _FORMS[step](form)
     if step == "people":
         if "allowed_groups" in stored and "allowed_groups" not in values:
             raise StepError("allowed_groups is empty in the stored answer, which would let "
@@ -683,5 +693,11 @@ def build_document(answers: dict, base: dict | None = None) -> dict:
     document = {**_with_site({"gateway": gateway}, organization), **starter_sections(gateway)}
     if not extras.get("desktop"):
         del document["fleet"]
+    if name := extras.get("tier"):
+        document = apply_tier(document, name)
+        if not TIERS[name].claude_md:
+            document["policy"]["claude_md"] = ""
+        if name in ("Company", "Regulated"):     # or their locks miss Claude Desktop's Code tab
+            document["policy"]["lanes"]["gateway"]["settings_under"] = "code"
     validate_document(document)
     return document

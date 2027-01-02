@@ -106,6 +106,7 @@
 {% endcall %}
 
 {% call card("extras") %}
+{{ item(labels.tier, forms.extras.tier or ("Recommended settings" if "extras" in done)) }}
 {{ item("Claude Desktop", "Yes" if forms.extras.desktop else "", "No" if "extras" in done else "Not set") }}
 {{ item("Usage numbers go to", forms.extras.telemetry_url, "Nowhere") }}
 {% endcall %}

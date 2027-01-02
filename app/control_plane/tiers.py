@@ -31,8 +31,8 @@ from app.control_plane.validate_gateway_config import (_effective, _settings, sh
 
 class Tier(NamedTuple):
     """Every tier has the same keys, and None means that the key isn't set. A dot goes one level
-    down. `claude_md` says whether the tier comes with a text for everybody. Nothing reads it yet,
-    and no tier removes a text."""
+    down. `claude_md` says whether a new install with the tier gets the starter's text for
+    everybody. Only the setup reads it: apply_tier never removes a text."""
     claude: dict
     desktop: dict
     claude_md: bool

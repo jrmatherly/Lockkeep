@@ -313,7 +313,8 @@ powershell.exe -ExecutionPolicy Bypass -File .\Set.ps1
 
 On **Managed policy**, your rules for Claude Code apply in a terminal and in an editor. A rule such as `Read(./.env)`
 under **Permissions** doesn't stop anybody in the Code tab of Claude Desktop. You can change that after every device has
-its files:
+its files. **If you chose Company or Regulated in the setup, step 2 is done already,** so do step 1 before people use the
+Code tab.
 
 1. Check that the devices [have the files](#check-a-device) and Claude Desktop 2.9939.2 or later. Rules that are only in
    a device's own policy have to be on **Managed policy** first, because the Code tab then takes them from the gateway. A person who works on another computer over SSH in the Code

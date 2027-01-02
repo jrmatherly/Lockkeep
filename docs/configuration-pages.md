@@ -374,8 +374,8 @@ A version's page has a link that downloads the settings as files.
 
 A tier is a set of settings, here for everybody. [Who gets what](#who-gets-what) gives one to a group. It is a starting
 point: after you choose one, you can change every setting on this page and on [Fleet lane](#fleet-lane). Choosing a tier
-saves a draft, and nothing reaches a device before you publish it. The page lists what each tier would change, without
-the values. It calls a version **Custom** if its settings fit no tier. The recommended settings fit none: they allow
+saves a draft, and nothing reaches a device before you publish it. A new install gets its first tier in the
+[setup](setup.md#7-extras-and-keys). The page lists what each tier would change, without the values. It calls a version **Custom** if its settings fit no tier. The recommended settings fit none: they allow
 auto mode, as Personal and Team do, but block the MCP servers that people add, as Company and Regulated do.
 
 | Setting | Personal | Team | Company | Regulated |
@@ -407,6 +407,10 @@ Every tier also has these settings, and a version without one of them is **Custo
 The page doesn't notice an exception of your own, such as `Read(!**/.env)`, that undoes one of these `Read` rules.
 
 **Groups with settings of their own** on [Who gets what](#who-gets-what) keep those when you choose another tier here.
+
+**In the setup, a tier does more.** Personal leaves **Org CLAUDE.md** empty, and the other three start with a text of
+rules for Claude. Company and Regulated also set **Where these settings apply** under **Gateway lane** to **Terminal,
+editors and Claude Desktop's Code tab**. Choosing a tier on this page changes neither.
 
 **What your organization wrote stays:** texts, announcements, models, allowed websites, and the rules that you added. A
 list of MCP servers stays too. In Personal and Team, people can then
@@ -453,8 +457,8 @@ What to know before you choose:
   but not while Claude works on a task.
 - **The locks of Company and Regulated for Claude Code** count in the terminal and in editors. They reach the Code tab of
   Claude Desktop only if you
-  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. Without that, the page
-  and the version's page say so. They never reach Cowork or Chat, where only the settings on Fleet lane count. People can
+  [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**, as the setup does for
+  these two tiers. Without that, the page and the version's page say so. They never reach Cowork or Chat, where only the settings on Fleet lane count. People can
   also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device may
   [use only this gateway](devices.md#allow-only-this-gateway).
 - **Regulated** can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.
