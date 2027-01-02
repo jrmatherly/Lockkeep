@@ -259,7 +259,8 @@ def apply_section(policy: dict, section: str, form: dict[str, str]) -> dict:
                 f"MCP allowlist: refusing to clear all {len(had)} entries -- an empty "
                 "allowlist blocks every MCP server on every managed device. Use `30-mcp (raw)` "
                 "if that is the intent.")
-        p["mcp"]["allowedMcpServers"] = entries
+        if entries or "allowedMcpServers" in p["mcp"]:    # without a list, people can add servers
+            p["mcp"]["allowedMcpServers"] = entries
     elif section == "claude_md":
         p["claude_md"] = form["text"].replace("\r\n", "\n")
         if not p["claude_md"].endswith("\n"):

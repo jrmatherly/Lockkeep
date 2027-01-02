@@ -11,6 +11,7 @@ from app.control_plane.model import (
     sha256_of,
     validate_gateway,
 )
+from app.control_plane.policy.validate import policy_warnings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gateway.full.yaml"
 
@@ -255,6 +256,10 @@ def test_locks_that_do_not_reach_the_code_tab_get_a_warning(lock):
     security[lock] = True
     assert warned(doc)
     assert not warned({key: value for key, value in doc.items() if key != "fleet"})
+    lane["cli"] = {"drop_keys": [lock]}
+    assert not warned(doc)                              # the gateway doesn't serve it
+    assert policy_warnings({**doc["policy"], "lanes": {"gateway": {"cli": {"drop_keys": 3}}}}, {})
+    lane["cli"] = {}
     lane["settings_under"] = "code"
     assert not warned(doc)
 

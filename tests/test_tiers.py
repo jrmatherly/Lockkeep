@@ -90,6 +90,39 @@ def test_choosing_a_tier_again_keeps_what_the_organization_wrote():
     assert "autoModeEnabled" not in new["fleet"]["policy"]
 
 
+def deny_rules(doc: dict) -> list[str]:
+    return doc["policy"]["security"]["permissions"]["deny"]
+
+
+def test_a_tier_does_not_undo_a_rule_of_the_organization():
+    doc = document()
+    deny = deny_rules(doc)
+    deny[deny.index("Read(!**/.env.example)")] = "Read(**/.env.example)"
+    after = deny_rules(apply_tier(doc, "Company"))
+    # The last rule that fits a file decides, so their own one has to come after the exception.
+    assert after.index("Read(**/.env.example)") > after.index("Read(!**/.env.example)")
+
+
+def test_an_exception_before_the_rule_that_it_is_for_is_a_difference():
+    doc = apply_tier(document(), "Company")
+    deny = deny_rules(doc)
+    deny.insert(0, deny.pop(deny.index("Read(!**/.env.example)")))
+    assert differences(doc, "Company") == ["Permissions: Never allow"]
+    assert tier_of(apply_tier(doc, "Company")) == "Company"
+
+
+def test_a_repository_could_turn_on_what_is_not_stored_as_off():
+    doc = apply_tier(document(), "Personal")
+    del doc["policy"]["security"]["sandbox"]["autoAllowBashIfSandboxed"]
+    assert differences(doc, "Personal") == ["Sandboxed commands run without asking"]
+
+
+def test_a_key_that_the_lane_leaves_out_twice_is_served_again():
+    doc = document()
+    doc["policy"]["lanes"]["gateway"]["cli"] = {"drop_keys": ["sandbox", "sandbox"]}
+    assert tier_of(apply_tier(doc, "Company")) == "Company"
+
+
 def test_a_key_that_the_lane_leaves_out_does_not_hide_the_tier():
     doc = document()
     doc["policy"]["lanes"]["gateway"]["cli"] = {"drop_keys": ["sandbox", "allowManagedHooksOnly"]}

@@ -329,9 +329,10 @@ sections cover the common edits. The sections marked **raw** take JSON, for the 
   [normally start in Auto mode](https://code.claude.com/docs/en/permission-modes#which-mode-a-session-starts-in). This
   isn't a lock: people can pick another mode. An existing version doesn't get it by itself: add it in
   **20-security (raw)**.
-- While `allowManagedMcpServersOnly` is on, an empty **MCP allowlist** blocks every MCP server that a user
-  adds to Claude Code. The typed box refuses to clear a list
-  that has entries. The raw section allows it.
+- An empty **MCP allowlist** [blocks every MCP server](https://code.claude.com/docs/en/managed-mcp) that a user adds to
+  Claude Code, also while `allowManagedMcpServersOnly` is off. To let people add servers, remove `allowedMcpServers` in
+  **30-mcp (raw)**, or choose the [tier](#tiers) Personal or Team. The typed box refuses to clear a list that has
+  entries. The raw section allows it.
 - **Gateway lane** sets values that the gateway serves instead of the ones above. **Where these settings apply** is for
   the whole page, but Claude Desktop never takes the model or the provider from here. With **Terminal, editors and Claude Desktop's Code tab**, the gateway gets the settings under `code`
   instead of `cli`. First [give the devices their files](devices.md#let-your-rules-reach-the-code-tab), because on a
@@ -382,7 +383,7 @@ MCP servers that people add, as Company and Regulated do.
 | **Only admins exclude commands from the sandbox** | On | On | On | On |
 | **Claude can't read outside of the session's folder** | Off | Off | Off | On |
 | Auto mode: `disableAutoMode`, and `autoModeEnabled` in Claude Desktop | Allowed | Allowed | Off | Off |
-| New sessions start in Manual mode: `permissions.defaultMode`, and `codeDefaultPermissionMode` in Claude Desktop | Yes | Yes | Yes | Yes |
+| New sessions in a terminal and in the Code tab start in Manual mode: `permissions.defaultMode`, and `codeDefaultPermissionMode` in Claude Desktop | Yes | Yes | Yes | Yes |
 | People's own permission rules: `allowManagedPermissionRulesOnly` | Count | Count | Ignored | Ignored |
 | People's own hooks: `allowManagedHooksOnly` | Run | Run | Blocked | Blocked |
 | People's own MCP servers in Claude Code: `allowManagedMcpServersOnly` and **MCP allowlist** | Allowed | Allowed | Only the servers in your list | Only the servers in your list |
@@ -416,7 +417,8 @@ What to know before you choose:
   commands by itself.
 - **Auto mode in Personal and Team:** from 2027-02-16, it needs
   [a model provider that returns Anthropic's safety checks](https://claude.com/docs/third-party/claude-desktop/gateway-auto-mode),
-  and Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.
+  [Claude Code 2.1.345 or later](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode), and
+  Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.
 - **Personal and Team on Windows** have no sandbox outside of WSL 2. PowerShell asks for every command, also in auto
   mode. Bash from Git for Windows searches a folder without asking, and can show a secret file. In WSL 2, commands run in
   the sandbox instead. If you turn off **PowerShell always asks**, auto mode runs commands without a question, and a
@@ -425,6 +427,10 @@ What to know before you choose:
   settings, and exits if they refuse. [Tell people about it first](#shell-commands-and-secret-files). In plan mode, every
   Bash command asks. `/goal`, people's own status lines and the hooks of most plugins
   [stop working](https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly).
+- **Company and Regulated in Claude Desktop** also stop
+  [most plugins' local servers](https://claude.com/docs/third-party/claude-desktop/configuration#islocaldevmcpenabled).
+  24 hours after an update is downloaded, the app
+  [restarts, also while somebody uses it](https://claude.com/docs/third-party/claude-desktop/configuration#autoupdaterenforcementhours).
 - **The locks of Company and Regulated for Claude Code** count in the terminal and in editors. They reach the Code tab of
   Claude Desktop only if you
   [let your rules reach it](devices.md#let-your-rules-reach-the-code-tab) under **Gateway lane**. Without that, the page
@@ -432,6 +438,8 @@ What to know before you choose:
   also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device may
   [use only this gateway](devices.md#allow-only-this-gateway).
 - **Regulated** can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.
+  In Claude Desktop, [connector icons, hosted previews and MCP Apps widgets](https://claude.com/docs/third-party/claude-desktop/configuration#disablenonessentialservices)
+  don't work.
 
 Anthropic has [profiles for Claude Desktop](https://claude.com/docs/third-party/claude-desktop/security-profiles) called
 Standard, Restricted and Locked down. They are something else: examples for Claude Desktop alone, with other values.

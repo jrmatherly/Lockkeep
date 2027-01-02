@@ -55,7 +55,7 @@
   <div class="container__header"><h2>Tier</h2><span class="text-secondary">a set of settings for everybody, to start from</span></div>
   <div class="container__body">
     <p>The saved settings fit {% if not fits %}no tier (<strong>Custom</strong>){% else %}the tier{{ 's' if fits|length > 1 }} {% for name in fits %}{% if not loop.first %} and {% endif %}<strong>{{ name }}</strong>{% endfor %}{% endif %}.</p>
-    <p>A tier changes settings on this page and on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>. You can change each one afterwards. The texts, models and rules that your organization added stay, and so does a list of MCP servers that isn't empty.</p>
+    <p>A tier changes settings on this page and on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a>. You can change each one afterwards. The texts, models and rules that your organization added stay, and so does a list of MCP servers that isn't empty. In Personal and Team, people can add other servers to it in their own settings.</p>
     {% if 'fleet' not in base.document %}
     <div class="alert alert--info">This version has no settings for Claude Desktop, so a tier changes only Claude Code. Without them, Personal and Team are the same.</div>
     {% endif %}
@@ -63,11 +63,11 @@
       <summary>What to know before you choose</summary>
       <ul>
         <li><strong>Every tier</strong> runs shell commands in a sandbox on a Mac, Linux and WSL 2. If a tool fails there, exclude it under <em>20-security (raw)</em>. From Claude Code 2.1.345 on, a repository can't exclude commands by itself.</li>
-        <li><strong>Auto mode in Personal and Team:</strong> from February 16, 2027, it needs a model provider that returns Anthropic's safety checks, and Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.</li>
+        <li><strong>Auto mode in Personal and Team:</strong> from February 16, 2027, it needs a model provider that returns Anthropic's safety checks, Claude Code 2.1.345 or later, and Claude Desktop 19.9903.1 or later. Otherwise, actions wait for an approval or don't run.</li>
         <li><strong>Personal and Team on Windows:</strong> outside of WSL 2, there is no sandbox. PowerShell asks for every command, also in auto mode. Bash from Git for Windows searches a folder without asking, and can show a secret file. WSL 2 runs commands in the sandbox instead. If you turn off <em>PowerShell always asks</em>, people get commands without a question in auto mode, and a folder search there can show a secret file too.</li>
-        <li><strong>Company and Regulated</strong> make Claude Code ask each person once, at its next start, to approve the settings. It exits if they refuse. In plan mode, every Bash command asks. <span class="mono">/goal</span>, people's own status lines and the hooks of most plugins stop working.</li>
-        <li><strong>The locks of Company and Regulated for Claude Code</strong> count in the terminal, in editors and in the Code tab, not in Cowork or Chat. There, only the settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> count. People can also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device has the <a href="/config/site">files for only this gateway</a>.</li>
-        <li><strong>Regulated</strong> can stop tools that a command reads from the home folder, such as a Node.js or Python installed there.</li>
+        <li><strong>Company and Regulated</strong> make Claude Code ask each person once, at its next start, to approve the settings. It exits if they refuse. In plan mode, every Bash command asks. <span class="mono">/goal</span>, people's own status lines and the hooks of most plugins stop working. In Claude Desktop, most plugins' local servers stop too, and the app restarts 24 hours after it downloads an update, also while somebody uses it.</li>
+        <li><strong>The locks of Company and Regulated for Claude Code</strong> count in the terminal and in editors, and in the Code tab only if you choose it under <a href="#section-lane">Gateway lane</a>. They never reach Cowork or Chat, where only the settings on <a href="/config/fleet?version={{ base.id }}">Fleet lane</a> count. People can also sign in to claude.ai in Claude Desktop and leave all of these settings, unless their device has the <a href="/config/site">files for only this gateway</a>.</li>
+        <li><strong>Regulated</strong> can stop tools that a command reads from the home folder, such as a Node.js or Python installed there. Claude Desktop shows no connector icons, hosted previews or MCP Apps widgets.</li>
       </ul>
     </details>
     <form method="post" action="/config/policy/tier?version={{ base.id }}" data-confirm="Save this tier as a new draft version?">
@@ -81,7 +81,7 @@
         ] %}
         <div class="form-field">
           <label><input type="radio" name="tier" value="{{ name }}" aria-describedby="tier-{{ name }}-hint" required{% if name == fits|first %} checked{% endif %}> {{ name }}{% if name in fits %} <span class="badge badge--success">Fits now</span>{% endif %}</label>
-          <div class="form-field__hint" id="tier-{{ name }}-hint">{{ hint }}{% if name in ('Company', 'Regulated') and forms.lane.settings_under == 'cli' %} <strong>Its locks for Claude Code don't reach the Code tab of Claude Desktop,</strong> because these settings apply to the terminal and editors only. Change that under <a href="#section-lane">Gateway lane</a>.{% endif %}</div>
+          <div class="form-field__hint" id="tier-{{ name }}-hint">{{ hint }}{% if name in ('Company', 'Regulated') and forms.lane.settings_under == 'cli' and 'fleet' in base.document %} <strong>Its locks for Claude Code don't reach the Code tab of Claude Desktop,</strong> because these settings apply to the terminal and editors only. Change that under <a href="#section-lane">Gateway lane</a>.{% endif %}</div>
           {% if tier_changes[name] %}
           <details class="page-help">
             <summary>{{ tier_changes[name]|length }} setting{{ 's' if tier_changes[name]|length > 1 }} would change with {{ name }}</summary>

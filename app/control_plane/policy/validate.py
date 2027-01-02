@@ -319,8 +319,10 @@ def policy_warnings(policy: dict, fleet_policy: dict | None) -> list[str]:
             warnings.append(f"claude_md has {lines} lines. Every session reads all of it, so keep "
                             f"it to {CLAUDE_MD_LINES} or fewer")
     lane = _at(policy, "lanes", "gateway")
+    dropped = _at(lane, "cli", "drop_keys")
     if (isinstance(lane, dict) and settings_under(lane) == "cli" and fleet_policy is not None
             and any(_at(policy, "security", key) is True
+                    and not (isinstance(dropped, list) and key in dropped)
                     for key in ("allowManagedHooksOnly", "allowManagedPermissionRulesOnly"))):
         warnings.append("policy: the locks for Claude Code don't reach Claude Desktop's Code tab, "
                         "because these settings apply to the terminal and editors only. Change "

@@ -124,8 +124,8 @@ def apply_tier(document: dict, name: str) -> dict:
     for key, value in (_FLOOR_CLAUDE | tier.claude).items():
         top = key.split(".")[0]
         # The lane may leave a key out or replace it, and the tier wouldn't be served.
-        if top in lane_cli.get("drop_keys", []):
-            lane_cli["drop_keys"].remove(top)
+        if "drop_keys" in lane_cli:
+            lane_cli["drop_keys"] = [k for k in lane_cli["drop_keys"] if k != top]
         lane_cli.get("set", {}).pop(top, None)
         node = policy[next(part for part, keys in KNOWN_KEYS.items() if top in keys)]
         if _is_own_list(key, node.get(key)):
@@ -135,8 +135,9 @@ def apply_tier(document: dict, name: str) -> dict:
         else:
             _set(node, key, value)
     permissions = policy["security"]["permissions"]
-    deny = permissions.get("deny", [])
-    permissions["deny"] = deny + [rule for rule in _FLOOR_DENY if rule not in deny]
+    # A `!` rule undoes the ones before it, so the starter's comes before the organization's own.
+    permissions["deny"] = _FLOOR_DENY + [rule for rule in permissions.get("deny", [])
+                                         if rule not in _FLOOR_DENY]
     if "fleet" not in document:
         return {**document, "policy": policy}
 
@@ -161,9 +162,13 @@ def differences(document: dict, name: str) -> list[str]:
     cli = served[settings_under(policy["lanes"]["gateway"])]
 
     form = section_form({**policy, "security": cli}, "protection")
+    # Off counts only if it is stored: otherwise a repository can turn it on.
+    if "autoAllowBashIfSandboxed" not in (cli.get("sandbox") or {}):
+        form["sandbox_auto"] = "not stored"
     names = [PROTECTION[field].label for field, value in _switches(tier).items()
              if form[field] != value]
-    if not set(_FLOOR_DENY) <= set(_at(cli, "permissions", "deny") or []):
+    deny = _at(cli, "permissions", "deny") or []
+    if [rule for rule in deny if rule in _FLOOR_DENY] != _FLOOR_DENY:      # in their order too
         names.append("Permissions: Never allow")
     for key, value in (_FLOOR_CLAUDE | tier.claude).items():
         stored = _at(cli, *key.split("."))
